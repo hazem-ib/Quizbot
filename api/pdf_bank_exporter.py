@@ -270,7 +270,6 @@ def build_bank_pdf_bytes(
 
     clean_bank_name = _sanitize_glyphs(str(bank_name or "Question Bank")).strip()
     bank_is_ar = _is_arabic_dominant(clean_bank_name)
-    total_q_only = sum(1 for x in questions if (x.get("q_type") or "mcq").lower() != "title")
 
     def _create_blank_page(target_doc: fitz.Document, show_running: bool = True) -> Tuple[fitz.Page, float]:
         pg = target_doc.new_page(width=page_w, height=page_h)
@@ -294,7 +293,7 @@ def build_bank_pdf_bytes(
 
         t_lh = cover_size * 1.38
         s_lh = max(10.0, cover_size * 0.65) * 1.38
-        box_h = 16.0 + len(title_lines) * t_lh + (6.0 + len(sub_lines) * s_lh if sub_lines else 0.0) + 12.0
+        box_h = 14.0 + len(title_lines) * t_lh + (6.0 + len(sub_lines) * s_lh if sub_lines else 0.0) + 8.0
 
         box_rect = fitz.Rect(margin_x, y_start, page_w - margin_x, y_start + box_h)
         if cover_bordered:
@@ -307,7 +306,7 @@ def build_bank_pdf_bytes(
                 width=1.4,
             )
 
-        cy = y_start + 14.0
+        cy = y_start + 13.0
         tw = fitz.TextWriter(pg.rect)
         for ln in title_lines:
             shaped = _shape_single_line(ln)
@@ -338,15 +337,6 @@ def build_bank_pdf_bytes(
                 stw.append((lx, cy + sub_sz * 0.9), shaped, font=font_reg, fontsize=sub_sz)
                 cy += s_lh
             stw.write_text(pg, color=(0.32, 0.38, 0.46))
-
-        # Subtle badge showing question count & Solved/Unsolved mode
-        mode_lbl = ("محلول" if solved else "غير محلول") if bank_is_ar else ("Solved" if solved else "Unsolved")
-        q_lbl = f"{total_q_only} سؤال • {mode_lbl}" if bank_is_ar else f"{total_q_only} Questions • {mode_lbl}"
-        q_shaped = _shape_single_line(q_lbl)
-        qw = font_bold.text_length(q_shaped, fontsize=8.5)
-        mtw = fitz.TextWriter(pg.rect)
-        mtw.append(((page_w - qw) / 2.0, y_start + box_h - 6.0), q_shaped, font=font_bold, fontsize=8.5)
-        mtw.write_text(pg, color=(0.40, 0.46, 0.55))
 
         return y_start + box_h + 14.0
 
@@ -443,6 +433,7 @@ def build_bank_pdf_bytes(
                 "title": sec_raw,
                 "content_page_idx": target_page_idx,
                 "y": target_y,
+                "q_count": 0,
             })
 
             sec_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + sec_h)
@@ -479,6 +470,9 @@ def build_bank_pdf_bytes(
             continue
 
         q_num += 1
+        if toc_entries:
+            toc_entries[-1]["q_count"] += 1
+
         if q_num in headings_before_q:
             for ch in headings_before_q[q_num]:
                 cur_y = _draw_custom_heading_box(page, cur_y, ch)
@@ -749,7 +743,7 @@ def build_bank_pdf_bytes(
 
         cur_y += card_h + gap_questions
 
-    # --- STEP 2: Build Cover + Hyperlinked Table of Contents (Index) if enabled ---
+    # --- STEP 2: Build Cover + Structured Table of Contents (Index Table) if enabled ---
     final_doc = fitz.open()
     link_specs: List[Dict[str, Any]] = []
 
@@ -757,83 +751,194 @@ def build_bank_pdf_bytes(
         idx_page, iy = _create_blank_page(final_doc, show_running=False)
         iy = _draw_cover_block(idx_page, iy)
 
-        # Index Section Header Bar
-        idx_hdr_h = 30.0
-        idx_page.draw_rect(
-            fitz.Rect(margin_x, iy, page_w - margin_x, iy + idx_hdr_h),
-            color=col_q_num,
-            fill=col_q_num,
-            width=0.8,
-            radius=0.18,
-        )
-        ih_shaped = _shape_single_line(index_title)
-        ih_w = font_bold.text_length(ih_shaped, fontsize=12.5)
-        ihtw = fitz.TextWriter(idx_page.rect)
-        ihtw.append(((page_w - ih_w) / 2.0, iy + 19.5), ih_shaped, font=font_bold, fontsize=12.5)
-        ihtw.write_text(idx_page, color=(1.0, 1.0, 1.0))
-        iy += idx_hdr_h + 10.0
+        idx_is_ar = _is_arabic_dominant(index_title) or bank_is_ar
 
-        row_font_sz = 9.8
-        row_lh = 14.5
-        num_col_w = 28.0
-        pg_col_w = 42.0
-        title_col_w = content_w - num_col_w - pg_col_w - 28.0
+        # Table geometry (4 clean columns: # | Lecture Title | Questions | Page)
+        tbl_x0 = margin_x
+        tbl_x1 = page_w - margin_x
+        tbl_w = tbl_x1 - tbl_x0
+
+        col_num_w = 34.0
+        col_qs_w = 56.0
+        col_pg_w = 54.0
+        col_title_w = tbl_w - col_num_w - col_qs_w - col_pg_w
+
+        if idx_is_ar:
+            # RTL column order from right to left: [#] [Lecture Title] [Qs] [Page]
+            c_num_x1 = tbl_x1
+            c_num_x0 = c_num_x1 - col_num_w
+            c_title_x1 = c_num_x0
+            c_title_x0 = c_title_x1 - col_title_w
+            c_qs_x1 = c_title_x0
+            c_qs_x0 = c_qs_x1 - col_qs_w
+            c_pg_x1 = c_qs_x0
+            c_pg_x0 = tbl_x0
+            dividers = [c_num_x0, c_title_x0, c_qs_x0]
+            hdr_labels = ("#", "عنوان المحاضرة", "الأسئلة", "الصفحة")
+        else:
+            # LTR column order from left to right: [#] [Lecture Title] [Qs] [Page]
+            c_num_x0 = tbl_x0
+            c_num_x1 = c_num_x0 + col_num_w
+            c_title_x0 = c_num_x1
+            c_title_x1 = c_title_x0 + col_title_w
+            c_qs_x0 = c_title_x1
+            c_qs_x1 = c_qs_x0 + col_qs_w
+            c_pg_x0 = c_qs_x1
+            c_pg_x1 = tbl_x1
+            dividers = [c_num_x1, c_title_x1, c_qs_x1]
+            hdr_labels = ("#", "Lecture Title", "Questions", "Page")
+
+        def _draw_index_banner_and_header(pg: fitz.Page, y_top: float, include_banner: bool = True) -> float:
+            y_pos = y_top
+            if include_banner:
+                banner_h = 28.0
+                pg.draw_rect(
+                    fitz.Rect(tbl_x0, y_pos, tbl_x1, y_pos + banner_h),
+                    color=col_q_num,
+                    fill=col_q_num,
+                    width=0.8,
+                    radius=0.12,
+                )
+                ih_shaped = _shape_single_line(index_title)
+                ih_w = font_bold.text_length(ih_shaped, fontsize=11.5)
+                ihtw = fitz.TextWriter(pg.rect)
+                ihtw.append(((page_w - ih_w) / 2.0, y_pos + 18.0), ih_shaped, font=font_bold, fontsize=11.5)
+                ihtw.write_text(pg, color=(1.0, 1.0, 1.0))
+                y_pos += banner_h + 6.0
+
+            # Table Column Header Row
+            th_h = 25.0
+            th_rect = fitz.Rect(tbl_x0, y_pos, tbl_x1, y_pos + th_h)
+            pg.draw_rect(th_rect, color=col_sec_border, fill=col_sec_bg, width=0.85)
+
+            for dx in dividers:
+                pg.draw_line(
+                    fitz.Point(dx, y_pos),
+                    fitz.Point(dx, y_pos + th_h),
+                    color=col_sec_border,
+                    width=0.75,
+                )
+
+            cols_meta = [
+                (c_num_x0, c_num_x1, hdr_labels[0], "center"),
+                (c_title_x0, c_title_x1, hdr_labels[1], "right" if idx_is_ar else "left"),
+                (c_qs_x0, c_qs_x1, hdr_labels[2], "center"),
+                (c_pg_x0, c_pg_x1, hdr_labels[3], "center"),
+            ]
+            htw = fitz.TextWriter(pg.rect)
+            for cx0, cx1, lbl, align in cols_meta:
+                sh = _shape_single_line(lbl)
+                lw = font_bold.text_length(sh, fontsize=9.2)
+                if align == "center":
+                    tx = cx0 + ((cx1 - cx0) - lw) / 2.0
+                elif align == "right":
+                    tx = cx1 - 10.0 - lw
+                else:
+                    tx = cx0 + 10.0
+                htw.append((tx, y_pos + 16.2), sh, font=font_bold, fontsize=9.2)
+            htw.write_text(pg, color=col_sec_text)
+
+            return y_pos + th_h
+
+        iy = _draw_index_banner_and_header(idx_page, iy, include_banner=True)
+
+        row_font_sz = 9.5
+        row_lh = 14.0
+        cell_pad_x = 10.0
 
         for t_idx, entry in enumerate(toc_entries, start=1):
-            t_lines = _wrap_text(entry["title"], font_bold, row_font_sz, title_col_w)
-            row_h = max(24.0, len(t_lines) * row_lh + 10.0)
+            t_lines = _wrap_text(entry["title"], font_bold, row_font_sz, col_title_w - 2 * cell_pad_x)
+            row_h = max(25.0, len(t_lines) * row_lh + 10.0)
 
             if iy + row_h > (page_h - margin_bottom):
                 idx_page, iy = _create_blank_page(final_doc, show_running=False)
+                iy = _draw_index_banner_and_header(idx_page, iy, include_banner=False)
 
-            row_rect = fitz.Rect(margin_x, iy, page_w - margin_x, iy + row_h)
-            row_fill = col_card_bg if (t_idx % 2 == 1) else (1.0, 1.0, 1.0)
-            idx_page.draw_rect(row_rect, color=col_card_border, fill=row_fill, width=0.55, radius=0.14)
+            row_rect = fitz.Rect(tbl_x0, iy, tbl_x1, iy + row_h)
+            row_fill = (1.0, 1.0, 1.0) if (t_idx % 2 == 1) else col_card_bg
+            idx_page.draw_rect(row_rect, color=col_card_border, fill=row_fill, width=0.65)
 
-            # Index number pill on the left
-            pill_r = fitz.Rect(margin_x + 8.0, iy + (row_h - 16.0) / 2.0, margin_x + 8.0 + 22.0, iy + (row_h + 16.0) / 2.0)
-            idx_page.draw_rect(pill_r, color=None, fill=col_badge, radius=0.45)
+            # Vertical column borders
+            for dx in dividers:
+                idx_page.draw_line(
+                    fitz.Point(dx, iy),
+                    fitz.Point(dx, iy + row_h),
+                    color=col_card_border,
+                    width=0.65,
+                )
+
+            # Column 1: Serial Number (#)
             n_str = str(t_idx)
-            nw = font_bold.text_length(n_str, fontsize=8.5)
+            nw = font_bold.text_length(n_str, fontsize=9.0)
             ntw = fitz.TextWriter(idx_page.rect)
-            ntw.append((pill_r.x0 + (22.0 - nw) / 2.0, pill_r.y0 + 11.2), n_str, font=font_bold, fontsize=8.5)
+            ntw.append(
+                (c_num_x0 + (col_num_w - nw) / 2.0, iy + (row_h / 2.0) + 3.2),
+                n_str,
+                font=font_bold,
+                fontsize=9.0,
+            )
             ntw.write_text(idx_page, color=col_badge_text)
 
-            # Lecture title text
-            ty = iy + 13.5
+            # Column 2: Lecture Title
+            title_is_ar = _is_arabic_dominant(entry["title"])
+            total_text_h = len(t_lines) * row_lh
+            ty = iy + max(13.0, (row_h - total_text_h) / 2.0 + row_font_sz * 0.88)
             ttw = fitz.TextWriter(idx_page.rect)
             for ln in t_lines:
                 sh = _shape_single_line(ln)
-                ttw.append((margin_x + 38.0, ty), sh, font=font_bold, fontsize=row_font_sz)
+                lw = font_bold.text_length(sh, fontsize=row_font_sz)
+                if title_is_ar or idx_is_ar:
+                    tx = c_title_x1 - cell_pad_x - lw
+                else:
+                    tx = c_title_x0 + cell_pad_x
+                ttw.append((tx, ty), sh, font=font_bold, fontsize=row_font_sz)
                 ty += row_lh
             ttw.write_text(idx_page, color=col_text)
+
+            # Column 3: Question Count inside this lecture
+            q_cnt_str = str(entry.get("q_count", 0))
+            qw = font_reg.text_length(q_cnt_str, fontsize=9.0)
+            qtw = fitz.TextWriter(idx_page.rect)
+            qtw.append(
+                (c_qs_x0 + (col_qs_w - qw) / 2.0, iy + (row_h / 2.0) + 3.2),
+                q_cnt_str,
+                font=font_reg,
+                fontsize=9.0,
+            )
+            qtw.write_text(idx_page, color=(0.35, 0.42, 0.50))
 
             # Save link spec to resolve exact page number after index page count is finalized
             link_specs.append({
                 "idx_page_num": len(final_doc) - 1,
                 "rect": row_rect,
+                "pg_x0": c_pg_x0,
+                "pg_x1": c_pg_x1,
                 "content_page_idx": entry["content_page_idx"],
                 "target_y": entry["y"],
             })
 
-            iy += row_h + 4.5
+            iy += row_h
 
         index_page_count = len(final_doc)
         final_doc.insert_pdf(content_doc)
 
-        # Paint exact destination page numbers onto the Index rows and attach clickable internal links
+        # Paint exact destination page numbers into the Page cell and attach clickable internal links
         for spec in link_specs:
             dest_page_0 = index_page_count + spec["content_page_idx"]
             dest_page_1 = dest_page_0 + 1
-            pg_badge_txt = f"P. {dest_page_1}"
+            pg_txt = str(dest_page_1)
             r = spec["rect"]
-
-            p_pill = fitz.Rect(r.x1 - 48.0, r.y0 + (r.height - 17.0) / 2.0, r.x1 - 8.0, r.y0 + (r.height + 17.0) / 2.0)
             p_pg = final_doc[spec["idx_page_num"]]
-            p_pg.draw_rect(p_pill, color=col_q_num, fill=(1.0, 1.0, 1.0), width=0.75, radius=0.45)
-            pw = font_bold.text_length(pg_badge_txt, fontsize=8.5)
+
+            pw = font_bold.text_length(pg_txt, fontsize=9.2)
+            cell_w = spec["pg_x1"] - spec["pg_x0"]
             ptw = fitz.TextWriter(p_pg.rect)
-            ptw.append((p_pill.x0 + (40.0 - pw) / 2.0, p_pill.y0 + 11.8), pg_badge_txt, font=font_bold, fontsize=8.5)
+            ptw.append(
+                (spec["pg_x0"] + (cell_w - pw) / 2.0, r.y0 + (r.height / 2.0) + 3.2),
+                pg_txt,
+                font=font_bold,
+                fontsize=9.2,
+            )
             ptw.write_text(p_pg, color=col_q_num)
 
             p_pg.insert_link({
@@ -881,15 +986,6 @@ def build_bank_pdf_bytes(
             fontsize=8.5,
         )
         page_tw.write_text(pg, color=col_badge_text)
-
-        bank_shaped = _shape_single_line(clean_bank_name)
-        bank_tw = fitz.TextWriter(pg.rect)
-        if bank_is_ar:
-            bw = font_reg.text_length(bank_shaped, fontsize=8.5)
-            bank_tw.append((page_w - margin_x - 8.0 - bw, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
-        else:
-            bank_tw.append((margin_x + 8.0, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
-        bank_tw.write_text(pg, color=(0.45, 0.50, 0.58))
 
     total_pages = len(final_doc)
     for p_idx in range(total_pages):
