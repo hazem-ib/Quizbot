@@ -78,7 +78,6 @@ _pool_lock = threading.Lock()
 _db_init_lock = threading.Lock()
 CLEANUP_INTERVAL_SECONDS = 6 * 60 * 60
 
-# Live control flags for running publish jobs: {job_id: "running" | "paused" | "cancelled"}
 _job_controls: Dict[int, str] = {}
 _job_controls_lock = threading.Lock()
 
@@ -123,7 +122,6 @@ class PooledConn:
     def __enter__(self):
         self._pool = get_pool()
         self.conn = self._pool.getconn()
-
         if self.conn.closed:
             self._pool.putconn(self.conn, close=True)
             self.conn = self._pool.getconn()
@@ -134,18 +132,15 @@ class PooledConn:
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.conn is None:
             return
-
         try:
             if self.conn.closed:
                 self._pool.putconn(self.conn, close=True)
                 return
-
             if self._readonly:
                 if self.conn.autocommit:
                     self.conn.autocommit = False
             elif exc_type is not None or self.conn.get_transaction_status() != TRANSACTION_STATUS_IDLE:
                 self.conn.rollback()
-
             self._pool.putconn(self.conn)
         except Exception:
             try:
@@ -201,11 +196,17 @@ def init_db():
                         question TEXT,
                         opt1 TEXT, opt2 TEXT, opt3 TEXT, opt4 TEXT,
                         options_json JSONB DEFAULT NULL,
-                        correct_idx INTEGER,
-                        explanation TEXT DEFAULT ''
+                        correct_idx INTEGER DEFAULT 0,
+                        explanation TEXT DEFAULT '',
+                        q_type TEXT DEFAULT 'mcq',
+                        category TEXT DEFAULT '',
+                        written_answer TEXT DEFAULT ''
                     )
                 """)
                 c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS options_json JSONB DEFAULT NULL")
+                c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS q_type TEXT DEFAULT 'mcq'")
+                c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS category TEXT DEFAULT ''")
+                c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS written_answer TEXT DEFAULT ''")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS communities (
@@ -297,12 +298,10 @@ def cleanup_old_logs(force: bool = False):
     now = time.monotonic()
     if not force and now - _cleanup_last_run < CLEANUP_INTERVAL_SECONDS:
         return
-
     with _cleanup_lock:
         now = time.monotonic()
         if not force and now - _cleanup_last_run < CLEANUP_INTERVAL_SECONDS:
             return
-
         cutoff = datetime.now(timezone.utc) - timedelta(days=14)
         with PooledConn() as conn:
             with conn.cursor() as c:
@@ -331,13 +330,13 @@ def unpack_row_options(row_tuple) -> List[str]:
     o1, o2, o3, o4, opts_json = row_tuple
     if opts_json:
         parsed = opts_json if isinstance(opts_json, list) else json.loads(opts_json)
-        cleaned = [str(x).strip() for x in parsed if str(x).strip()]
+        cleaned = [str(x).strip() for x in parsed if str(x).strip() and str(x).strip() != "-"]
         if len(cleaned) >= 2:
             return cleaned[:10]
     fallback = [str(x).strip() for x in (o1, o2, o3, o4) if x is not None and str(x).strip() not in ("", "-")]
     if len(fallback) >= 2:
         return fallback
-    return [str(o1 or "-"), str(o2 or "-")]
+    return []
 
 
 def legacy_four_cols(opts: List[str]):
@@ -619,15 +618,27 @@ def _insert_questions_into_bank(
                     target_bank_id, target_bank_name = b_row[0], b_row[1]
 
                 for item in rows_to_insert:
-                    if len(item) == 4:
+                    if isinstance(item, dict):
+                        q_text = item.get("question", "")
+                        opts_list = item.get("options") or []
+                        c_idx = int(item.get("correct_idx") or 0)
+                        expl = item.get("explanation") or ""
+                        q_type = (item.get("q_type") or "mcq").strip().lower()
+                        category = (item.get("category") or "").strip()
+                        written_answer = (item.get("written_answer") or "").strip()
+                    elif len(item) == 4:
                         q_text, opts_list, c_idx, expl = item
+                        q_type, category, written_answer = "mcq", "", ""
                     else:
                         q_text, o1, o2, o3, o4, c_idx, expl = item
                         opts_list = normalize_options_list(opt1=o1, opt2=o2, opt3=o3, opt4=o4)
+                        q_type, category, written_answer = "mcq", "", ""
+
                     o1, o2, o3, o4 = legacy_four_cols(opts_list)
                     c.execute(
-                        """INSERT INTO questions (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)""",
+                        """INSERT INTO questions
+                           (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
                         (
                             target_bank_id,
                             q_text,
@@ -638,6 +649,9 @@ def _insert_questions_into_bank(
                             json.dumps(opts_list, ensure_ascii=False),
                             c_idx,
                             expl,
+                            q_type,
+                            category,
+                            written_answer,
                         ),
                     )
             conn.commit()
@@ -664,6 +678,7 @@ def serve_home():
     candidates = [
         os.path.join(here, "public", "index.html"),
         os.path.join(here, "..", "public", "index.html"),
+        os.path.join(here, "index.html"),
     ]
     for path in candidates:
         if os.path.exists(path):
@@ -674,17 +689,21 @@ def serve_home():
 
 class QuestionUpdate(BaseModel):
     question: str
+    q_type: Optional[str] = "mcq"
+    category: Optional[str] = ""
+    written_answer: Optional[str] = ""
     options: Optional[List[str]] = None
     opt1: Optional[str] = ""
     opt2: Optional[str] = ""
     opt3: Optional[str] = ""
     opt4: Optional[str] = ""
-    correct_idx: int
+    correct_idx: int = 0
     explanation: Optional[str] = ""
 
 
 class QuestionCreate(QuestionUpdate):
     bank_id: int
+    insert_after_id: Optional[int] = None
 
 
 class TransferQuestionReq(BaseModel):
@@ -726,11 +745,12 @@ class BatchPublishReq(BaseModel):
     open_period: Optional[int] = None
     limit_count: Optional[int] = None
     quiz_title: Optional[str] = None
+    send_titles: bool = False
 
 
 class JobControlReq(BaseModel):
     job_id: int
-    action: str  # "pause" | "resume" | "cancel"
+    action: str
 
 
 class RetryFailedReq(BaseModel):
@@ -1015,21 +1035,15 @@ def build_bot_app(webapp_url: str = ""):
 
         if action == "pause" and snap["status"] in ("running", "queued"):
             _set_job_control(job_id, "paused")
-            await run_in_threadpool(
-                lambda: _update_job_status_only(job_id, "paused")
-            )
+            await run_in_threadpool(lambda: _update_job_status_only(job_id, "paused"))
             await query.answer("تم إيقاف العملية مؤقتاً ⏸")
         elif action == "resume" and snap["status"] == "paused":
             _set_job_control(job_id, "running")
-            await run_in_threadpool(
-                lambda: _update_job_status_only(job_id, "running")
-            )
+            await run_in_threadpool(lambda: _update_job_status_only(job_id, "running"))
             await query.answer("تم استئناف الإرسال ▶️")
         elif action == "cancel" and snap["status"] in ("running", "queued", "paused"):
             _set_job_control(job_id, "cancelled")
-            await run_in_threadpool(
-                lambda: _update_job_status_only(job_id, "cancelled")
-            )
+            await run_in_threadpool(lambda: _update_job_status_only(job_id, "cancelled"))
             await query.answer("تم إلغاء العملية ⏹")
         else:
             await query.answer("تم التحديث 🔄")
@@ -1148,7 +1162,11 @@ def get_banks(x_telegram_init_data: str = Header(default="")):
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute("""
-                SELECT b.id, b.name, b.owner_id, COALESCE(b.owner_name, 'المالك'), COUNT(q.id)::int
+                SELECT b.id, b.name, b.owner_id, COALESCE(b.owner_name, 'المالك'),
+                       COUNT(q.id) FILTER (WHERE COALESCE(q.q_type, 'mcq') <> 'title')::int AS q_count,
+                       COUNT(q.id) FILTER (WHERE COALESCE(q.q_type, 'mcq') = 'mcq')::int AS mcq_count,
+                       COUNT(q.id) FILTER (WHERE COALESCE(q.q_type, 'mcq') = 'written')::int AS written_count,
+                       COUNT(q.id) FILTER (WHERE COALESCE(q.q_type, 'mcq') = 'title')::int AS title_count
                 FROM banks b
                 LEFT JOIN questions q ON q.bank_id = b.id
                 GROUP BY b.id, b.name, b.owner_id, b.owner_name
@@ -1172,6 +1190,9 @@ def get_banks(x_telegram_init_data: str = Header(default="")):
             "owner_id": b_owner_id,
             "owner_name": r[3],
             "count": r[4],
+            "mcq_count": r[5],
+            "written_count": r[6],
+            "title_count": r[7],
             "can_edit": can_edit,
             "can_delete": can_del,
         })
@@ -1241,7 +1262,9 @@ def delete_bank(bank_id: int, x_telegram_init_data: str = Header(default="")):
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                "SELECT question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation FROM questions WHERE bank_id = %s ORDER BY id ASC",
+                """SELECT question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
+                   FROM questions WHERE bank_id = %s ORDER BY id ASC""",
                 (bank_id,),
             )
             q_rows = c.fetchall()
@@ -1257,6 +1280,9 @@ def delete_bank(bank_id: int, x_telegram_init_data: str = Header(default="")):
                     "opt4": r[4],
                     "correct_idx": r[6],
                     "explanation": r[7] or "",
+                    "q_type": r[8],
+                    "category": r[9],
+                    "written_answer": r[10],
                 })
             c.execute("DELETE FROM banks WHERE id = %s", (bank_id,))
         conn.commit()
@@ -1271,7 +1297,7 @@ def delete_bank(bank_id: int, x_telegram_init_data: str = Header(default="")):
     write_audit_log(
         actor,
         "delete_bank",
-        f"حذف بنك الأسئلة «{bank['name']}» ({len(snapshot_questions)} سؤالاً).",
+        f"حذف بنك الأسئلة «{bank['name']}» ({len(snapshot_questions)} عنصر).",
         payload=snapshot_payload,
     )
     return {"status": "ok"}
@@ -1292,7 +1318,8 @@ async def export_questions_csv(
         with conn.cursor() as c:
             if req.question_ids:
                 c.execute(
-                    """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation
+                    """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                              COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                        FROM questions WHERE bank_id = %s AND id = ANY(%s)""",
                     (req.bank_id, req.question_ids),
                 )
@@ -1300,34 +1327,44 @@ async def export_questions_csv(
                 rows = [q_map[qid] for qid in req.question_ids if qid in q_map]
             else:
                 c.execute(
-                    """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation
+                    """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                              COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                        FROM questions WHERE bank_id = %s ORDER BY id ASC""",
                     (req.bank_id,),
                 )
                 rows = c.fetchall()
 
     if not rows:
-        raise HTTPException(status_code=400, detail="لا توجد أسئلة محددة للتصدير.")
+        raise HTTPException(status_code=400, detail="لا توجد عناصر محددة للتصدير.")
 
     unpacked_rows = []
-    max_opts_count = 4
+    max_opts_count = 5
     for r in rows:
-        _, q_text, o1, o2, o3, o4, opts_json, c_idx, expl = r
+        _, q_text, o1, o2, o3, o4, opts_json, c_idx, expl, q_type, category, written_ans = r
+        q_type = (q_type or "mcq").strip().lower()
+        if q_type == "title":
+            unpacked_rows.append((q_text or "", [], "", "", "title", ""))
+            continue
+        if q_type == "written":
+            unpacked_rows.append((q_text or "", [], written_ans or "", expl or "", "written", category or ""))
+            continue
+
         opts = unpack_row_options((o1, o2, o3, o4, opts_json))
         max_opts_count = max(max_opts_count, len(opts))
         ans_text = opts[c_idx] if isinstance(c_idx, int) and 0 <= c_idx < len(opts) else ""
-        unpacked_rows.append((q_text or "", opts, ans_text, expl or ""))
+        unpacked_rows.append((q_text or "", opts, ans_text, expl or "", "mcq", category or ""))
 
     buf = io.StringIO()
     writer = csv.writer(buf)
-    header = ["Question"] + [f"Option {i + 1}" for i in range(max_opts_count)] + ["Correct Answer", "Explanation"]
+    opt_headers = [f"الخيار {i + 1}" for i in range(max_opts_count)]
+    header = ["السؤال"] + opt_headers + ["الإجابة الصحيحة نصًا", "شرح (اختياري)", "النوع", "التصنيف"]
     writer.writerow(header)
 
-    for q_text, opts, ans_text, expl in unpacked_rows:
+    for q_text, opts, ans_text, expl, q_type, category in unpacked_rows:
         padded_opts = list(opts)
         while len(padded_opts) < max_opts_count:
-            padded_opts.append("-")
-        writer.writerow([q_text, *padded_opts[:max_opts_count], ans_text, expl])
+            padded_opts.append("")
+        writer.writerow([q_text, *padded_opts[:max_opts_count], ans_text, expl, q_type, category])
 
     csv_bytes = buf.getvalue().encode("utf-8-sig")
     safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
@@ -1340,7 +1377,7 @@ async def export_questions_csv(
                 chat_id=actor["user_id"],
                 document=io.BytesIO(csv_bytes),
                 filename=filename,
-                caption=f"ملف CSV للبنك «{bank['name']}» ({len(rows)} سؤال).",
+                caption=f"ملف CSV للبنك «{bank['name']}» ({len(rows)} عنصر).",
             )
         except Exception as e:
             raise HTTPException(
@@ -1351,7 +1388,7 @@ async def export_questions_csv(
     write_audit_log(
         actor,
         "export_csv",
-        f"صدّر {len(rows)} سؤالاً كملف CSV إلى الخاص من بنك «{bank['name']}».",
+        f"صدّر {len(rows)} عنصر كملف CSV إلى الخاص من بنك «{bank['name']}».",
     )
     return {"status": "ok", "exported_count": len(rows), "filename": filename}
 
@@ -1370,21 +1407,23 @@ async def export_bank_pdf_pair(
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation
+                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                    FROM questions WHERE bank_id = %s ORDER BY id ASC""",
                 (req.bank_id,),
             )
             all_rows = c.fetchall()
 
     if not all_rows:
-        raise HTTPException(status_code=400, detail="البنك لا يحتوي على أسئلة.")
+        raise HTTPException(status_code=400, detail="البنك لا يحتوي على عناصر.")
 
     q_dict: Dict[int, Dict[str, Any]] = {}
     default_order: List[int] = []
     for r in all_rows:
         qid = r[0]
         default_order.append(qid)
-        opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6]))
+        q_type = (r[9] or "mcq").strip().lower()
+        opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6])) if q_type == "mcq" else []
         c_idx = r[7] if isinstance(r[7], int) and 0 <= r[7] < len(opts) else 0
         q_dict[qid] = {
             "id": qid,
@@ -1396,6 +1435,9 @@ async def export_bank_pdf_pair(
             "opt4": opts[3] if len(opts) > 3 else "-",
             "correct_idx": c_idx,
             "explanation": r[8] or "",
+            "q_type": q_type,
+            "category": (r[10] or "").strip(),
+            "written_answer": (r[11] or "").strip(),
         }
 
     selected_set = set(req.question_ids) if req.question_ids is not None else set(default_order)
@@ -1412,24 +1454,60 @@ async def export_bank_pdf_pair(
             seen.add(qid)
             final_ids.append(qid)
 
-    if not final_ids:
-        raise HTTPException(status_code=400, detail="يرجى تحديد سؤال واحد على الأقل لتصدير PDF.")
-
-    selected_questions = [q_dict[qid] for qid in final_ids]
-    if req.shuffle_questions:
-        random.shuffle(selected_questions)
-
     cfg = req.settings or {}
+    type_filter = str(cfg.get("question_type_filter") or "all").strip().lower()  # all | mcq | written
+    selected_categories = cfg.get("selected_categories")
+    cat_filter_set = set(str(c).strip() for c in selected_categories) if isinstance(selected_categories, list) and len(selected_categories) > 0 else None
+    include_titles = bool(cfg.get("include_titles", True))
+
+    filtered_items: List[Dict[str, Any]] = []
+    for qid in final_ids:
+        item = q_dict[qid]
+        qt = item["q_type"]
+        if qt == "title":
+            if include_titles:
+                filtered_items.append(item)
+            continue
+        if type_filter in ("mcq", "written") and qt != type_filter:
+            continue
+        if cat_filter_set is not None and item["category"] not in cat_filter_set:
+            continue
+        filtered_items.append(item)
+
+    # Remove trailing or consecutive empty title headers when filtered
+    cleaned_items: List[Dict[str, Any]] = []
+    for idx, it in enumerate(filtered_items):
+        if it["q_type"] == "title":
+            has_q_after = False
+            for nxt in filtered_items[idx + 1:]:
+                if nxt["q_type"] == "title":
+                    break
+                has_q_after = True
+                break
+            if has_q_after:
+                cleaned_items.append(it)
+        else:
+            cleaned_items.append(it)
+
+    actual_q_count = sum(1 for x in cleaned_items if x["q_type"] != "title")
+    if actual_q_count == 0:
+        raise HTTPException(status_code=400, detail="لا توجد أسئلة مطابقة للفلاتر المختارة لتصدير PDF.")
+
+    if req.shuffle_questions:
+        only_qs = [x for x in cleaned_items if x["q_type"] != "title"]
+        random.shuffle(only_qs)
+        cleaned_items = only_qs
+
     try:
         unsolved_bytes = build_bank_pdf_bytes(
             bank_name=bank["name"],
-            questions=selected_questions,
+            questions=cleaned_items,
             solved=False,
             settings=cfg,
         )
         solved_bytes = build_bank_pdf_bytes(
             bank_name=bank["name"],
-            questions=selected_questions,
+            questions=cleaned_items,
             solved=True,
             settings=cfg,
         )
@@ -1447,13 +1525,13 @@ async def export_bank_pdf_pair(
                 chat_id=actor["user_id"],
                 document=io.BytesIO(solved_bytes),
                 filename=solved_name,
-                caption=f"النسخة المحلولة (Solved) — {bank['name']} ({len(selected_questions)} سؤال).",
+                caption=f"النسخة المحلولة (Solved) — {bank['name']} ({actual_q_count} سؤال).",
             )
             await bot_app.bot.send_document(
                 chat_id=actor["user_id"],
                 document=io.BytesIO(unsolved_bytes),
                 filename=unsolved_name,
-                caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({len(selected_questions)} سؤال).",
+                caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({actual_q_count} سؤال).",
             )
         except Exception as e:
             raise HTTPException(
@@ -1464,11 +1542,11 @@ async def export_bank_pdf_pair(
     write_audit_log(
         actor,
         "export_pdf_pair",
-        f"صدّر نسختي PDF (محلولة وغير محلولة) لـ {len(selected_questions)} سؤال من بنك «{bank['name']}» إلى الخاص.",
+        f"صدّر نسختي PDF (محلولة وغير محلولة) لـ {actual_q_count} سؤال من بنك «{bank['name']}» إلى الخاص.",
     )
     return {
         "status": "ok",
-        "exported_count": len(selected_questions),
+        "exported_count": actual_q_count,
         "solved_file": solved_name,
         "unsolved_file": unsolved_name,
     }
@@ -1516,17 +1594,19 @@ def undo_audit_log(log_id: int, x_telegram_init_data: str = Header(default="")):
 
             q_list = payload.get("questions") or []
             for q in q_list:
+                q_type = q.get("q_type", "mcq")
                 opts = normalize_options_list(
                     options=q.get("options"),
                     opt1=q.get("opt1", ""),
                     opt2=q.get("opt2", ""),
                     opt3=q.get("opt3", ""),
                     opt4=q.get("opt4", ""),
-                )
+                ) if q_type == "mcq" else []
                 o1, o2, o3, o4 = legacy_four_cols(opts)
                 c.execute(
-                    """INSERT INTO questions (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)""",
+                    """INSERT INTO questions
+                       (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
                     (
                         new_bank_id,
                         q["question"],
@@ -1535,8 +1615,11 @@ def undo_audit_log(log_id: int, x_telegram_init_data: str = Header(default="")):
                         o3,
                         o4,
                         json.dumps(opts, ensure_ascii=False),
-                        q["correct_idx"],
+                        q.get("correct_idx", 0),
                         q.get("explanation", ""),
+                        q_type,
+                        q.get("category", ""),
+                        q.get("written_answer", ""),
                     ),
                 )
 
@@ -1546,7 +1629,7 @@ def undo_audit_log(log_id: int, x_telegram_init_data: str = Header(default="")):
     write_audit_log(
         actor,
         "undo_delete_bank",
-        f"استعاد بنك الأسئلة المحذوف «{restored_name}» ({len(q_list)} سؤالاً).",
+        f"استعاد بنك الأسئلة المحذوف «{restored_name}» ({len(q_list)} عنصر).",
     )
     return {"status": "ok", "bank_id": new_bank_id, "restored_questions": len(q_list)}
 
@@ -1648,41 +1731,161 @@ def upload_csv(
     if df is None or df.empty:
         raise HTTPException(status_code=400, detail="تعذر قراءة ملف CSV أو الملف فارغ.")
 
-    if df.shape[1] < 4:
-        raise HTTPException(status_code=400, detail=f"الملف يحتوي على {df.shape[1]} أعمدة فقط؛ المطلوب 4 أعمدة على الأقل.")
+    if df.shape[1] < 2:
+        raise HTTPException(status_code=400, detail="الملف يحتوي على عمود واحد فقط.")
 
     mode = (structure or "auto").strip().lower()
 
-    def _extract_csv_row(row_vals):
-        non_empty = [
-            str(val).strip()
-            for val in row_vals
-            if not pd.isna(val) and str(val).strip() != ""
-        ]
-        if len(non_empty) < 4:
-            return None
+    # Check if row 0 is a structured header row (supports Cbf-bank-organized-v2.csv)
+    first_row_strs = [str(v).strip().lower() if not pd.isna(v) else "" for v in df.iloc[0].tolist()]
+    col_map: Dict[str, int] = {}
+    opt_cols: List[int] = []
+    for idx_c, h in enumerate(first_row_strs):
+        if h in ("السؤال", "question", "q", "title"):
+            col_map["question"] = idx_c
+        elif h.startswith("الخيار") or h.startswith("option") or h.startswith("opt"):
+            opt_cols.append(idx_c)
+        elif "الإجابة" in h or "answer" in h or "correct" in h:
+            col_map["answer"] = idx_c
+        elif "شرح" in h or "explanation" in h or "note" in h:
+            col_map["explanation"] = idx_c
+        elif h in ("النوع", "type", "q_type"):
+            col_map["type"] = idx_c
+        elif h in ("التصنيف", "category", "tag", "source"):
+            col_map["category"] = idx_c
 
-        if mode == "q_opts_expl_ans":
-            if len(non_empty) < 5:
+    has_named_header = "question" in col_map and ("type" in col_map or "answer" in col_map or len(opt_cols) >= 2)
+
+    rows_to_insert = []
+    mcq_added = 0
+    written_added = 0
+    titles_added = 0
+
+    if has_named_header:
+        data_df = df.iloc[1:]
+        for idx, row in data_df.iterrows():
+            q_val = row.iloc[col_map["question"]] if col_map["question"] < len(row) else None
+            if pd.isna(q_val) or str(q_val).strip() == "":
+                continue
+            q_text = str(q_val).strip()
+
+            raw_type = ""
+            if "type" in col_map and col_map["type"] < len(row) and not pd.isna(row.iloc[col_map["type"]]):
+                raw_type = str(row.iloc[col_map["type"]]).strip().lower()
+
+            cat_val = ""
+            if "category" in col_map and col_map["category"] < len(row) and not pd.isna(row.iloc[col_map["category"]]):
+                cat_val = str(row.iloc[col_map["category"]]).strip()
+
+            expl_val = ""
+            if "explanation" in col_map and col_map["explanation"] < len(row) and not pd.isna(row.iloc[col_map["explanation"]]):
+                expl_val = str(row.iloc[col_map["explanation"]]).strip()
+
+            ans_val = ""
+            if "answer" in col_map and col_map["answer"] < len(row) and not pd.isna(row.iloc[col_map["answer"]]):
+                ans_val = str(row.iloc[col_map["answer"]]).strip()
+
+            raw_opts = []
+            for oc in opt_cols:
+                if oc < len(row) and not pd.isna(row.iloc[oc]):
+                    ov = str(row.iloc[oc]).strip()
+                    if ov and ov != "-" and ov.lower() != "nan":
+                        raw_opts.append(ov)
+
+            if not raw_type:
+                if len(raw_opts) >= 2:
+                    raw_type = "mcq"
+                elif ans_val:
+                    raw_type = "written"
+                else:
+                    raw_type = "title"
+
+            if raw_type == "title":
+                rows_to_insert.append({
+                    "question": q_text,
+                    "q_type": "title",
+                    "category": cat_val,
+                    "written_answer": "",
+                    "options": [],
+                    "correct_idx": 0,
+                    "explanation": expl_val,
+                })
+                titles_added += 1
+            elif raw_type == "written":
+                rows_to_insert.append({
+                    "question": q_text,
+                    "q_type": "written",
+                    "category": cat_val,
+                    "written_answer": ans_val,
+                    "options": [],
+                    "correct_idx": 0,
+                    "explanation": expl_val,
+                })
+                written_added += 1
+            else:
+                if len(raw_opts) < 2:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"خطأ في الصف {idx + 1} (سؤال MCQ: {q_text[:30]}...): أقل من خيارين.",
+                    )
+                c_idx = parse_correct_index(ans_val, raw_opts)
+                if c_idx is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"خطأ في الصف {idx + 1} (سؤال MCQ: {q_text[:30]}...): الإجابة الصحيحة «{ans_val}» غير مطابقة لأي خيار.",
+                    )
+                rows_to_insert.append({
+                    "question": q_text,
+                    "q_type": "mcq",
+                    "category": cat_val,
+                    "written_answer": "",
+                    "options": raw_opts[:10],
+                    "correct_idx": c_idx,
+                    "explanation": expl_val,
+                })
+                mcq_added += 1
+    else:
+        def _extract_csv_row(row_vals):
+            non_empty = [
+                str(val).strip()
+                for val in row_vals
+                if not pd.isna(val) and str(val).strip() != ""
+            ]
+            if len(non_empty) < 4:
+                return None
+
+            if mode == "q_opts_expl_ans":
+                if len(non_empty) < 5:
+                    return "INVALID_ANSWER"
+                q_text = non_empty[0]
+                ans_val = non_empty[-1]
+                expl_val = non_empty[-2]
+                candidate_opts = [x for x in non_empty[1:-2] if x != "-"]
+                if not (2 <= len(candidate_opts) <= 10):
+                    return "INVALID_ANSWER"
+                c_idx = parse_correct_index(ans_val, candidate_opts)
+                if c_idx is None:
+                    return "INVALID_ANSWER"
+                return (q_text, candidate_opts, c_idx, expl_val)
+
+            if mode == "num_q_opts_ans_expl":
+                if len(non_empty) < 5:
+                    return "INVALID_ANSWER"
+                q_text = non_empty[1]
+                for ans_pos in (len(non_empty) - 1, len(non_empty) - 2):
+                    if ans_pos >= 4:
+                        candidate_opts = [x for x in non_empty[2:ans_pos] if x != "-"]
+                        if 2 <= len(candidate_opts) <= 10:
+                            c_idx = parse_correct_index(non_empty[ans_pos], candidate_opts)
+                            if c_idx is not None:
+                                expl_val = non_empty[ans_pos + 1] if ans_pos + 1 < len(non_empty) else ""
+                                return (q_text, candidate_opts, c_idx, expl_val)
                 return "INVALID_ANSWER"
+
             q_text = non_empty[0]
-            ans_val = non_empty[-1]
-            expl_val = non_empty[-2]
-            candidate_opts = [x for x in non_empty[1:-2] if x != "-"]
-            if not (2 <= len(candidate_opts) <= 10):
-                return "INVALID_ANSWER"
-            c_idx = parse_correct_index(ans_val, candidate_opts)
-            if c_idx is None:
-                return "INVALID_ANSWER"
-            return (q_text, candidate_opts, c_idx, expl_val)
-
-        if mode == "num_q_opts_ans_expl":
-            if len(non_empty) < 5:
-                return "INVALID_ANSWER"
-            q_text = non_empty[1]
             for ans_pos in (len(non_empty) - 1, len(non_empty) - 2):
-                if ans_pos >= 4:
-                    candidate_opts = [x for x in non_empty[2:ans_pos] if x != "-"]
+                if ans_pos >= 3:
+                    candidate_opts = [x for x in non_empty[1:ans_pos] if x != "-"]
                     if 2 <= len(candidate_opts) <= 10:
                         c_idx = parse_correct_index(non_empty[ans_pos], candidate_opts)
                         if c_idx is not None:
@@ -1690,35 +1893,24 @@ def upload_csv(
                             return (q_text, candidate_opts, c_idx, expl_val)
             return "INVALID_ANSWER"
 
-        q_text = non_empty[0]
-        for ans_pos in (len(non_empty) - 1, len(non_empty) - 2):
-            if ans_pos >= 3:
-                candidate_opts = [x for x in non_empty[1:ans_pos] if x != "-"]
-                if 2 <= len(candidate_opts) <= 10:
-                    c_idx = parse_correct_index(non_empty[ans_pos], candidate_opts)
-                    if c_idx is not None:
-                        expl_val = non_empty[ans_pos + 1] if ans_pos + 1 < len(non_empty) else ""
-                        return (q_text, candidate_opts, c_idx, expl_val)
-        return "INVALID_ANSWER"
+        first_check = _extract_csv_row(df.iloc[0].tolist())
+        if first_check in (None, "INVALID_ANSWER"):
+            df = df.iloc[1:]
 
-    first_check = _extract_csv_row(df.iloc[0].tolist())
-    if first_check in (None, "INVALID_ANSWER"):
-        df = df.iloc[1:]
-
-    rows_to_insert = []
-    for idx, row in df.iterrows():
-        if pd.isna(row[0]) or str(row[0]).strip() == "":
-            continue
-        parsed_row = _extract_csv_row(row.tolist())
-        if parsed_row is None:
-            continue
-        if parsed_row == "INVALID_ANSWER":
-            q_preview = str(row[0]).strip()[:30]
-            raise HTTPException(
-                status_code=400,
-                detail=f"خطأ في الصف {idx + 1} (السؤال: {q_preview}...) مع البنية المختارة ({mode}): تأكد من مطابقة ترتيب الأعمدة.",
-            )
-        rows_to_insert.append(parsed_row)
+        for idx, row in df.iterrows():
+            if pd.isna(row[0]) or str(row[0]).strip() == "":
+                continue
+            parsed_row = _extract_csv_row(row.tolist())
+            if parsed_row is None:
+                continue
+            if parsed_row == "INVALID_ANSWER":
+                q_preview = str(row[0]).strip()[:30]
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"خطأ في الصف {idx + 1} (السؤال: {q_preview}...) مع البنية المختارة ({mode}): تأكد من مطابقة ترتيب الأعمدة.",
+                )
+            rows_to_insert.append(parsed_row)
+            mcq_added += 1
 
     saved = _insert_questions_into_bank(
         actor,
@@ -1729,9 +1921,16 @@ def upload_csv(
     write_audit_log(
         actor,
         "import_csv",
-        f"استورد {len(rows_to_insert)} سؤالاً من CSV (بنية: {mode}) إلى بنك «{saved['bank_name']}».",
+        f"استورد {len(rows_to_insert)} عنصر من CSV (MCQ: {mcq_added}، مقالي: {written_added}، عناوين: {titles_added}) إلى بنك «{saved['bank_name']}».",
     )
-    return {"status": "ok", "added": len(rows_to_insert), "bank_id": saved["bank_id"]}
+    return {
+        "status": "ok",
+        "added": len(rows_to_insert),
+        "mcq_added": mcq_added,
+        "written_added": written_added,
+        "titles_added": titles_added,
+        "bank_id": saved["bank_id"],
+    }
 
 
 @app.get("/api/banks/{bank_id}/questions")
@@ -1741,7 +1940,8 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation
+                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                    FROM questions WHERE bank_id = %s ORDER BY id ASC""",
                 (bank_id,),
             )
@@ -1749,18 +1949,22 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
 
     result = []
     for r in rows:
-        opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6]))
+        q_type = (r[9] or "mcq").strip().lower()
+        opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6])) if q_type == "mcq" else []
         c_idx = r[7] if isinstance(r[7], int) and 0 <= r[7] < len(opts) else 0
         result.append({
             "id": r[0],
             "question": r[1],
+            "q_type": q_type,
+            "category": (r[10] or "").strip(),
+            "written_answer": (r[11] or "").strip(),
             "options": opts,
             "opt1": opts[0] if len(opts) > 0 else "-",
             "opt2": opts[1] if len(opts) > 1 else "-",
             "opt3": opts[2] if len(opts) > 2 else "-",
             "opt4": opts[3] if len(opts) > 3 else "-",
             "correct_idx": c_idx,
-            "explanation": r[8],
+            "explanation": r[8] or "",
         })
     return result
 
@@ -1774,33 +1978,59 @@ def add_question(req: QuestionCreate, x_telegram_init_data: str = Header(default
         raise HTTPException(status_code=404, detail="البنك غير موجود.")
     require_bank_edit_access(actor, bank)
 
-    opts = normalize_options_list(req.options, req.opt1, req.opt2, req.opt3, req.opt4)
-    if len(opts) < 2:
-        raise HTTPException(status_code=400, detail="يجب إدخال خيارين على الأقل.")
-    if not (0 <= req.correct_idx < len(opts)):
-        raise HTTPException(status_code=400, detail="رقم الخيار الصحيح غير صالح.")
+    q_type = (req.q_type or "mcq").strip().lower()
+    if q_type not in ("mcq", "written", "title"):
+        q_type = "mcq"
+
+    q_text = (req.question or "").strip()
+    if not q_text:
+        raise HTTPException(status_code=400, detail="يرجى إدخال النص.")
+
+    category = (req.category or "").strip()
+    written_answer = (req.written_answer or "").strip()
+    explanation = (req.explanation or "").strip()
+
+    if q_type == "mcq":
+        opts = normalize_options_list(req.options, req.opt1, req.opt2, req.opt3, req.opt4)
+        if len(opts) < 2:
+            raise HTTPException(status_code=400, detail="يجب إدخال خيارين على الأقل.")
+        if not (0 <= req.correct_idx < len(opts)):
+            raise HTTPException(status_code=400, detail="رقم الخيار الصحيح غير صالح.")
+        c_idx = req.correct_idx
+    elif q_type == "written":
+        opts = []
+        c_idx = 0
+    else:  # title
+        opts = []
+        c_idx = 0
+        written_answer = ""
 
     o1, o2, o3, o4 = legacy_four_cols(opts)
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                """INSERT INTO questions (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)""",
+                """INSERT INTO questions
+                   (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
                 (
                     req.bank_id,
-                    req.question,
+                    q_text,
                     o1,
                     o2,
                     o3,
                     o4,
                     json.dumps(opts, ensure_ascii=False),
-                    req.correct_idx,
-                    req.explanation,
+                    c_idx,
+                    explanation,
+                    q_type,
+                    category,
+                    written_answer,
                 ),
             )
         conn.commit()
 
-    write_audit_log(actor, "add_question", f"أضاف سؤالاً جديداً إلى بنك «{bank['name']}».")
+    label_ar = "عنوان محاضرة" if q_type == "title" else ("سؤالاً مقالياً" if q_type == "written" else "سؤالاً جديداً")
+    write_audit_log(actor, "add_question", f"أضاف {label_ar} إلى بنك «{bank['name']}».")
     return {"status": "ok"}
 
 
@@ -1813,39 +2043,64 @@ def update_question(q_id: int, req: QuestionUpdate, x_telegram_init_data: str = 
             c.execute("SELECT bank_id FROM questions WHERE id = %s", (q_id,))
             row = c.fetchone()
     if not row:
-        raise HTTPException(status_code=404, detail="السؤال غير موجود.")
+        raise HTTPException(status_code=404, detail="العنصر غير موجود.")
     bank = get_bank_record(row[0])
     if bank:
         require_bank_edit_access(actor, bank)
 
-    opts = normalize_options_list(req.options, req.opt1, req.opt2, req.opt3, req.opt4)
-    if len(opts) < 2:
-        raise HTTPException(status_code=400, detail="يجب إدخال خيارين على الأقل.")
-    if not (0 <= req.correct_idx < len(opts)):
-        raise HTTPException(status_code=400, detail="رقم الخيار الصحيح غير صالح.")
+    q_type = (req.q_type or "mcq").strip().lower()
+    if q_type not in ("mcq", "written", "title"):
+        q_type = "mcq"
+
+    q_text = (req.question or "").strip()
+    if not q_text:
+        raise HTTPException(status_code=400, detail="يرجى إدخال النص.")
+
+    category = (req.category or "").strip()
+    written_answer = (req.written_answer or "").strip()
+    explanation = (req.explanation or "").strip()
+
+    if q_type == "mcq":
+        opts = normalize_options_list(req.options, req.opt1, req.opt2, req.opt3, req.opt4)
+        if len(opts) < 2:
+            raise HTTPException(status_code=400, detail="يجب إدخال خيارين على الأقل.")
+        if not (0 <= req.correct_idx < len(opts)):
+            raise HTTPException(status_code=400, detail="رقم الخيار الصحيح غير صالح.")
+        c_idx = req.correct_idx
+    elif q_type == "written":
+        opts = []
+        c_idx = 0
+    else:
+        opts = []
+        c_idx = 0
+        written_answer = ""
 
     o1, o2, o3, o4 = legacy_four_cols(opts)
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE questions
-                   SET question=%s, opt1=%s, opt2=%s, opt3=%s, opt4=%s, options_json=%s::jsonb, correct_idx=%s, explanation=%s
+                   SET question=%s, opt1=%s, opt2=%s, opt3=%s, opt4=%s, options_json=%s::jsonb,
+                       correct_idx=%s, explanation=%s, q_type=%s, category=%s, written_answer=%s
                    WHERE id=%s""",
                 (
-                    req.question,
+                    q_text,
                     o1,
                     o2,
                     o3,
                     o4,
                     json.dumps(opts, ensure_ascii=False),
-                    req.correct_idx,
-                    req.explanation,
+                    c_idx,
+                    explanation,
+                    q_type,
+                    category,
+                    written_answer,
                     q_id,
                 ),
             )
         conn.commit()
 
-    write_audit_log(actor, "edit_question", f"عدّل سؤالاً في بنك «{bank['name'] if bank else q_id}».")
+    write_audit_log(actor, "edit_question", f"عدّل عنصراً في بنك «{bank['name'] if bank else q_id}».")
     return {"status": "ok"}
 
 
@@ -1876,7 +2131,7 @@ def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
     write_audit_log(
         actor,
         "move_question",
-        f"نقل سؤالاً من بنك «{src_bank['name'] if src_bank else ''}» إلى بنك «{dst_bank['name']}».",
+        f"نقل عنصراً من بنك «{src_bank['name'] if src_bank else ''}» إلى بنك «{dst_bank['name']}».",
     )
     return {"status": "ok"}
 
@@ -1888,7 +2143,9 @@ def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                "SELECT bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation FROM questions WHERE id = %s",
+                """SELECT bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
+                   FROM questions WHERE id = %s""",
                 (q_id,),
             )
             row = c.fetchone()
@@ -1905,16 +2162,17 @@ def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                """INSERT INTO questions (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)""",
-                (req.target_bank_id, row[1], row[2], row[3], row[4], row[5], opts_json_str, row[7], row[8]),
+                """INSERT INTO questions
+                   (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
+                (req.target_bank_id, row[1], row[2], row[3], row[4], row[5], opts_json_str, row[7], row[8], row[9], row[10], row[11]),
             )
         conn.commit()
 
     write_audit_log(
         actor,
         "copy_question",
-        f"نسخ سؤالاً من بنك «{src_bank['name'] if src_bank else ''}» إلى بنك «{dst_bank['name']}».",
+        f"نسخ عنصراً من بنك «{src_bank['name'] if src_bank else ''}» إلى بنك «{dst_bank['name']}».",
     )
     return {"status": "ok"}
 
@@ -1939,7 +2197,7 @@ def delete_question(q_id: int, x_telegram_init_data: str = Header(default="")):
             c.execute("DELETE FROM questions WHERE id = %s", (q_id,))
         conn.commit()
 
-    write_audit_log(actor, "delete_question", f"حذف سؤالاً من بنك «{bank['name'] if bank else ''}».")
+    write_audit_log(actor, "delete_question", f"حذف عنصراً من بنك «{bank['name'] if bank else ''}».")
     return {"status": "ok"}
 
 
@@ -1976,7 +2234,7 @@ def add_community(req: CommunityCreateReq, x_telegram_init_data: str = Header(de
 
 
 @app.delete("/api/communities/{comm_id}")
-@app.delete("/api/communities/{comm_id}")
+@app.delete("/communities/{comm_id}")
 def delete_community(comm_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_delete", "لا تملك صلاحية حذف الوجهات.")
@@ -2227,7 +2485,8 @@ def _load_publish_job_rows(job_id: int, q_ids: List[int]):
         with conn.cursor() as c:
             c.execute("UPDATE publish_jobs SET status = 'running' WHERE id = %s", (job_id,))
             c.execute(
-                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation
+                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                    FROM questions WHERE id = ANY(%s)""",
                 (q_ids,),
             )
@@ -2275,15 +2534,18 @@ async def execute_publish_job(
     quiz_title: Optional[str],
     actor: Dict[str, Any],
     is_retry: bool = False,
+    send_titles: bool = False,
 ):
     _set_job_control(job_id, "running")
     started_mono = time.monotonic()
     q_map = await run_in_threadpool(_load_publish_job_rows, job_id, q_ids)
     ordered_rows = [q_map[qid] for qid in q_ids if qid in q_map]
     if shuffle_questions:
+        ordered_rows = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
         random.shuffle(ordered_rows)
 
-    total_requested = len(ordered_rows)
+    question_rows_only = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
+    total_requested = len(question_rows_only)
     sent_count = 0
     failed_count = 0
     failed_ids: List[int] = []
@@ -2292,7 +2554,6 @@ async def execute_publish_job(
 
     target_str = str(target_chat).strip()
     is_group_or_channel = target_str.startswith("-") or target_str.startswith("@")
-    # Telegram channels require anonymous polls; groups and private chats allow visible or anonymous polls
     is_channel_target = target_str.startswith("@") or (target_str.startswith("-100") and not topic_id)
     effective_anonymous = True if is_channel_target else bool(is_anonymous)
 
@@ -2301,7 +2562,6 @@ async def execute_publish_job(
 
     bot_app = build_bot_app()
     async with bot_app:
-        # Send live control card to actor's private chat
         init_text, init_kb = _format_live_job_card(
             job_id=job_id,
             target_label=target_label or "المحادثة الخاصة",
@@ -2379,7 +2639,6 @@ async def execute_publish_job(
 
         cancelled_early = False
         for idx, row in enumerate(ordered_rows):
-            # Pause / Cancel loop
             ctrl = _get_job_control(job_id)
             if ctrl == "paused":
                 await run_in_threadpool(_update_job_status_only, job_id, "paused")
@@ -2395,8 +2654,50 @@ async def execute_publish_job(
                 cancelled_early = True
                 break
 
-            qid, q_text, o1, o2, o3, o4, opts_json, c_idx, expl = row
+            qid, q_text, o1, o2, o3, o4, opts_json, c_idx, expl, q_type, category, written_ans = row
+            q_type = (q_type or "mcq").strip().lower()
+
+            if q_type == "title":
+                if send_titles and q_text:
+                    try:
+                        t_kwargs = {
+                            "chat_id": target_chat,
+                            "text": f"📌 <b>{q_text}</b>",
+                            "parse_mode": ParseMode.HTML,
+                        }
+                        if topic_id:
+                            t_kwargs["message_thread_id"] = topic_id
+                        await bot_app.bot.send_message(**t_kwargs)
+                        await asyncio.sleep(0.25)
+                    except Exception:
+                        pass
+                continue
+
+            if q_type == "written":
+                # Written questions are sent as formatted messages with spoiler answer
+                try:
+                    cat_tag = f" [{category}]" if category else ""
+                    ans_part = f"\n\n✅ <b>الإجابة:</b>\n<tg-spoiler>{written_ans}</tg-spoiler>" if written_ans else ""
+                    w_kwargs = {
+                        "chat_id": target_chat,
+                        "text": f"✍️ <b>سؤال مقالي{cat_tag}:</b>\n{q_text}{ans_part}",
+                        "parse_mode": ParseMode.HTML,
+                    }
+                    if topic_id:
+                        w_kwargs["message_thread_id"] = topic_id
+                    await bot_app.bot.send_message(**w_kwargs)
+                    sent_count += 1
+                except Exception:
+                    failed_count += 1
+                    failed_ids.append(qid)
+                continue
+
             raw_opts = unpack_row_options((o1, o2, o3, o4, opts_json))
+            if len(raw_opts) < 2:
+                failed_count += 1
+                failed_ids.append(qid)
+                continue
+
             opts = [x[:98] for x in raw_opts[:10]]
             current_correct = c_idx if isinstance(c_idx, int) and 0 <= c_idx < len(opts) else 0
 
@@ -2452,7 +2753,7 @@ async def execute_publish_job(
 
             checkpoint_due = (
                 (idx + 1) % 3 == 0
-                or idx == total_requested - 1
+                or idx == len(ordered_rows) - 1
                 or not delivered
             )
             if checkpoint_due:
@@ -2465,7 +2766,7 @@ async def execute_publish_job(
                 )
                 await _push_live_update("running", force=False)
 
-            if delivered and idx < total_requested - 1:
+            if delivered and idx < len(ordered_rows) - 1:
                 if delay_sec > 0:
                     await asyncio.sleep(delay_sec)
                 elif is_group_or_channel:
@@ -2510,16 +2811,13 @@ def publish_batch(
     require_perm(actor, "can_publish", "لا تملك صلاحية إرسال الاختبارات.")
 
     q_ids = list(req.question_ids or [])
-    if req.limit_count and req.limit_count > 0:
-        q_ids = q_ids[: req.limit_count]
-
     if not q_ids:
         raise HTTPException(status_code=400, detail="لم يتم تحديد أي سؤال للإرسال.")
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT id FROM questions WHERE id = ANY(%s)", (q_ids,))
-            valid_set = {r[0] for r in c.fetchall()}
+            c.execute("SELECT id, COALESCE(q_type, 'mcq') FROM questions WHERE id = ANY(%s)", (q_ids,))
+            type_map = {r[0]: (r[1] or "mcq").lower() for r in c.fetchall()}
             if req.target_type == "saved_comm":
                 if not req.comm_id:
                     raise HTTPException(status_code=400, detail="يرجى اختيار وجهة محفوظة.")
@@ -2537,8 +2835,22 @@ def publish_batch(
             else:
                 raise HTTPException(status_code=400, detail="نوع الوجهة غير مدعوم.")
 
-            ordered_valid_ids = [qid for qid in q_ids if qid in valid_set]
-            if not ordered_valid_ids:
+            ordered_valid_ids = [qid for qid in q_ids if qid in type_map]
+            if req.limit_count and req.limit_count > 0:
+                limited = []
+                q_seen = 0
+                for qid in ordered_valid_ids:
+                    if type_map[qid] == "title":
+                        if req.send_titles:
+                            limited.append(qid)
+                    else:
+                        if q_seen < req.limit_count:
+                            limited.append(qid)
+                            q_seen += 1
+                ordered_valid_ids = limited
+
+            real_q_count = sum(1 for qid in ordered_valid_ids if type_map[qid] != "title")
+            if real_q_count == 0:
                 raise HTTPException(status_code=400, detail="الأسئلة المحددة غير متوفرة.")
 
             c.execute(
@@ -2557,7 +2869,7 @@ def publish_batch(
                     req.comm_id,
                     target_label,
                     (req.quiz_title or "").strip(),
-                    len(ordered_valid_ids),
+                    real_q_count,
                     req.delay_sec,
                     req.shuffle_options,
                     req.shuffle_questions,
@@ -2584,11 +2896,12 @@ def publish_batch(
         req.quiz_title,
         actor,
         False,
+        bool(req.send_titles),
     )
     return {
         "status": "queued",
         "job_id": job_id,
-        "queued_count": len(ordered_valid_ids),
+        "queued_count": real_q_count,
         "target_label": target_label,
     }
 
@@ -2770,6 +3083,7 @@ def retry_failed_questions(
         row[6] or "",
         actor,
         True,
+        False,
     )
     return {
         "status": "queued",
