@@ -127,6 +127,7 @@ input[type="checkbox"]:checked::before {
   background: var(--surface);
   border: none; box-shadow: none;
   border-radius: var(--radius-card); padding: 16px; margin-bottom: 14px;
+  contain: layout style paint;
 }
 .card h3 { margin: 0 0 14px; font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
 .card h3 .ico { color: var(--accent); }
@@ -138,6 +139,7 @@ input[type="checkbox"]:checked::before {
   padding: 14px 16px;
   margin-bottom: 12px;
   text-align: center;
+  contain: layout style paint;
 }
 .title-divider-card .sec-text {
   font-weight: 800;
@@ -266,10 +268,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .warn-box { background: rgba(255, 214, 10, .1); padding: 12px 14px; border-radius: 14px; font-size: .82rem; margin-top: 12px; color: #ffe27a; line-height: 1.6; }
 
 .select-list { max-height: 230px; overflow-y: auto; border-radius: 16px; padding: 4px 10px; background: var(--surface-2); margin-bottom: 12px; }
-.select-q-item { display: flex; align-items: flex-start; gap: 11px; padding: 11px 2px; border-bottom: .5px solid var(--hairline); font-size: .86rem; }
+.select-q-item { display: flex; align-items: flex-start; gap: 11px; padding: 11px 2px; border-bottom: .5px solid var(--hairline); font-size: .86rem; contain: layout style paint; }
 .select-q-item:last-child { border-bottom: none; }
 .select-q-item input[type="checkbox"] { margin-top: 1px; }
 .select-q-item.excluded { opacity: .4; text-decoration: line-through; }
+
+.window-status-pill {
+  font-size: .74rem; color: var(--hint); text-align: center;
+  margin-bottom: 8px; padding: 4px 10px; border-radius: 999px;
+  background: rgba(255,255,255,.04);
+}
+.sw-spacer { width: 100%; pointer-events: none; }
 
 .color-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .color-chip { display: flex; justify-content: space-between; align-items: center; background: #3a3a3c; padding: 8px 12px; border-radius: 13px; font-size: .8rem; }
@@ -426,7 +435,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </select>
       </div>
       <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="renderQuestions()" />
+      <div id="questionsWindowBadge" class="window-status-pill" style="display:none;"></div>
+      <div id="questionsTopSpacer" class="sw-spacer"></div>
       <div id="questionsList"></div>
+      <div id="questionsBottomSpacer" class="sw-spacer"></div>
     </div>
 
     <div id="tab-upload" class="tab">
@@ -1113,6 +1125,195 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let templatesCache = [];
     let bcButtonRows = [];
 
+    // =========================================================================
+    // Sliding Window Engine (100 DOM max, remove 10 & load 10 on scroll)
+    // =========================================================================
+    const SW_MAX_ITEMS = 100;
+    const SW_STEP = 10;
+
+    function createSlidingWindowController({
+      scrollEl,
+      containerEl,
+      topSpacerEl,
+      bottomSpacerEl,
+      badgeEl,
+      renderItem,
+      estimateHeight = 160,
+      threshold = 500
+    }) {
+      let items = [];
+      let start = 0;
+      let end = 0;
+      let busy = false;
+      const heights = new Map();
+
+      const getAvgHeight = () => {
+        if (!heights.size) return estimateHeight;
+        let sum = 0;
+        heights.forEach(h => { sum += h; });
+        return sum / heights.size;
+      };
+
+      const measureRendered = () => {
+        const children = containerEl.children;
+        for (let i = 0; i < children.length; i++) {
+          const el = children[i];
+          const idx = Number(el.dataset.swIdx);
+          if (!Number.isNaN(idx) && el.offsetHeight > 0) {
+            heights.set(idx, el.offsetHeight + 12);
+          }
+        }
+      };
+
+      const syncSpacers = () => {
+        const avg = getAvgHeight();
+        if (topSpacerEl) {
+          let topH = 0;
+          for (let i = 0; i < start; i++) topH += (heights.get(i) || avg);
+          topSpacerEl.style.height = `${topH}px`;
+        }
+        if (bottomSpacerEl) {
+          let botH = 0;
+          for (let i = end; i < items.length; i++) botH += (heights.get(i) || avg);
+          bottomSpacerEl.style.height = `${botH}px`;
+        }
+        if (badgeEl) {
+          if (items.length === 0) {
+            badgeEl.style.display = "none";
+          } else {
+            badgeEl.style.display = "block";
+            badgeEl.textContent = `عرض ${start + 1} - ${end} من إجمالي ${items.length} عنصر`;
+          }
+        }
+      };
+
+      const buildNode = (item, idx) => {
+        const wrapper = document.createElement("div");
+        wrapper.innerHTML = renderItem(item, idx).trim();
+        const node = wrapper.firstElementChild || wrapper;
+        node.dataset.swIdx = idx;
+        return node;
+      };
+
+      const setItems = (newItems, emptyHtml = "") => {
+        items = newItems || [];
+        heights.clear();
+        containerEl.innerHTML = "";
+        if (topSpacerEl) topSpacerEl.style.height = "0px";
+        if (bottomSpacerEl) bottomSpacerEl.style.height = "0px";
+
+        if (!items.length) {
+          start = 0;
+          end = 0;
+          containerEl.innerHTML = emptyHtml;
+          syncSpacers();
+          return;
+        }
+
+        start = 0;
+        end = Math.min(SW_MAX_ITEMS, items.length);
+        const frag = document.createDocumentFragment();
+        for (let i = start; i < end; i++) {
+          frag.appendChild(buildNode(items[i], i));
+        }
+        containerEl.appendChild(frag);
+        measureRendered();
+        syncSpacers();
+      };
+
+      const slideDown = () => {
+        if (busy || end >= items.length) return;
+        busy = true;
+        measureRendered();
+
+        const step = Math.min(SW_STEP, items.length - end);
+        if (end - start >= SW_MAX_ITEMS) {
+          for (let i = 0; i < step; i++) {
+            if (containerEl.firstElementChild) containerEl.firstElementChild.remove();
+          }
+          start += step;
+        }
+
+        const nextEnd = end + step;
+        const frag = document.createDocumentFragment();
+        for (let i = end; i < nextEnd; i++) {
+          frag.appendChild(buildNode(items[i], i));
+        }
+        containerEl.appendChild(frag);
+        end = nextEnd;
+
+        measureRendered();
+        syncSpacers();
+        busy = false;
+      };
+
+      const slideUp = () => {
+        if (busy || start <= 0) return;
+        busy = true;
+        measureRendered();
+
+        const step = Math.min(SW_STEP, start);
+        if (end - start >= SW_MAX_ITEMS) {
+          for (let i = 0; i < step; i++) {
+            if (containerEl.lastElementChild) containerEl.lastElementChild.remove();
+          }
+          end -= step;
+        }
+
+        const prevStart = start - step;
+        const frag = document.createDocumentFragment();
+        for (let i = prevStart; i < start; i++) {
+          frag.appendChild(buildNode(items[i], i));
+        }
+        containerEl.prepend(frag);
+        start = prevStart;
+
+        measureRendered();
+        syncSpacers();
+        busy = false;
+      };
+
+      const onScroll = () => {
+        if (!items.length) return;
+        if (scrollEl === window) {
+          const tabEl = document.getElementById("tab-questions");
+          if (!tabEl || !tabEl.classList.contains("active")) return;
+
+          const scrollTop = window.scrollY || document.documentElement.scrollTop;
+          const viewportH = window.innerHeight;
+          const docH = document.documentElement.scrollHeight;
+          const topBoundary = topSpacerEl ? topSpacerEl.offsetTop + topSpacerEl.offsetHeight : 0;
+
+          if (scrollTop + viewportH >= docH - threshold) {
+            slideDown();
+          } else if (scrollTop <= topBoundary + threshold && start > 0) {
+            slideUp();
+          }
+        } else {
+          const { scrollTop, scrollHeight, clientHeight } = scrollEl;
+          const topBoundary = topSpacerEl ? topSpacerEl.offsetHeight : 0;
+          if (scrollTop + clientHeight >= scrollHeight - threshold) {
+            slideDown();
+          } else if (scrollTop <= topBoundary + threshold && start > 0) {
+            slideUp();
+          }
+        }
+      };
+
+      scrollEl.addEventListener("scroll", onScroll, { passive: true });
+      return { setItems };
+    }
+
+    let mainQuestionsSW = null;
+    let csvExportSW = null;
+    let pdfStudioSW = null;
+    let selectivePubSW = null;
+
+    // مخازن حالة التحديد في الذاكرة للحفاظ على الاختيارات أثناء حذف وإعادة بناء العناصر بالسكرول
+    let csvSelectedIdsSet = new Set();
+    let pdfSelectedIdsSet = new Set();
+    let pubSelectedIdsSet = new Set();
+
     function escHtml(str) {
       return String(str || "")
         .replace(/&/g, "&amp;")
@@ -1339,6 +1540,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         return;
       }
 
+      const listFrag = [];
+      const selFrag = [];
       banksCache.forEach(b => {
         const subMeta = [];
         if (b.mcq_count) subMeta.push(`MCQ: ${b.mcq_count}`);
@@ -1346,7 +1549,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         if (b.title_count) subMeta.push(`عناوين: ${b.title_count}`);
         const subLine = subMeta.length ? ` • ${subMeta.join(" | ")}` : "";
 
-        list.innerHTML += `
+        listFrag.push(`
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <div>
@@ -1370,9 +1573,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, '${escHtml(b.name)}')"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
               ${b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${b.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
             </div>
-          </div>`;
-        pubSelect.innerHTML += `<option value="${b.id}">${escHtml(b.name)} (${b.count} سؤال)</option>`;
+          </div>`);
+        selFrag.push(`<option value="${b.id}">${escHtml(b.name)} (${b.count} سؤال)</option>`);
       });
+      list.innerHTML = listFrag.join("");
+      pubSelect.innerHTML = selFrag.join("");
     }
 
     function openNewBankModal() { document.getElementById("newBankName").value = ""; openModal("newBankModal"); }
@@ -1410,103 +1615,50 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       switchTab("questions");
       questionsCache = await api(`/api/banks/${bankId}/questions`);
 
-      // Populate category filter dropdown
       const catSel = document.getElementById("filterQCategory");
       const cats = Array.from(new Set(questionsCache.map(q => (q.category || "").trim()).filter(Boolean)));
-      catSel.innerHTML = `<option value="all">كل التصنيفات (${cats.length})</option>`;
-      cats.forEach(c => {
-        catSel.innerHTML += `<option value="${escHtml(c)}">${escHtml(c)}</option>`;
-      });
+      catSel.innerHTML = `<option value="all">كل التصنيفات (${cats.length})</option>` +
+        cats.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join("");
 
       renderQuestions();
     }
 
-    function renderQuestions() {
-      const query = document.getElementById("searchQ").value.trim().toLowerCase();
-      const typeFilter = document.getElementById("filterQType").value;
-      const catFilter = document.getElementById("filterQCategory").value;
-      const list = document.getElementById("questionsList");
-      list.innerHTML = "";
+    function buildSingleQuestionCardHtml(q) {
+      const qt = (q.q_type || "mcq").toLowerCase();
+      const actionsHtml = `
+        <div class="row-actions" style="justify-content:center;">
+          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
+          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
+          <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+          ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+        </div>
+      `;
 
-      const filtered = questionsCache.filter(q => {
-        const qt = (q.q_type || "mcq").toLowerCase();
-        if (typeFilter !== "all" && qt !== typeFilter) return false;
-        if (catFilter !== "all" && (q.category || "") !== catFilter) return false;
-        if (!query) return true;
-        return (
-          (q.question || "").toLowerCase().includes(query) ||
-          (q.category || "").toLowerCase().includes(query) ||
-          (q.written_answer || "").toLowerCase().includes(query) ||
-          (q.explanation || "").toLowerCase().includes(query)
-        );
-      });
-
-      if (filtered.length === 0) {
-        list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد عناصر مطابقة للبحث أو الفلتر.</div>`;
-        return;
+      if (qt === "title") {
+        return `
+          <div class="title-divider-card">
+            <div style="font-size:0.7rem; color:var(--hint); margin-bottom:4px;">عنوان محاضرة / فاصل</div>
+            <div class="sec-text">${escHtml(q.question)}</div>
+            ${actionsHtml}
+          </div>`;
       }
 
-      let qCounter = 0;
-      filtered.forEach((q) => {
-        const qt = (q.q_type || "mcq").toLowerCase();
-        const actionsHtml = `
-          <div class="row-actions" style="justify-content:center;">
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-            <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-            ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
-          </div>
-        `;
+      const catBadge = q.category ? `<span class="badge-cat">${escHtml(q.category)}</span>` : "";
 
-        if (qt === "title") {
-          list.innerHTML += `
-            <div class="title-divider-card">
-              <div style="font-size:0.7rem; color:var(--hint); margin-bottom:4px;">عنوان محاضرة / فاصل</div>
-              <div class="sec-text">${escHtml(q.question)}</div>
-              ${actionsHtml}
-            </div>`;
-          return;
-        }
+      if (qt === "written") {
+        const ansBlock = q.written_answer
+          ? `<div class="written-ans-box"><strong>الإجابة النموذجية:</strong><br/>${escHtml(q.written_answer)}</div>`
+          : `<div style="font-size:0.78rem; color:var(--hint); margin-top:6px;">بدون إجابة مسجلة</div>`;
 
-        qCounter += 1;
-        const catBadge = q.category ? `<span class="badge-cat">${escHtml(q.category)}</span>` : "";
-
-        if (qt === "written") {
-          const ansBlock = q.written_answer
-            ? `<div class="written-ans-box"><strong>الإجابة النموذجية:</strong><br/>${escHtml(q.written_answer)}</div>`
-            : `<div style="font-size:0.78rem; color:var(--hint); margin-top:6px;">بدون إجابة مسجلة</div>`;
-
-          list.innerHTML += `
-            <div class="card">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-                <span class="badge-written">Written • سؤال مقالي</span>
-                ${catBadge}
-              </div>
-              <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${qCounter}. ${escHtml(q.question)}</div>
-              ${ansBlock}
-              ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">المصدر / الشرح: ${escHtml(q.explanation)}</small>` : ""}
-              <div class="row-actions">
-                ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-                ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-                <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-                ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
-              </div>
-            </div>`;
-          return;
-        }
-
-        const opts = (q.options && q.options.length >= 2) ? q.options : [q.opt1, q.opt2, q.opt3, q.opt4].filter(o => o && o !== "-");
-        const optsHtml = opts.map((opt, oIdx) => {
-          const letter = String.fromCharCode(65 + oIdx);
-          return `<div class="opt-item ${q.correct_idx === oIdx ? 'correct' : ''}">${letter}. ${escHtml(opt)}</div>`;
-        }).join("");
-
-        list.innerHTML += `
+        return `
           <div class="card">
-            ${catBadge ? `<div style="margin-bottom:8px;">${catBadge}</div>` : ""}
-            <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${qCounter}. ${escHtml(q.question)}</div>
-            ${optsHtml}
-            ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">الشرح: ${escHtml(q.explanation)}</small>` : ""}
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+              <span class="badge-written">Written • سؤال مقالي</span>
+              ${catBadge}
+            </div>
+            <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
+            ${ansBlock}
+            ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">المصدر / الشرح: ${escHtml(q.explanation)}</small>` : ""}
             <div class="row-actions">
               ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
               ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
@@ -1514,7 +1666,71 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
             </div>
           </div>`;
-      });
+      }
+
+      const opts = (q.options && q.options.length >= 2) ? q.options : [q.opt1, q.opt2, q.opt3, q.opt4].filter(o => o && o !== "-");
+      const optsHtml = opts.map((opt, oIdx) => {
+        const letter = String.fromCharCode(65 + oIdx);
+        return `<div class="opt-item ${q.correct_idx === oIdx ? 'correct' : ''}">${letter}. ${escHtml(opt)}</div>`;
+      }).join("");
+
+      return `
+        <div class="card">
+          ${catBadge ? `<div style="margin-bottom:8px;">${catBadge}</div>` : ""}
+          <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
+          ${optsHtml}
+          ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">الشرح: ${escHtml(q.explanation)}</small>` : ""}
+          <div class="row-actions">
+            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
+            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
+            <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+            ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+          </div>
+        </div>`;
+    }
+
+    function renderQuestions() {
+      const query = document.getElementById("searchQ").value.trim().toLowerCase();
+      const typeFilter = document.getElementById("filterQType").value;
+      const catFilter = document.getElementById("filterQCategory").value;
+
+      if (!mainQuestionsSW) {
+        mainQuestionsSW = createSlidingWindowController({
+          scrollEl: window,
+          containerEl: document.getElementById("questionsList"),
+          topSpacerEl: document.getElementById("questionsTopSpacer"),
+          bottomSpacerEl: document.getElementById("questionsBottomSpacer"),
+          badgeEl: document.getElementById("questionsWindowBadge"),
+          renderItem: (q) => buildSingleQuestionCardHtml(q),
+          estimateHeight: 220,
+          threshold: 700
+        });
+      }
+
+      let qCounter = 0;
+      const filtered = [];
+      for (let i = 0; i < questionsCache.length; i++) {
+        const q = questionsCache[i];
+        const qt = (q.q_type || "mcq").toLowerCase();
+        if (typeFilter !== "all" && qt !== typeFilter) continue;
+        if (catFilter !== "all" && (q.category || "") !== catFilter) continue;
+        if (query) {
+          const match =
+            (q.question || "").toLowerCase().includes(query) ||
+            (q.category || "").toLowerCase().includes(query) ||
+            (q.written_answer || "").toLowerCase().includes(query) ||
+            (q.explanation || "").toLowerCase().includes(query);
+          if (!match) continue;
+        }
+        if (qt !== "title") qCounter += 1;
+        filtered.push({ ...q, _displayNum: qCounter });
+      }
+
+      window.scrollTo(0, 0);
+      mainQuestionsSW.setItems(
+        filtered,
+        `<div class="card" style="text-align:center; color:var(--hint);">لا توجد عناصر مطابقة للبحث أو الفلتر.</div>`
+      );
     }
 
     async function renameCurrentBank() {
@@ -1726,44 +1942,90 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "دمج وحفظ"; }
     }
 
+    function ensureModalListStructure(listEl, prefix) {
+      if (!listEl.dataset.swInit) {
+        listEl.dataset.swInit = "1";
+        listEl.innerHTML = `
+          <div id="${prefix}_top" class="sw-spacer"></div>
+          <div id="${prefix}_body"></div>
+          <div id="${prefix}_bot" class="sw-spacer"></div>
+        `;
+      }
+      return {
+        top: document.getElementById(`${prefix}_top`),
+        body: document.getElementById(`${prefix}_body`),
+        bot: document.getElementById(`${prefix}_bot`)
+      };
+    }
+
     async function openExportCsvModal(bankId, bankName, preloadedQuestions = null) {
       exportTargetBankId = bankId;
       document.getElementById("exportCsvModalTitle").textContent = `تصدير CSV — ${bankName}`;
       const listEl = document.getElementById("csvExportQuestionsList");
-      listEl.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
+      const parts = ensureModalListStructure(listEl, "csv_sw");
+      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
       openModal("exportCsvModal");
 
       exportBankQuestions = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
-      listEl.innerHTML = "";
-      exportBankQuestions.forEach((q, idx) => {
-        const labelPrefix = q.q_type === "title" ? "[عنوان]" : (q.q_type === "written" ? "[Written]" : `${idx + 1}.`);
-        listEl.innerHTML += `
-          <label class="select-q-item" id="csv_exp_row_${q.id}" style="cursor:pointer;">
-            <input type="checkbox" class="csv-exp-chk" value="${q.id}" checked onchange="updateCsvExportCounter()" />
-            <span style="line-height:1.4;">${labelPrefix} ${escHtml(q.question)}</span>
-          </label>`;
-      });
+      csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
+
+      if (!csvExportSW) {
+        csvExportSW = createSlidingWindowController({
+          scrollEl: listEl,
+          containerEl: parts.body,
+          topSpacerEl: parts.top,
+          bottomSpacerEl: parts.bot,
+          renderItem: (q, idx) => {
+            const labelPrefix = q.q_type === "title" ? "[عنوان]" : (q.q_type === "written" ? "[Written]" : `${idx + 1}.`);
+            const checked = csvSelectedIdsSet.has(q.id);
+            return `
+              <label class="select-q-item ${checked ? "" : "excluded"}" id="csv_exp_row_${q.id}" style="cursor:pointer;">
+                <input type="checkbox" class="csv-exp-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onCsvItemToggle(${q.id}, this)" />
+                <span style="line-height:1.4;">${labelPrefix} ${escHtml(q.question)}</span>
+              </label>`;
+          },
+          estimateHeight: 46,
+          threshold: 250
+        });
+      }
+
+      listEl.scrollTop = 0;
+      csvExportSW.setItems(exportBankQuestions);
+      updateCsvExportCounter();
+    }
+
+    function onCsvItemToggle(qId, chkEl) {
+      const row = document.getElementById("csv_exp_row_" + qId);
+      if (chkEl.checked) {
+        csvSelectedIdsSet.add(qId);
+        if (row) row.classList.remove("excluded");
+      } else {
+        csvSelectedIdsSet.delete(qId);
+        if (row) row.classList.add("excluded");
+      }
       updateCsvExportCounter();
     }
 
     function updateCsvExportCounter() {
-      const chks = document.querySelectorAll(".csv-exp-chk");
-      let count = 0;
-      chks.forEach(c => {
-        const row = document.getElementById("csv_exp_row_" + c.value);
-        if (c.checked) { count++; if (row) row.classList.remove("excluded"); }
-        else { if (row) row.classList.add("excluded"); }
-      });
-      document.getElementById("csvExportCountBadge").textContent = `العناصر المحددة: ${count} من ${chks.length}`;
+      document.getElementById("csvExportCountBadge").textContent = `العناصر المحددة: ${csvSelectedIdsSet.size} من ${exportBankQuestions.length}`;
     }
 
     function toggleAllCsvExport(state) {
-      document.querySelectorAll(".csv-exp-chk").forEach(c => c.checked = state);
+      if (state) {
+        csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
+      } else {
+        csvSelectedIdsSet.clear();
+      }
+      document.querySelectorAll(".csv-exp-chk").forEach(c => {
+        c.checked = state;
+        const row = document.getElementById("csv_exp_row_" + c.value);
+        if (row) row.classList.toggle("excluded", !state);
+      });
       updateCsvExportCounter();
     }
 
     async function submitExportCsv() {
-      const selectedIds = Array.from(document.querySelectorAll(".csv-exp-chk:checked")).map(c => parseInt(c.value));
+      const selectedIds = exportBankQuestions.filter(q => csvSelectedIdsSet.has(q.id)).map(q => q.id);
       if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
       const btn = document.getElementById("btnConfirmExportCsv");
       btn.disabled = true;
@@ -1860,8 +2122,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const hasCatFilter = pdfAvailableCategories.length > 0;
 
       pdfStudioItems.forEach(q => {
-        const chk = document.querySelector(`.pdf-stu-chk[value="${q.id}"]`);
-        if (!chk) return;
         const qt = (q.q_type || "mcq").toLowerCase();
         let match = true;
         if (qt === "title") {
@@ -1870,7 +2130,16 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           if (typeFilter !== "all" && qt !== typeFilter) match = false;
           if (hasCatFilter && !pdfSelectedCategories.has(q.category || "")) match = false;
         }
-        chk.checked = match;
+        if (match) pdfSelectedIdsSet.add(q.id);
+        else pdfSelectedIdsSet.delete(q.id);
+      });
+
+      document.querySelectorAll(".pdf-stu-chk").forEach(c => {
+        const qId = parseInt(c.value);
+        const isChecked = pdfSelectedIdsSet.has(qId);
+        c.checked = isChecked;
+        const row = document.getElementById("pdf_stu_row_" + qId);
+        if (row) row.classList.toggle("excluded", !isChecked);
       });
       updatePdfStudioCounter();
     }
@@ -1886,54 +2155,88 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("pdfQuestionTypeFilter").value = "all";
 
       const listEl = document.getElementById("pdfStudioQuestionsList");
-      listEl.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري تحميل العناصر...</div>`;
+      const parts = ensureModalListStructure(listEl, "pdf_sw");
+      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري تحميل العناصر...</div>`;
       openModal("pdfStudioModal");
 
-      pdfStudioItems = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      const rawItems = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      let qIdx = 0;
+      pdfStudioItems = rawItems.map(q => {
+        const qt = (q.q_type || "mcq").toLowerCase();
+        if (qt !== "title") qIdx++;
+        return { ...q, _qIdx: qIdx };
+      });
+
+      pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
       pdfAvailableCategories = Array.from(new Set(pdfStudioItems.map(q => (q.category || "").trim()).filter(Boolean)));
       pdfSelectedCategories = new Set(pdfAvailableCategories);
       renderPdfCategoryChips();
 
-      listEl.innerHTML = "";
-      let qIdx = 0;
-      pdfStudioItems.forEach(q => {
-        const qt = (q.q_type || "mcq").toLowerCase();
-        let badgeHtml = "";
-        if (qt === "title") {
-          badgeHtml = `<span style="color:#64b5ff; font-weight:700;">[عنوان محاضرة]</span>`;
-        } else {
-          qIdx++;
-          const typeTag = qt === "written" ? `<span style="color:var(--warn);">[Written]</span> ` : "";
-          const catTag = q.category ? `<span style="color:#64b5ff;">(${escHtml(q.category)})</span> ` : "";
-          badgeHtml = `${qIdx}. ${typeTag}${catTag}`;
-        }
-        listEl.innerHTML += `
-          <label class="select-q-item" id="pdf_stu_row_${q.id}" style="cursor:pointer;">
-            <input type="checkbox" class="pdf-stu-chk" value="${q.id}" checked onchange="updatePdfStudioCounter()" />
-            <span style="line-height:1.4;">${badgeHtml} ${escHtml(q.question)}</span>
-          </label>`;
-      });
+      if (!pdfStudioSW) {
+        pdfStudioSW = createSlidingWindowController({
+          scrollEl: listEl,
+          containerEl: parts.body,
+          topSpacerEl: parts.top,
+          bottomSpacerEl: parts.bot,
+          renderItem: (q) => {
+            const qt = (q.q_type || "mcq").toLowerCase();
+            let badgeHtml = "";
+            if (qt === "title") {
+              badgeHtml = `<span style="color:#64b5ff; font-weight:700;">[عنوان محاضرة]</span>`;
+            } else {
+              const typeTag = qt === "written" ? `<span style="color:var(--warn);">[Written]</span> ` : "";
+              const catTag = q.category ? `<span style="color:#64b5ff;">(${escHtml(q.category)})</span> ` : "";
+              badgeHtml = `${q._qIdx}. ${typeTag}${catTag}`;
+            }
+            const checked = pdfSelectedIdsSet.has(q.id);
+            return `
+              <label class="select-q-item ${checked ? "" : "excluded"}" id="pdf_stu_row_${q.id}" style="cursor:pointer;">
+                <input type="checkbox" class="pdf-stu-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPdfItemToggle(${q.id}, this)" />
+                <span style="line-height:1.4;">${badgeHtml} ${escHtml(q.question)}</span>
+              </label>`;
+          },
+          estimateHeight: 48,
+          threshold: 250
+        });
+      }
+
+      listEl.scrollTop = 0;
+      pdfStudioSW.setItems(pdfStudioItems);
+      updatePdfStudioCounter();
+    }
+
+    function onPdfItemToggle(qId, chkEl) {
+      const row = document.getElementById("pdf_stu_row_" + qId);
+      if (chkEl.checked) {
+        pdfSelectedIdsSet.add(qId);
+        if (row) row.classList.remove("excluded");
+      } else {
+        pdfSelectedIdsSet.delete(qId);
+        if (row) row.classList.add("excluded");
+      }
       updatePdfStudioCounter();
     }
 
     function updatePdfStudioCounter() {
-      const chks = document.querySelectorAll(".pdf-stu-chk");
-      let count = 0;
-      chks.forEach(c => {
-        const row = document.getElementById("pdf_stu_row_" + c.value);
-        if (c.checked) { count++; if (row) row.classList.remove("excluded"); }
-        else { if (row) row.classList.add("excluded"); }
-      });
-      document.getElementById("pdfStudioCountBadge").textContent = `العناصر المحددة: ${count} من ${chks.length}`;
+      document.getElementById("pdfStudioCountBadge").textContent = `العناصر المحددة: ${pdfSelectedIdsSet.size} من ${pdfStudioItems.length}`;
     }
 
     function toggleAllPdfItems(state) {
-      document.querySelectorAll(".pdf-stu-chk").forEach(c => c.checked = state);
+      if (state) {
+        pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
+      } else {
+        pdfSelectedIdsSet.clear();
+      }
+      document.querySelectorAll(".pdf-stu-chk").forEach(c => {
+        c.checked = state;
+        const row = document.getElementById("pdf_stu_row_" + c.value);
+        if (row) row.classList.toggle("excluded", !state);
+      });
       updatePdfStudioCounter();
     }
 
     async function submitExportPdfPair() {
-      const selectedIds = Array.from(document.querySelectorAll(".pdf-stu-chk:checked")).map(c => parseInt(c.value));
+      const selectedIds = pdfStudioItems.filter(q => pdfSelectedIdsSet.has(q.id)).map(q => q.id);
       if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
 
       const settings = {
@@ -2318,34 +2621,68 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const bankId = parseInt(document.getElementById("pubBankSelect").value);
       if (!bankId) return;
       const listEl = document.getElementById("selectiveQuestionsList");
-      listEl.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
-      publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
-      listEl.innerHTML = "";
+      const parts = ensureModalListStructure(listEl, "pub_sw");
+      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
+
+      const rawItems = await api(`/api/banks/${bankId}/questions`);
       let qIdx = 0;
-      publishQuestionsCache.forEach(q => {
+      publishQuestionsCache = rawItems.map(q => {
         const prefix = q.q_type === "title" ? "[عنوان]" : `${++qIdx}.`;
-        listEl.innerHTML += `
-          <label class="select-q-item" id="sel_row_${q.id}" style="cursor:pointer;">
-            <input type="checkbox" class="sel-q-chk" value="${q.id}" checked onchange="updateSelectedCounter()" />
-            <span style="line-height:1.4;">${prefix} ${escHtml(q.question)}</span>
-          </label>`;
+        return { ...q, _prefix: prefix };
       });
+      pubSelectedIdsSet = new Set(publishQuestionsCache.map(q => q.id));
+
+      if (!selectivePubSW) {
+        selectivePubSW = createSlidingWindowController({
+          scrollEl: listEl,
+          containerEl: parts.body,
+          topSpacerEl: parts.top,
+          bottomSpacerEl: parts.bot,
+          renderItem: (q) => {
+            const checked = pubSelectedIdsSet.has(q.id);
+            return `
+              <label class="select-q-item ${checked ? "" : "excluded"}" id="sel_row_${q.id}" style="cursor:pointer;">
+                <input type="checkbox" class="sel-q-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPubItemToggle(${q.id}, this)" />
+                <span style="line-height:1.4;">${q._prefix} ${escHtml(q.question)}</span>
+              </label>`;
+          },
+          estimateHeight: 46,
+          threshold: 250
+        });
+      }
+
+      listEl.scrollTop = 0;
+      selectivePubSW.setItems(publishQuestionsCache);
+      updateSelectedCounter();
+    }
+
+    function onPubItemToggle(qId, chkEl) {
+      const row = document.getElementById("sel_row_" + qId);
+      if (chkEl.checked) {
+        pubSelectedIdsSet.add(qId);
+        if (row) row.classList.remove("excluded");
+      } else {
+        pubSelectedIdsSet.delete(qId);
+        if (row) row.classList.add("excluded");
+      }
       updateSelectedCounter();
     }
 
     function updateSelectedCounter() {
-      const chks = document.querySelectorAll(".sel-q-chk");
-      let count = 0;
-      chks.forEach(c => {
-        const row = document.getElementById("sel_row_" + c.value);
-        if (c.checked) { count++; if (row) row.classList.remove("excluded"); }
-        else { if (row) row.classList.add("excluded"); }
-      });
-      document.getElementById("selectedCountBadge").textContent = `العناصر المحددة: ${count} من ${chks.length}`;
+      document.getElementById("selectedCountBadge").textContent = `العناصر المحددة: ${pubSelectedIdsSet.size} من ${publishQuestionsCache.length}`;
     }
 
     function toggleAllSelective(state) {
-      document.querySelectorAll(".sel-q-chk").forEach(c => c.checked = state);
+      if (state) {
+        pubSelectedIdsSet = new Set(publishQuestionsCache.map(q => q.id));
+      } else {
+        pubSelectedIdsSet.clear();
+      }
+      document.querySelectorAll(".sel-q-chk").forEach(c => {
+        c.checked = state;
+        const row = document.getElementById("sel_row_" + c.value);
+        if (row) row.classList.toggle("excluded", !state);
+      });
       updateSelectedCounter();
     }
 
@@ -2355,7 +2692,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       let qIds = [];
       if (document.getElementById("enableSelectiveMode").checked) {
-        qIds = Array.from(document.querySelectorAll(".sel-q-chk:checked")).map(c => parseInt(c.value));
+        qIds = publishQuestionsCache.filter(q => pubSelectedIdsSet.has(q.id)).map(q => q.id);
       } else {
         if (!publishQuestionsCache.length) {
           publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
