@@ -23,7 +23,6 @@ def _is_arabic_dominant(text: str) -> bool:
 
 
 def _sanitize_glyphs(text: str) -> str:
-    """Remove invisible/control/problematic unicode glyphs that render as missing boxes."""
     if not text:
         return ""
     s = str(text)
@@ -34,7 +33,6 @@ def _sanitize_glyphs(text: str) -> str:
 
 
 def _shape_single_line(line: str) -> str:
-    """Shape a single line safely without reversing multi-line order."""
     s = _sanitize_glyphs(line)
     if not s:
         return ""
@@ -129,7 +127,7 @@ def _pick_font(style: str, bold: bool = False) -> fitz.Font:
             os.path.join(here, "fonts", "Cairo-Bold.ttf" if bold else "Cairo-Regular.ttf"),
             os.path.join(here, "fonts", "Amiri-Bold.ttf" if bold else "Amiri-Regular.ttf"),
         ]
-    else:  # soft_rounded
+    else:
         local_candidates = [
             os.path.join(here, "fonts", "Cairo-Bold.ttf" if bold else "Cairo-Regular.ttf"),
             os.path.join(here, "fonts", "NotoSansArabic-Bold.ttf" if bold else "NotoSansArabic-Regular.ttf"),
@@ -137,40 +135,19 @@ def _pick_font(style: str, bold: bool = False) -> fitz.Font:
             os.path.join(here, "fonts", "NotoNaskhArabic-Regular.ttf"),
         ]
 
-    if style_key == "soft_rounded":
-        sys_candidates = (
-            [
-                "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
-            ]
-            if bold
-            else [
-                "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
-            ]
-        )
-    elif style_key == "bold_friendly":
-        sys_candidates = [
+    sys_candidates = (
+        [
             "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         ]
-    else:  # clean_sans
-        sys_candidates = (
-            [
-                "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            ]
-            if bold
-            else [
-                "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            ]
-        )
+        if bold
+        else [
+            "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ]
+    )
 
     for path in local_candidates + sys_candidates:
         if os.path.exists(path):
@@ -216,13 +193,61 @@ def build_bank_pdf_bytes(
     col_correct = _hex_to_rgb(cfg.get("col_correct"), (0.020, 0.588, 0.412))
     correct_underline = bool(cfg.get("correct_underline", True))
     show_expl = bool(cfg.get("show_expl", True))
+    show_category = bool(cfg.get("show_category", True))
     opt_style = str(cfg.get("opt_style") or "A")
     font_style = str(cfg.get("font_style") or "soft_rounded")
+
+    # Section title (lecture title) styling
+    col_sec_bg = _hex_to_rgb(cfg.get("col_sec_bg"), (0.918, 0.949, 0.996))
+    col_sec_border = _hex_to_rgb(cfg.get("col_sec_border"), (0.576, 0.722, 0.969))
+    col_sec_text = _hex_to_rgb(cfg.get("col_sec_text"), (0.118, 0.227, 0.541))
+    sec_font_size = max(11.0, min(22.0, float(cfg.get("sec_font_size") or 13.5)))
+    sec_bordered = bool(cfg.get("sec_bordered", True))
+
+    # Top Cover / Main Heading before Index
+    cover_enabled = bool(cfg.get("cover_enabled", True))
+    cover_title = _sanitize_glyphs(str(cfg.get("cover_title") or bank_name or "Question Bank")).strip()
+    cover_subtitle = _sanitize_glyphs(str(cfg.get("cover_subtitle") or "")).strip()
+    cover_align = str(cfg.get("cover_align") or "center").strip().lower()  # center | right | left
+    cover_size = max(13.0, min(30.0, float(cfg.get("cover_size") or 19.0)))
+    cover_color = _hex_to_rgb(cfg.get("cover_color"), (0.118, 0.227, 0.541))
+    cover_bordered = bool(cfg.get("cover_bordered", True))
+
+    # Table of Contents / Index settings
+    has_any_titles = any((q.get("q_type") or "mcq").lower() == "title" for q in questions)
+    show_index = bool(cfg.get("show_index", True)) and has_any_titles
+    index_title = _sanitize_glyphs(str(cfg.get("index_title") or "Table of Contents / فهرس المحاضرات")).strip()
+
+    # Custom headings placed before specific question numbers
+    custom_headings = cfg.get("custom_headings") or []
+    headings_before_q: Dict[int, List[Dict[str, Any]]] = {}
+    running_header_text = ""
+    for ch in custom_headings:
+        if not isinstance(ch, dict):
+            continue
+        pl = str(ch.get("placement") or "").strip()
+        if pl == "running_header":
+            running_header_text = _sanitize_glyphs(str(ch.get("text") or "")).strip()
+        elif pl.startswith("before_q_"):
+            try:
+                q_target_num = int(pl.replace("before_q_", ""))
+                headings_before_q.setdefault(q_target_num, []).append(ch)
+            except ValueError:
+                pass
+        elif pl == "top_first" and not cfg.get("cover_title"):
+            cover_enabled = True
+            cover_title = _sanitize_glyphs(str(ch.get("text") or cover_title)).strip()
+            cover_subtitle = _sanitize_glyphs(str(ch.get("subtitle") or cover_subtitle)).strip()
+            cover_align = str(ch.get("align") or cover_align).strip().lower()
+            cover_size = max(13.0, min(30.0, float(ch.get("font_size") or cover_size)))
+            cover_color = _hex_to_rgb(ch.get("color"), cover_color)
+            cover_bordered = bool(ch.get("bordered", cover_bordered))
 
     raw_body_font = float(cfg.get("body_font") or 13.0)
     body_size = max(10.0, min(17.5, raw_body_font * 0.92))
     opt_size = max(9.5, body_size - 0.3)
     expl_size = max(9.0, body_size - 1.2)
+    cat_size = max(8.0, body_size - 2.6)
     line_height = body_size * 1.48
     opt_line_height = opt_size * 1.44
     expl_line_height = expl_size * 1.40
@@ -243,101 +268,361 @@ def build_bank_pdf_bytes(
     card_pad_y = 12.0
     inner_w = content_w - 2 * card_pad_x
 
-    doc = fitz.open()
     clean_bank_name = _sanitize_glyphs(str(bank_name or "Question Bank")).strip()
     bank_is_ar = _is_arabic_dominant(clean_bank_name)
+    total_q_only = sum(1 for x in questions if (x.get("q_type") or "mcq").lower() != "title")
 
-    def _new_page(is_first: bool = False) -> Tuple[fitz.Page, float]:
-        pg = doc.new_page(width=page_w, height=page_h)
+    def _create_blank_page(target_doc: fitz.Document, show_running: bool = True) -> Tuple[fitz.Page, float]:
+        pg = target_doc.new_page(width=page_w, height=page_h)
         if col_page_bg != (1.0, 1.0, 1.0):
             pg.draw_rect(fitz.Rect(0, 0, page_w, page_h), color=None, fill=col_page_bg)
+        y_cur = margin_top
+        if show_running and running_header_text:
+            rh_shaped = _shape_single_line(running_header_text)
+            rh_tw = fitz.TextWriter(pg.rect)
+            rh_w = font_reg.text_length(rh_shaped, fontsize=8.5)
+            rh_tw.append(((page_w - rh_w) / 2.0, y_cur - 12.0), rh_shaped, font=font_reg, fontsize=8.5)
+            rh_tw.write_text(pg, color=(0.45, 0.50, 0.58))
+        return pg, y_cur
 
-        y_cursor = margin_top
-        if is_first:
-            header_h = 34.0
-            pg.draw_line(
-                fitz.Point(margin_x, y_cursor + header_h),
-                fitz.Point(page_w - margin_x, y_cursor + header_h),
-                color=col_q_num,
-                width=1.5,
-            )
-            title_shaped = _shape_single_line(clean_bank_name)
-            title_tw = fitz.TextWriter(pg.rect)
-            if bank_is_ar:
-                tw_title_w = font_bold.text_length(title_shaped, fontsize=14.5)
-                title_tw.append((page_w - margin_x - tw_title_w, y_cursor + 19), title_shaped, font=font_bold, fontsize=14.5)
-            else:
-                title_tw.append((margin_x, y_cursor + 19), title_shaped, font=font_bold, fontsize=14.5)
-            title_tw.write_text(pg, color=col_text)
+    def _draw_cover_block(pg: fitz.Page, y_start: float) -> float:
+        if not cover_enabled or not cover_title:
+            return y_start
+        c_is_ar = _is_arabic_dominant(cover_title)
+        title_lines = _wrap_text(cover_title, font_bold, cover_size, content_w - 28.0)
+        sub_lines = _wrap_text(cover_subtitle, font_reg, max(10.0, cover_size * 0.65), content_w - 28.0) if cover_subtitle else []
 
-            meta_raw = f"{len(questions)} سؤال" if bank_is_ar else f"{len(questions)} Questions"
-            meta_str = _shape_single_line(meta_raw)
-            meta_tw = fitz.TextWriter(pg.rect)
-            if bank_is_ar:
-                meta_tw.append((margin_x, y_cursor + 19), meta_str, font=font_reg, fontsize=9.5)
-            else:
-                meta_w = font_reg.text_length(meta_str, fontsize=9.5)
-                meta_tw.append((page_w - margin_x - meta_w, y_cursor + 19), meta_str, font=font_reg, fontsize=9.5)
-            meta_tw.write_text(pg, color=(0.38, 0.43, 0.50))
+        t_lh = cover_size * 1.38
+        s_lh = max(10.0, cover_size * 0.65) * 1.38
+        box_h = 16.0 + len(title_lines) * t_lh + (6.0 + len(sub_lines) * s_lh if sub_lines else 0.0) + 12.0
 
-            y_cursor += header_h + 13.0
-        return pg, y_cursor
-
-    def _draw_footer(pg: fitz.Page, p_num: int, total_p: int) -> None:
-        y_line = page_h - 28.0
-        pg.draw_line(
-            fitz.Point(margin_x + 8.0, y_line),
-            fitz.Point(page_w - margin_x - 8.0, y_line),
-            color=col_card_border,
-            width=0.6,
-        )
-
-        page_badge_str = _shape_single_line(f"{p_num} / {total_p}")
-        badge_w = max(46.0, font_bold.text_length(page_badge_str, fontsize=8.5) + 18.0)
-        badge_h = 16.0
-        badge_x = (page_w - badge_w) / 2.0
-        badge_y = page_h - 22.0
-
-        badge_rect = fitz.Rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h)
-        pg.draw_rect(
-            badge_rect,
-            color=col_card_border,
-            fill=col_card_bg,
-            width=0.7,
-            radius=0.45,
-        )
-
-        txt_w = font_bold.text_length(page_badge_str, fontsize=8.5)
-        page_tw = fitz.TextWriter(pg.rect)
-        page_tw.append(
-            (badge_x + (badge_w - txt_w) / 2.0, badge_y + 11.2),
-            page_badge_str,
-            font=font_bold,
-            fontsize=8.5,
-        )
-        page_tw.write_text(pg, color=col_badge_text)
-
-        bank_shaped = _shape_single_line(clean_bank_name)
-        bank_tw = fitz.TextWriter(pg.rect)
-        if bank_is_ar:
-            bw = font_reg.text_length(bank_shaped, fontsize=8.5)
-            bank_tw.append((page_w - margin_x - 8.0 - bw, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
+        box_rect = fitz.Rect(margin_x, y_start, page_w - margin_x, y_start + box_h)
+        if cover_bordered:
+            pg.draw_rect(box_rect, color=cover_color, fill=col_sec_bg, width=1.2, radius=0.08)
         else:
-            bank_tw.append((margin_x + 8.0, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
-        bank_tw.write_text(pg, color=(0.45, 0.50, 0.58))
+            pg.draw_line(
+                fitz.Point(margin_x, y_start + box_h),
+                fitz.Point(page_w - margin_x, y_start + box_h),
+                color=cover_color,
+                width=1.4,
+            )
 
-    page, cur_y = _new_page(is_first=True)
+        cy = y_start + 14.0
+        tw = fitz.TextWriter(pg.rect)
+        for ln in title_lines:
+            shaped = _shape_single_line(ln)
+            lw = font_bold.text_length(shaped, fontsize=cover_size)
+            if cover_align == "center":
+                lx = (page_w - lw) / 2.0
+            elif cover_align == "left" or (cover_align not in ("right", "center") and not c_is_ar):
+                lx = margin_x + 14.0
+            else:
+                lx = page_w - margin_x - 14.0 - lw
+            tw.append((lx, cy + cover_size * 0.9), shaped, font=font_bold, fontsize=cover_size)
+            cy += t_lh
+        tw.write_text(pg, color=cover_color)
 
-    for idx, q in enumerate(questions, start=1):
-        q_raw = _clean_question_text(q.get("question", ""))
-        opts = q.get("options") or [q.get("opt1", ""), q.get("opt2", ""), q.get("opt3", ""), q.get("opt4", "")]
+        if sub_lines:
+            cy += 4.0
+            stw = fitz.TextWriter(pg.rect)
+            sub_sz = max(10.0, cover_size * 0.65)
+            for ln in sub_lines:
+                shaped = _shape_single_line(ln)
+                lw = font_reg.text_length(shaped, fontsize=sub_sz)
+                if cover_align == "center":
+                    lx = (page_w - lw) / 2.0
+                elif cover_align == "left" or (cover_align not in ("right", "center") and not c_is_ar):
+                    lx = margin_x + 14.0
+                else:
+                    lx = page_w - margin_x - 14.0 - lw
+                stw.append((lx, cy + sub_sz * 0.9), shaped, font=font_reg, fontsize=sub_sz)
+                cy += s_lh
+            stw.write_text(pg, color=(0.32, 0.38, 0.46))
+
+        # Subtle badge showing question count & Solved/Unsolved mode
+        mode_lbl = ("محلول" if solved else "غير محلول") if bank_is_ar else ("Solved" if solved else "Unsolved")
+        q_lbl = f"{total_q_only} سؤال • {mode_lbl}" if bank_is_ar else f"{total_q_only} Questions • {mode_lbl}"
+        q_shaped = _shape_single_line(q_lbl)
+        qw = font_bold.text_length(q_shaped, fontsize=8.5)
+        mtw = fitz.TextWriter(pg.rect)
+        mtw.append(((page_w - qw) / 2.0, y_start + box_h - 6.0), q_shaped, font=font_bold, fontsize=8.5)
+        mtw.write_text(pg, color=(0.40, 0.46, 0.55))
+
+        return y_start + box_h + 14.0
+
+    def _draw_custom_heading_box(pg: fitz.Page, y_start: float, ch: Dict[str, Any]) -> float:
+        h_txt = _sanitize_glyphs(str(ch.get("text") or "")).strip()
+        if not h_txt:
+            return y_start
+        h_sub = _sanitize_glyphs(str(ch.get("subtitle") or "")).strip()
+        h_sz = max(11.0, min(26.0, float(ch.get("font_size") or 14.5)))
+        h_col = _hex_to_rgb(ch.get("color"), col_sec_text)
+        h_align = str(ch.get("align") or "center").strip().lower()
+        h_border = bool(ch.get("bordered", False))
+
+        lines = _wrap_text(h_txt, font_bold, h_sz, content_w - 24.0)
+        sub_lines = _wrap_text(h_sub, font_reg, max(9.5, h_sz * 0.72), content_w - 24.0) if h_sub else []
+        lh = h_sz * 1.38
+        slh = max(9.5, h_sz * 0.72) * 1.35
+        bh = 10.0 + len(lines) * lh + (3.0 + len(sub_lines) * slh if sub_lines else 0.0) + 8.0
+
+        if y_start + bh > page_h - margin_bottom:
+            pg, y_start = _create_blank_page(pg.parent)
+
+        if h_border:
+            pg.draw_rect(
+                fitz.Rect(margin_x, y_start, page_w - margin_x, y_start + bh),
+                color=h_col,
+                fill=col_sec_bg,
+                width=0.9,
+                radius=0.08,
+            )
+
+        cy = y_start + 8.0
+        tw = fitz.TextWriter(pg.rect)
+        for ln in lines:
+            sh = _shape_single_line(ln)
+            lw = font_bold.text_length(sh, fontsize=h_sz)
+            if h_align == "center":
+                lx = (page_w - lw) / 2.0
+            elif h_align == "left":
+                lx = margin_x + 12.0
+            else:
+                lx = page_w - margin_x - 12.0 - lw
+            tw.append((lx, cy + h_sz * 0.88), sh, font=font_bold, fontsize=h_sz)
+            cy += lh
+        tw.write_text(pg, color=h_col)
+
+        if sub_lines:
+            cy += 2.0
+            stw = fitz.TextWriter(pg.rect)
+            ssz = max(9.5, h_sz * 0.72)
+            for ln in sub_lines:
+                sh = _shape_single_line(ln)
+                lw = font_reg.text_length(sh, fontsize=ssz)
+                if h_align == "center":
+                    lx = (page_w - lw) / 2.0
+                elif h_align == "left":
+                    lx = margin_x + 12.0
+                else:
+                    lx = page_w - margin_x - 12.0 - lw
+                stw.append((lx, cy + ssz * 0.88), sh, font=font_reg, fontsize=ssz)
+                cy += slh
+            stw.write_text(pg, color=(0.35, 0.42, 0.50))
+
+        return y_start + bh + 10.0
+
+    # --- STEP 1: Render questions & section titles into content_doc to capture exact page numbers & Y positions ---
+    content_doc = fitz.open()
+    page, cur_y = _create_blank_page(content_doc, show_running=False)
+    if not show_index:
+        cur_y = _draw_cover_block(page, cur_y)
+
+    toc_entries: List[Dict[str, Any]] = []
+    q_num = 0
+
+    for item in questions:
+        q_type = (item.get("q_type") or "mcq").strip().lower()
+
+        # Lecture / Section Title row (Centered, Bold, Clear & Professional)
+        if q_type == "title":
+            sec_raw = _sanitize_glyphs(str(item.get("question") or "")).strip()
+            if not sec_raw:
+                continue
+            sec_lines = _wrap_text(sec_raw, font_bold, sec_font_size, content_w - 32.0)
+            sec_lh = sec_font_size * 1.42
+            sec_h = 12.0 + max(1, len(sec_lines)) * sec_lh + 10.0
+
+            # Ensure title doesn't get stranded at the very bottom without at least 75pt below it
+            if cur_y + sec_h + 75.0 > (page_h - margin_bottom) and cur_y > margin_top + 10.0:
+                page, cur_y = _create_blank_page(content_doc)
+
+            target_page_idx = len(content_doc) - 1
+            target_y = max(margin_top, cur_y - 6.0)
+            toc_entries.append({
+                "title": sec_raw,
+                "content_page_idx": target_page_idx,
+                "y": target_y,
+            })
+
+            sec_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + sec_h)
+            if sec_bordered:
+                page.draw_rect(sec_rect, color=col_sec_border, fill=col_sec_bg, width=1.1, radius=0.14)
+            else:
+                page.draw_rect(sec_rect, color=None, fill=col_sec_bg, radius=0.14)
+
+            # Accent side bars for visual polish
+            page.draw_rect(
+                fitz.Rect(margin_x, cur_y + 4.0, margin_x + 3.5, cur_y + sec_h - 4.0),
+                color=None,
+                fill=col_q_num,
+                radius=0.5,
+            )
+            page.draw_rect(
+                fitz.Rect(page_w - margin_x - 3.5, cur_y + 4.0, page_w - margin_x, cur_y + sec_h - 4.0),
+                color=None,
+                fill=col_q_num,
+                radius=0.5,
+            )
+
+            sy = cur_y + 11.0
+            stw = fitz.TextWriter(page.rect)
+            for ln in sec_lines:
+                sh = _shape_single_line(ln)
+                lw = font_bold.text_length(sh, fontsize=sec_font_size)
+                lx = (page_w - lw) / 2.0  # Centered
+                stw.append((lx, sy + sec_font_size * 0.88), sh, font=font_bold, fontsize=sec_font_size)
+                sy += sec_lh
+            stw.write_text(page, color=col_sec_text)
+
+            cur_y += sec_h + gap_questions
+            continue
+
+        q_num += 1
+        if q_num in headings_before_q:
+            for ch in headings_before_q[q_num]:
+                cur_y = _draw_custom_heading_box(page, cur_y, ch)
+
+        q_raw = _clean_question_text(item.get("question", ""))
+        cat_raw = _sanitize_glyphs(str(item.get("category") or "")).strip()
+        expl_raw = _sanitize_glyphs(str(item.get("explanation") or "")).strip()
+
+        if q_type == "written":
+            q_is_ar = _is_arabic_dominant(q_raw)
+            q_full_str = f"{q_num}. {q_raw}"
+
+            # Reserve space on top-right/left if category badge is shown
+            cat_badge_w = 0.0
+            cat_shaped = ""
+            if show_category and cat_raw:
+                cat_shaped = _shape_single_line(cat_raw)
+                cat_badge_w = font_bold.text_length(cat_shaped, fontsize=cat_size) + 16.0
+
+            q_avail_w = inner_w - (cat_badge_w + 8.0 if cat_badge_w > 0 else 0.0)
+            q_raw_lines = _wrap_text(q_full_str, font_bold, body_size, max(120.0, q_avail_w))
+            q_shaped_lines = [_shape_single_line(ln) for ln in q_raw_lines]
+            q_block_h = max(1, len(q_shaped_lines)) * line_height
+
+            w_ans_raw = _sanitize_glyphs(str(item.get("written_answer") or "")).strip()
+            ans_lines: List[str] = []
+            ans_block_h = 0.0
+            if solved and w_ans_raw:
+                ans_is_ar = _is_arabic_dominant(w_ans_raw) or q_is_ar
+                prefix_lbl = "الإجابة: " if ans_is_ar else "Answer: "
+                ans_raw_lines = _wrap_text(prefix_lbl + w_ans_raw, font_bold, opt_size, inner_w - 16.0)
+                ans_lines = [_shape_single_line(ln) for ln in ans_raw_lines]
+                ans_block_h = 10.0 + len(ans_lines) * opt_line_height + 8.0
+
+            expl_is_ar = _is_arabic_dominant(expl_raw) or q_is_ar
+            expl_lines: List[str] = []
+            expl_block_h = 0.0
+            if solved and show_expl and expl_raw:
+                expl_raw_lines = _wrap_text(expl_raw, font_reg, expl_size, inner_w)
+                expl_lines = [_shape_single_line(ln) for ln in expl_raw_lines]
+                expl_block_h = 8.0 + len(expl_lines) * expl_line_height
+
+            card_h = card_pad_y + q_block_h + ans_block_h + expl_block_h + card_pad_y
+            if cur_y + card_h > (page_h - margin_bottom) and cur_y > margin_top + 10.0:
+                page, cur_y = _create_blank_page(content_doc)
+
+            card_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + card_h)
+            page.draw_rect(card_rect, color=col_card_border, fill=col_card_bg, width=0.9, radius=0.06)
+
+            inner_y = cur_y + card_pad_y
+
+            # Category pill badge
+            if show_category and cat_raw and cat_badge_w > 0:
+                pill_h = cat_size + 6.0
+                if q_is_ar:
+                    px = margin_x + card_pad_x
+                else:
+                    px = page_w - margin_x - card_pad_x - cat_badge_w
+                py = inner_y + 1.0
+                page.draw_rect(
+                    fitz.Rect(px, py, px + cat_badge_w, py + pill_h),
+                    color=col_card_border,
+                    fill=col_badge,
+                    width=0.6,
+                    radius=0.4,
+                )
+                ctw = fitz.TextWriter(page.rect)
+                ctw.append((px + 8.0, py + cat_size + 1.5), cat_shaped, font=font_bold, fontsize=cat_size)
+                ctw.write_text(page, color=col_badge_text)
+
+            q_tw = fitz.TextWriter(page.rect)
+            for line_i, line_str in enumerate(q_shaped_lines):
+                ly = inner_y + body_size + line_i * line_height
+                if q_is_ar:
+                    lw = font_bold.text_length(line_str, fontsize=body_size)
+                    lx = page_w - margin_x - card_pad_x - lw
+                else:
+                    lx = margin_x + card_pad_x
+                q_tw.append((lx, ly), line_str, font=font_bold, fontsize=body_size)
+            q_tw.write_text(page, color=col_text)
+
+            inner_y += q_block_h
+
+            if ans_lines:
+                inner_y += 6.0
+                ans_box_h = len(ans_lines) * opt_line_height + 10.0
+                ans_rect = fitz.Rect(
+                    margin_x + card_pad_x,
+                    inner_y,
+                    page_w - margin_x - card_pad_x,
+                    inner_y + ans_box_h,
+                )
+                page.draw_rect(ans_rect, color=col_correct, fill=(0.935, 0.992, 0.965), width=0.8, radius=0.10)
+                atw = fitz.TextWriter(page.rect)
+                ans_is_ar = _is_arabic_dominant(w_ans_raw) or q_is_ar
+                for a_i, a_str in enumerate(ans_lines):
+                    ay = inner_y + 5.0 + opt_size + a_i * opt_line_height
+                    if ans_is_ar:
+                        aw = font_bold.text_length(a_str, fontsize=opt_size)
+                        ax = page_w - margin_x - card_pad_x - 8.0 - aw
+                    else:
+                        ax = margin_x + card_pad_x + 8.0
+                    atw.append((ax, ay), a_str, font=font_bold, fontsize=opt_size)
+                atw.write_text(page, color=col_correct)
+                inner_y += ans_box_h + 2.0
+
+            if expl_lines:
+                inner_y += 2.0
+                page.draw_line(
+                    fitz.Point(margin_x + card_pad_x, inner_y),
+                    fitz.Point(page_w - margin_x - card_pad_x, inner_y),
+                    color=col_card_border,
+                    width=0.6,
+                )
+                inner_y += 5.0
+                ex_tw = fitz.TextWriter(page.rect)
+                for e_i, e_str in enumerate(expl_lines):
+                    ey = inner_y + expl_size + e_i * expl_line_height
+                    if expl_is_ar:
+                        ew = font_reg.text_length(e_str, fontsize=expl_size)
+                        ex_x = page_w - margin_x - card_pad_x - ew
+                    else:
+                        ex_x = margin_x + card_pad_x
+                    ex_tw.append((ex_x, ey), e_str, font=font_reg, fontsize=expl_size)
+                ex_tw.write_text(page, color=(0.30, 0.35, 0.42))
+
+            cur_y += card_h + gap_questions
+            continue
+
+        # Standard MCQ rendering (no "MCQ" label printed)
+        opts = item.get("options") or [item.get("opt1", ""), item.get("opt2", ""), item.get("opt3", ""), item.get("opt4", "")]
         opts = [_sanitize_glyphs(str(o)).strip() for o in opts if _sanitize_glyphs(str(o)).strip() and str(o).strip() != "-"]
         q_is_ar = _is_arabic_dominant(q_raw) or (not _LATIN_CHAR_RE.search(q_raw) and any(_is_arabic_dominant(o) for o in opts))
-        c_idx = int(q.get("correct_idx", 0) or 0)
-        expl_raw = _sanitize_glyphs(str(q.get("explanation", "") or "")).strip()
+        c_idx = int(item.get("correct_idx", 0) or 0)
 
-        q_full_str = f"{idx}. {q_raw}"
-        q_raw_lines = _wrap_text(q_full_str, font_bold, body_size, inner_w)
+        cat_badge_w = 0.0
+        cat_shaped = ""
+        if show_category and cat_raw:
+            cat_shaped = _shape_single_line(cat_raw)
+            cat_badge_w = font_bold.text_length(cat_shaped, fontsize=cat_size) + 16.0
+
+        q_full_str = f"{q_num}. {q_raw}"
+        q_avail_w = inner_w - (cat_badge_w + 8.0 if cat_badge_w > 0 else 0.0)
+        q_raw_lines = _wrap_text(q_full_str, font_bold, body_size, max(120.0, q_avail_w))
         q_shaped_lines = [_shape_single_line(ln) for ln in q_raw_lines]
         q_block_h = max(1, len(q_shaped_lines)) * line_height
 
@@ -355,7 +640,7 @@ def build_bank_pdf_bytes(
             opts_total_h += max(1, len(o_shaped_lines)) * opt_line_height + (gap_opts if o_i < len(opts) - 1 else 0.0)
 
         expl_is_ar = _is_arabic_dominant(expl_raw) or (q_is_ar and not _LATIN_CHAR_RE.search(expl_raw))
-        expl_lines: List[str] = []
+        expl_lines = []
         expl_block_h = 0.0
         if solved and show_expl and expl_raw:
             expl_raw_lines = _wrap_text(expl_raw, font_reg, expl_size, inner_w)
@@ -365,12 +650,30 @@ def build_bank_pdf_bytes(
         card_h = card_pad_y + q_block_h + gap_q_opts + opts_total_h + expl_block_h + card_pad_y
 
         if cur_y + card_h > (page_h - margin_bottom) and cur_y > margin_top + 10.0:
-            page, cur_y = _new_page(is_first=False)
+            page, cur_y = _create_blank_page(content_doc)
 
         card_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + card_h)
         page.draw_rect(card_rect, color=col_card_border, fill=col_card_bg, width=0.9, radius=0.06)
 
         inner_y = cur_y + card_pad_y
+
+        if show_category and cat_raw and cat_badge_w > 0:
+            pill_h = cat_size + 6.0
+            if q_is_ar:
+                px = margin_x + card_pad_x
+            else:
+                px = page_w - margin_x - card_pad_x - cat_badge_w
+            py = inner_y + 1.0
+            page.draw_rect(
+                fitz.Rect(px, py, px + cat_badge_w, py + pill_h),
+                color=col_card_border,
+                fill=col_badge,
+                width=0.6,
+                radius=0.4,
+            )
+            ctw = fitz.TextWriter(page.rect)
+            ctw.append((px + 8.0, py + cat_size + 1.5), cat_shaped, font=font_bold, fontsize=cat_size)
+            ctw.write_text(page, color=col_badge_text)
 
         q_tw = fitz.TextWriter(page.rect)
         for line_i, line_str in enumerate(q_shaped_lines):
@@ -446,10 +749,152 @@ def build_bank_pdf_bytes(
 
         cur_y += card_h + gap_questions
 
-    total_pages = len(doc)
-    for p_idx in range(total_pages):
-        _draw_footer(doc[p_idx], p_idx + 1, total_pages)
+    # --- STEP 2: Build Cover + Hyperlinked Table of Contents (Index) if enabled ---
+    final_doc = fitz.open()
+    link_specs: List[Dict[str, Any]] = []
 
-    pdf_bytes = doc.tobytes(garbage=4, deflate=True, clean=True)
-    doc.close()
+    if show_index and toc_entries:
+        idx_page, iy = _create_blank_page(final_doc, show_running=False)
+        iy = _draw_cover_block(idx_page, iy)
+
+        # Index Section Header Bar
+        idx_hdr_h = 30.0
+        idx_page.draw_rect(
+            fitz.Rect(margin_x, iy, page_w - margin_x, iy + idx_hdr_h),
+            color=col_q_num,
+            fill=col_q_num,
+            width=0.8,
+            radius=0.18,
+        )
+        ih_shaped = _shape_single_line(index_title)
+        ih_w = font_bold.text_length(ih_shaped, fontsize=12.5)
+        ihtw = fitz.TextWriter(idx_page.rect)
+        ihtw.append(((page_w - ih_w) / 2.0, iy + 19.5), ih_shaped, font=font_bold, fontsize=12.5)
+        ihtw.write_text(idx_page, color=(1.0, 1.0, 1.0))
+        iy += idx_hdr_h + 10.0
+
+        row_font_sz = 9.8
+        row_lh = 14.5
+        num_col_w = 28.0
+        pg_col_w = 42.0
+        title_col_w = content_w - num_col_w - pg_col_w - 28.0
+
+        for t_idx, entry in enumerate(toc_entries, start=1):
+            t_lines = _wrap_text(entry["title"], font_bold, row_font_sz, title_col_w)
+            row_h = max(24.0, len(t_lines) * row_lh + 10.0)
+
+            if iy + row_h > (page_h - margin_bottom):
+                idx_page, iy = _create_blank_page(final_doc, show_running=False)
+
+            row_rect = fitz.Rect(margin_x, iy, page_w - margin_x, iy + row_h)
+            row_fill = col_card_bg if (t_idx % 2 == 1) else (1.0, 1.0, 1.0)
+            idx_page.draw_rect(row_rect, color=col_card_border, fill=row_fill, width=0.55, radius=0.14)
+
+            # Index number pill on the left
+            pill_r = fitz.Rect(margin_x + 8.0, iy + (row_h - 16.0) / 2.0, margin_x + 8.0 + 22.0, iy + (row_h + 16.0) / 2.0)
+            idx_page.draw_rect(pill_r, color=None, fill=col_badge, radius=0.45)
+            n_str = str(t_idx)
+            nw = font_bold.text_length(n_str, fontsize=8.5)
+            ntw = fitz.TextWriter(idx_page.rect)
+            ntw.append((pill_r.x0 + (22.0 - nw) / 2.0, pill_r.y0 + 11.2), n_str, font=font_bold, fontsize=8.5)
+            ntw.write_text(idx_page, color=col_badge_text)
+
+            # Lecture title text
+            ty = iy + 13.5
+            ttw = fitz.TextWriter(idx_page.rect)
+            for ln in t_lines:
+                sh = _shape_single_line(ln)
+                ttw.append((margin_x + 38.0, ty), sh, font=font_bold, fontsize=row_font_sz)
+                ty += row_lh
+            ttw.write_text(idx_page, color=col_text)
+
+            # Save link spec to resolve exact page number after index page count is finalized
+            link_specs.append({
+                "idx_page_num": len(final_doc) - 1,
+                "rect": row_rect,
+                "content_page_idx": entry["content_page_idx"],
+                "target_y": entry["y"],
+            })
+
+            iy += row_h + 4.5
+
+        index_page_count = len(final_doc)
+        final_doc.insert_pdf(content_doc)
+
+        # Paint exact destination page numbers onto the Index rows and attach clickable internal links
+        for spec in link_specs:
+            dest_page_0 = index_page_count + spec["content_page_idx"]
+            dest_page_1 = dest_page_0 + 1
+            pg_badge_txt = f"P. {dest_page_1}"
+            r = spec["rect"]
+
+            p_pill = fitz.Rect(r.x1 - 48.0, r.y0 + (r.height - 17.0) / 2.0, r.x1 - 8.0, r.y0 + (r.height + 17.0) / 2.0)
+            p_pg = final_doc[spec["idx_page_num"]]
+            p_pg.draw_rect(p_pill, color=col_q_num, fill=(1.0, 1.0, 1.0), width=0.75, radius=0.45)
+            pw = font_bold.text_length(pg_badge_txt, fontsize=8.5)
+            ptw = fitz.TextWriter(p_pg.rect)
+            ptw.append((p_pill.x0 + (40.0 - pw) / 2.0, p_pill.y0 + 11.8), pg_badge_txt, font=font_bold, fontsize=8.5)
+            ptw.write_text(p_pg, color=col_q_num)
+
+            p_pg.insert_link({
+                "kind": fitz.LINK_GOTO,
+                "from": r,
+                "page": dest_page_0,
+                "to": fitz.Point(0, spec["target_y"]),
+            })
+    else:
+        final_doc.insert_pdf(content_doc)
+
+    content_doc.close()
+
+    # --- STEP 3: Draw Unified Footers across all pages ---
+    def _draw_footer(pg: fitz.Page, p_num: int, total_p: int) -> None:
+        y_line = page_h - 28.0
+        pg.draw_line(
+            fitz.Point(margin_x + 8.0, y_line),
+            fitz.Point(page_w - margin_x - 8.0, y_line),
+            color=col_card_border,
+            width=0.6,
+        )
+
+        page_badge_str = _shape_single_line(f"{p_num} / {total_p}")
+        badge_w = max(46.0, font_bold.text_length(page_badge_str, fontsize=8.5) + 18.0)
+        badge_h = 16.0
+        badge_x = (page_w - badge_w) / 2.0
+        badge_y = page_h - 22.0
+
+        badge_rect = fitz.Rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h)
+        pg.draw_rect(
+            badge_rect,
+            color=col_card_border,
+            fill=col_card_bg,
+            width=0.7,
+            radius=0.45,
+        )
+
+        txt_w = font_bold.text_length(page_badge_str, fontsize=8.5)
+        page_tw = fitz.TextWriter(pg.rect)
+        page_tw.append(
+            (badge_x + (badge_w - txt_w) / 2.0, badge_y + 11.2),
+            page_badge_str,
+            font=font_bold,
+            fontsize=8.5,
+        )
+        page_tw.write_text(pg, color=col_badge_text)
+
+        bank_shaped = _shape_single_line(clean_bank_name)
+        bank_tw = fitz.TextWriter(pg.rect)
+        if bank_is_ar:
+            bw = font_reg.text_length(bank_shaped, fontsize=8.5)
+            bank_tw.append((page_w - margin_x - 8.0 - bw, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
+        else:
+            bank_tw.append((margin_x + 8.0, page_h - 11.0), bank_shaped, font=font_reg, fontsize=8.5)
+        bank_tw.write_text(pg, color=(0.45, 0.50, 0.58))
+
+    total_pages = len(final_doc)
+    for p_idx in range(total_pages):
+        _draw_footer(final_doc[p_idx], p_idx + 1, total_pages)
+
+    pdf_bytes = final_doc.tobytes(garbage=4, deflate=True, clean=True)
+    final_doc.close()
     return pdf_bytes
