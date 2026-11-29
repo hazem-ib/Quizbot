@@ -113,7 +113,7 @@ input[type="checkbox"]:checked::before {
 .user-names { min-width: 0; }
 .user-primary-name { font-size: 1.55rem; font-weight: 700; letter-spacing: -.02em; }
 .user-sub-handle { font-size: .95rem; color: var(--hint); margin-top: 3px; direction: ltr; text-align: center; }
-.header-meta { flex-direction: row; display: flex; align-items: center; gap: 6px; }
+.header-meta { flex-direction: row; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
 .badge {
   background: var(--surface); color: #d1d1d6;
   padding: 4px 12px; border-radius: 999px; font-size: .72rem; font-weight: 600;
@@ -366,7 +366,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <svg class="ico-lg"><use href="#i-lock"/></svg>
     </div>
     <h2 id="authTitle" style="margin:0 0 8px;">جاري التحقق من الهوية</h2>
-    <p id="authMsg">يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.</p>
+    <p id="authMsg">يرجى الانتظار لحظة للتحقق من صلاحيات الوصول الخاصة بك عبر تيليجرام...</p>
   </div>
 
   <div id="appContainer">
@@ -418,7 +418,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <svg class="ico ico-sm"><use href="#i-download"/></svg> تصدير PDF
           </button>
           <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(currentBankId, currentBankName, questionsCache)">
-            <svg class="ico ico-sm"><use href="#i-download"/></svg> CSV للخاص
+            <svg class="ico ico-sm"><use href="#i-download"/></svg> تنزيل CSV
           </button>
         </div>
       </div>
@@ -443,24 +443,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     <div id="tab-upload" class="tab">
       <div class="card">
-        <h3><svg class="ico"><use href="#i-upload"/></svg> استيراد أسئلة PDF</h3>
-        <div class="hint-box">
-          يستخرج المحتوى النصي من ملف PDF، ويعزل المقدمات والعناوين التمهيدية والأسئلة المقالية، ويحلل أسئلة الاختيار من متعدد لتحديد الخيار الملوّن أو المظلل تلقائياً.
-        </div>
-        <label>اسم البنك الجديد:</label>
-        <input type="text" id="pdfBankName" placeholder="مثال: علم الأدوية - بنك PDF" />
-        <label>ملف PDF:</label>
-        <input type="file" id="pdfFile" accept=".pdf,application/pdf" />
-        <button class="btn btn-primary-glass" id="uploadPdfBtn" onclick="uploadPDF()">
-          <svg class="ico"><use href="#i-upload"/></svg> استخراج وحفظ أسئلة PDF
-        </button>
-        <div id="pdfReviewReport" style="display:none;"></div>
-      </div>
-
-      <div class="card">
         <h3><svg class="ico"><use href="#i-upload"/></svg> استيراد بنك أسئلة من CSV</h3>
         <div class="hint-box">
-          يدعم تلقائياً ملفات الـ CSV المنظمة التي تحتوي على <b>الأسئلة الـ MCQ</b> و<b>الأسئلة المقالية (Written)</b> و<b>صفوف العناوين (Title)</b> و<b>التصنيفات (Med65 / Final / GD...)</b>.
+          يدعم النظام استيراد <b>MCQ</b> و<b>Written</b> و<b>صفوف العناوين (Title)</b> و<b>التصنيفات (Med65 / Final / GD...)</b> من ملف CSV واحد أو دمج عدة ملفات لاحقاً.
         </div>
         <label>اسم البنك الجديد:</label>
         <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" />
@@ -471,10 +456,27 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
         </select>
         <label>ملف CSV:</label>
-        <input type="file" id="csvFile" accept=".csv" />
+        <input type="file" id="csvFile" accept=".csv,.txt" />
         <button class="btn btn-success" id="uploadCsvBtn" onclick="uploadCSV()">
           <svg class="ico"><use href="#i-upload"/></svg> إنشاء البنك واستيراد الأسئلة
         </button>
+      </div>
+
+      <div class="card">
+        <h3><svg class="ico"><use href="#i-upload"/></svg> استخراج أسئلة جديدة من PDF</h3>
+        <label>اسم البنك الجديد:</label>
+        <input type="text" id="pdfBankName" placeholder="مثال: شابتر الجهاز العصبي" />
+        <label>ملف PDF:</label>
+        <input type="file" id="pdfFile" accept=".pdf" />
+        <button class="btn btn-primary-glass" id="uploadPdfBtn" onclick="uploadPDF()">بدء التحليل بالذكاء الاصطناعي</button>
+
+        <div id="pdfProgressBox" class="progress-box">
+          <div style="display:flex; justify-content:space-between; font-size:0.82rem;">
+            <span id="pdfStatusText">جاري الرفع والتحليل...</span>
+            <span id="pdfPercentText">0%</span>
+          </div>
+          <div class="progress-bar-bg"><div id="pdfProgressBar" class="progress-bar-fill"></div></div>
+        </div>
       </div>
     </div>
 
@@ -482,7 +484,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div class="card">
         <h3><svg class="ico"><use href="#i-globe"/></svg> إدارة الوجهات المحفوظة</h3>
         <div class="hint-box">
-          أضف البوت كمشرف في القناة أو المجموعة مع صلاحية النشر، ثم أدخل اسم الوجهة ومعرّفها (Chat ID أو @username) ورقم الموضوع (Topic ID) إن وجد.
+          احفظ معرّفات القنوات والمجموعات (Chat ID أو @username) ورقم الموضوع (Topic ID) لاستخدامها في النشر والاختبارات.
         </div>
         <label>اسم الوجهة:</label>
         <input type="text" id="commTitle" placeholder="مثال: قناة الاختبارات - سكشن 1" />
@@ -491,7 +493,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>رقم الموضوع (Topic ID - اختياري):</label>
         <input type="number" id="commTopicId" placeholder="اتركه فارغاً إذا لم تكن هناك مواضيع" />
         <div style="display:flex; gap:8px;">
-          <button class="btn btn-outline" onclick="testCommunity()">فحص الصلاحيات</button>
+          <button class="btn btn-outline" onclick="testCommunity()">فحص الاتصال</button>
           <button class="btn btn-success" onclick="saveCommunity()">حفظ الوجهة</button>
         </div>
       </div>
@@ -574,10 +576,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div id="bcPreviewKeyboard" class="tg-kb-preview"></div>
         </div>
 
-        <label>الوجهة المستهدفة:</label>
+        <label>الوجهة المستهدفة للإرسال:</label>
         <select id="bcTargetType" onchange="toggleBcTarget()">
           <option value="saved_comm">وجهة محفوظة (مجموعة / قناة / توبيك)</option>
-          <option value="private">المحادثة الخاصة (اختبار سريع)</option>
+          <option value="private">محادثتي الخاصة مع البوت (اختبار سريع)</option>
         </select>
 
         <div id="bcSavedCommBox">
@@ -599,14 +601,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
 
         <button type="button" class="btn btn-success" id="btnSendBroadcast" onclick="sendBroadcastMessage()">
-          <svg class="ico"><use href="#i-send"/></svg> إرسال الرسالة الآن
+          <svg class="ico"><use href="#i-send"/></svg> إرسال المنشور الآن
         </button>
       </div>
     </div>
 
     <div id="tab-publish" class="tab">
       <div class="card">
-        <h3><svg class="ico"><use href="#i-send"/></svg> إرسال الاختبار</h3>
+        <h3><svg class="ico"><use href="#i-send"/></svg> إعداد وإرسال الاختبار</h3>
 
         <label>عنوان / مقدمة الاختبار (اختياري):</label>
         <input type="text" id="pubTitle" placeholder="مثال: اختبار مراجعة - الأسبوع الرابع" />
@@ -615,12 +617,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <select id="pubBankSelect" onchange="onPublishBankChange()"></select>
 
         <div class="switch-row" style="margin-top:4px; padding-top:10px; border-top:1px solid var(--hairline);">
-          <span>إرسال عناوين المحاضرات (Titles) كفواصل نصية</span>
+          <span>إرسال عناوين المحاضرات (Titles) كرسائل فاصلة</span>
           <input type="checkbox" id="pubSendTitles" />
         </div>
 
         <div class="switch-row">
-          <span>تخصيص الأسئلة المرسلة أو المستبعدة</span>
+          <span>تخصيص الأسئلة المحددة أو المستبعدة</span>
           <input type="checkbox" id="enableSelectiveMode" onchange="toggleSelectiveMode()" />
         </div>
 
@@ -637,7 +639,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         <label>وجهة الإرسال:</label>
         <select id="pubTargetType" onchange="togglePublishTarget()">
-          <option value="private">المحادثة الخاصة مع البوت</option>
+          <option value="private">محادثتي الخاصة مع البوت</option>
           <option value="saved_comm">وجهة محفوظة (قناة أو مجموعة)</option>
         </select>
 
@@ -647,21 +649,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
 
         <div class="switch-row">
-          <span>تحديد عدد أقصى للأسئلة المرسلة</span>
+          <span>تحديد عدد أقصى للأسئلة</span>
           <input type="checkbox" id="enableLimit" onchange="document.getElementById('limitBox').style.display = this.checked ? 'block' : 'none'" />
         </div>
         <div id="limitBox" style="display:none;">
           <input type="number" id="pubLimit" min="1" placeholder="عدد الأسئلة (مثال: 20)" />
         </div>
-
-        <label>الفاصل الزمني بين الأسئلة:</label>
-        <select id="pubDelay">
-          <option value="0" selected>فوري بدون تأخير (أسرع وضع)</option>
-          <option value="1">1 ثانية</option>
-          <option value="2">2 ثانية</option>
-          <option value="3">3 ثوانٍ</option>
-          <option value="5">5 ثوانٍ</option>
-        </select>
 
         <div class="switch-row">
           <span>خلط ترتيب الأسئلة عشوائياً</span>
@@ -673,35 +666,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <input type="checkbox" id="pubShuffle" />
         </div>
 
-        <div class="switch-row">
-          <div>
-            <span>تصويت مجهول (Anonymous)</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند الإيقاف في المجموعات: يظهر من أجاب على كل خيار</small>
-          </div>
-          <input type="checkbox" id="pubAnonymous" checked />
-        </div>
-
-        <div class="switch-row">
-          <span>تفعيل مؤقت لكل سؤال</span>
-          <input type="checkbox" id="enableTimer" onchange="document.getElementById('timerBox').style.display = this.checked ? 'block' : 'none'" />
-        </div>
-        <div id="timerBox" style="display:none;">
-          <input type="number" id="pubTimer" min="5" max="600" placeholder="المدة بالثواني (من 5 إلى 600)" />
-        </div>
-
-        <button class="btn btn-primary-glass" id="startPublishBtn" onclick="startBatchPublish()">
-          <svg class="ico"><use href="#i-send"/></svg> إرسال الاختبار
-        </button>
-
-        <div class="progress-box" id="progressBox">
-          <div id="progressText" style="font-size:0.86rem; font-weight:bold;">جاري الإرسال...</div>
-          <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressBarFill"></div></div>
-        </div>
+        <button class="btn btn-primary-glass" id="startPublishBtn" onclick="startBatchPublish()">بدء الإرسال في الخلفية</button>
       </div>
 
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة الإرسال والعمليات</h3>
+          <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة الإرسالات الجارية والسابقة</h3>
           <button class="btn btn-sm btn-outline" onclick="loadPublishJobs(true)">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
           </button>
@@ -742,7 +712,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <button class="btn btn-sm btn-outline" onclick="loadLogs()">
               <svg class="ico ico-sm"><use href="#i-refresh"/></svg>
             </button>
-            <button class="btn btn-sm btn-danger" id="btnClearLogs" style="display:none;" onclick="clearAllLogs()">مسح</button>
+            <button class="btn btn-sm btn-danger" id="btnClearLogs" onclick="clearAllLogs()">مسح</button>
           </div>
         </div>
         <div id="logsList"></div>
@@ -768,7 +738,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>الإرسال</span>
       </div>
-      <div class="nav-item" data-tab="admins" id="navAdmins" style="display:none;" onclick="switchTab('admins', this)">
+      <div class="nav-item" data-tab="admins" id="navAdmins" onclick="switchTab('admins', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>المشرفون</span>
       </div>
       <div class="nav-item" data-tab="logs" onclick="switchTab('logs', this)">
@@ -863,7 +833,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
       </select>
       <label>ملف CSV:</label>
-      <input type="file" id="appendCsvFile" accept=".csv" />
+      <input type="file" id="appendCsvFile" accept=".csv,.txt" />
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('appendCsvModal')">إلغاء</button>
         <button class="btn btn-success" id="btnConfirmAppendCsv" onclick="submitAppendCsv()">دمج وحفظ</button>
@@ -874,7 +844,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   <!-- Modal: Export CSV -->
   <div id="exportCsvModal" class="modal">
     <div class="modal-content">
-      <h3 id="exportCsvModalTitle" style="margin-top:0;">تصدير CSV إلى محادثتك الخاصة</h3>
+      <h3 id="exportCsvModalTitle" style="margin-top:0;">تصدير بنك كملف CSV</h3>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <small id="csvExportCountBadge" style="color:var(--success); font-weight:bold;">العناصر المحددة: 0</small>
         <div style="display:flex; gap:6px;">
@@ -885,9 +855,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div id="csvExportQuestionsList" class="select-list"></div>
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('exportCsvModal')">إلغاء</button>
-        <button class="btn btn-success" id="btnConfirmExportCsv" onclick="submitExportCsv()">
-          <svg class="ico ico-sm"><use href="#i-download"/></svg> إرسال CSV للخاص
-        </button>
+        <button class="btn btn-success" id="btnConfirmExportCsv" onclick="submitExportCsv()">إرسال CSV إلى تيليجرام</button>
       </div>
     </div>
   </div>
@@ -934,22 +902,22 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
       </div>
 
-      <!-- Section 2: Hyperlinked Index / Table of Contents -->
+      <!-- Section 2: Academic Table of Contents -->
       <div class="card" style="padding:12px; margin-bottom:10px;">
         <div class="switch-row" style="margin-bottom:6px;">
-          <strong style="font-size:0.88rem; color:var(--accent);">2. الفهرس التفاعلي (Index) في أول صفحة</strong>
+          <strong style="font-size:0.88rem; color:var(--accent);">2. جدول الفهرس الأكاديمي (Table of Contents)</strong>
           <input type="checkbox" id="pdfShowIndex" checked onchange="document.getElementById('pdfIndexBody').style.display = this.checked ? 'block' : 'none'" />
         </div>
         <div id="pdfIndexBody">
           <label>عنوان الفهرس:</label>
-          <input type="text" id="pdfIndexTitle" value="فهرس المحاضرات (Index)" style="margin-bottom:4px;" />
-          <small style="color:var(--hint); font-size:0.75rem; display:block;">يُولّد تلقائياً بروابط داخلية (Hyperlinks) تنتقل مباشرة لصفحة كل محاضرة.</small>
+          <input type="text" id="pdfIndexTitle" value="Table of Contents • فهرس المحاضرات" style="margin-bottom:4px;" />
+          <small style="color:var(--hint); font-size:0.75rem; display:block;">يُولّد كجدول أكاديمي منظم (رقم المحاضرة + العنوان + نطاق الأسئلة + عددها + رقم الصفحة التفاعلي).</small>
         </div>
       </div>
 
-      <!-- Section 3: Filters (Question Type + Categories + Visibility) -->
+      <!-- Section 3: Filters -->
       <div class="card" style="padding:12px; margin-bottom:10px;">
-        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">3. فلترة المحتوى والتصنيفات والعناوين</strong>
+        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">3. فلترة المحتوى والتصنيفات</strong>
 
         <label>نوع الأسئلة المراد تصديرها:</label>
         <select id="pdfQuestionTypeFilter" onchange="applyPdfStudioFilters()">
@@ -1020,12 +988,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             </select>
           </div>
           <div>
-            <label>نمط الخط:</label>
-            <select id="pdfFontStyle">
-              <option value="soft_rounded">ناعم ومريح (Cairo)</option>
-              <option value="bold_friendly">عريض وواضح (Bold)</option>
-              <option value="clean_sans">حديث بسيط (Sans)</option>
-            </select>
+            <label>حجم الخط (px):</label>
+            <input type="number" id="pdfBodyFont" min="10" max="18" value="13" />
           </div>
         </div>
 
@@ -1038,21 +1002,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div class="color-chip"><span>الإجابة الصحيحة</span><input type="color" id="colCorrect" value="#059669" /></div>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div>
-            <label>حجم الخط (px):</label>
-            <input type="number" id="pdfBodyFont" min="10" max="18" value="13" />
-          </div>
-          <div>
-            <label>ترقيم الخيارات:</label>
-            <select id="pdfOptStyle">
-              <option value="A">A, B, C, D</option>
-              <option value="ar">أ, ب, ج, د</option>
-              <option value="1">1, 2, 3, 4</option>
-              <option value="a">a, b, c, d</option>
-            </select>
-          </div>
-        </div>
+        <label>ترقيم الخيارات:</label>
+        <select id="pdfOptStyle">
+          <option value="A">A, B, C, D</option>
+          <option value="ar">أ, ب, ج, د</option>
+          <option value="1">1, 2, 3, 4</option>
+          <option value="a">a, b, c, d</option>
+        </select>
       </div>
 
       <!-- Section 6: Custom Headings -->
@@ -1080,9 +1036,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('pdfStudioModal')">إلغاء</button>
-        <button class="btn btn-primary-glass" id="btnConfirmExportPdf" onclick="submitExportPdfPair()">
-          <svg class="ico ico-sm"><use href="#i-download"/></svg> توليد وإرسال PDF للخاص
-        </button>
+        <button class="btn btn-primary-glass" id="btnConfirmExportPdf" onclick="submitExportPdfPair()">توليد وإرسال النسختين</button>
       </div>
     </div>
   </div>
@@ -1096,7 +1050,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tg.setBackgroundColor) tg.setBackgroundColor('#000000');
     }
 
-    const initData = tg && tg.initData ? tg.initData : "";
+    const initData = tg ? tg.initData : "";
     const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
 
     let currentActor = null;
@@ -1106,8 +1060,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let publishQuestionsCache = [];
     let currentBankId = null;
     let currentBankName = "";
-    let currentBankCanEdit = false;
-    let currentBankCanDelete = false;
+    let currentBankCanEdit = true;
+    let currentBankCanDelete = true;
     let editingQuestionId = null;
     let transferringQuestionId = null;
     let transferMode = "move";
@@ -1120,7 +1074,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let pdfAvailableCategories = [];
     let pdfSelectedCategories = new Set();
     let pdfCustomHeadings = [];
-    let jobsPollTimer = null;
 
     let templatesCache = [];
     let bcButtonRows = [];
@@ -1309,7 +1262,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let pdfStudioSW = null;
     let selectivePubSW = null;
 
-    // مخازن حالة التحديد في الذاكرة للحفاظ على الاختيارات أثناء حذف وإعادة بناء العناصر بالسكرول
     let csvSelectedIdsSet = new Set();
     let pdfSelectedIdsSet = new Set();
     let pubSelectedIdsSet = new Set();
@@ -1345,16 +1297,23 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }, ms);
     }
 
-    async function api(url, options = {}) {
-      const headers = options.headers || {};
-      headers["X-Telegram-Init-Data"] = initData;
-      if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-      const res = await fetch(url, { ...options, headers });
+    async function apiFetch(url, options = {}) {
+      options.headers = options.headers || {};
+      options.headers["X-Telegram-Init-Data"] = initData;
+      if (!(options.body instanceof FormData)) {
+        options.headers["Content-Type"] = "application/json";
+      }
+      const res = await fetch(url, options);
       const rawText = await res.text();
-      let data = {};
-      try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
-      if (!res.ok) throw new Error(data.detail || `فشل الطلب (${res.status})`);
-      return data;
+      let data = null;
+      try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = null; }
+      if (!res.ok) {
+        const msg = (data && data.detail)
+          ? data.detail
+          : `فشل الطلب (${res.status}): ${rawText.slice(0, 140) || "خطأ في الخادم"}`;
+        throw new Error(msg);
+      }
+      return data || {};
     }
 
     function renderUserHeader(actor) {
@@ -1367,7 +1326,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tgUser.photo_url) {
         avatarBox.innerHTML = `<img src="${escHtml(tgUser.photo_url)}" alt="" />`;
       } else {
-        const initials = fullName.split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "U";
+        const initials = fullName.split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "?";
         avatarBox.textContent = initials;
       }
 
@@ -1375,33 +1334,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       roleBadge.textContent = actor.role === "owner" ? "المالك" : "مشرف";
       if (actor.role === "owner") roleBadge.classList.add("badge-owner");
       document.getElementById("tagBadge").textContent = actor.tag || (actor.role === "owner" ? "المالك" : "مشرف");
+
+      document.getElementById("btnNewBank").style.display = actor.can_create_bank ? "inline-flex" : "none";
+      document.getElementById("btnGoUpload").style.display = actor.can_create_bank ? "inline-flex" : "none";
+      document.getElementById("navAdmins").style.display = (actor.role === "owner" || actor.can_manage_admins) ? "flex" : "none";
+      document.getElementById("permManageAdminsRow").style.display = actor.role === "owner" ? "flex" : "none";
+      document.getElementById("btnClearLogs").style.display = actor.role === "owner" ? "inline-flex" : "none";
     }
 
-    function applyPermissionsToUI(actor) {
-      const isOwner = actor.role === "owner";
-      if (!isOwner && !actor.can_create_bank) {
-        document.getElementById("btnNewBank").disabled = true;
-        document.getElementById("uploadCsvBtn").disabled = true;
-        document.getElementById("uploadPdfBtn").disabled = true;
-      }
-      if (!isOwner && !actor.can_publish) {
-        document.getElementById("startPublishBtn").disabled = true;
-        document.getElementById("btnSendBroadcast").disabled = true;
-      }
-      if (isOwner || actor.can_manage_admins) {
-        document.getElementById("navAdmins").style.display = "flex";
-        document.getElementById("permManageAdminsRow").style.display = isOwner ? "flex" : "none";
-      }
-      if (isOwner) {
-        document.getElementById("btnClearLogs").style.display = "inline-flex";
-      }
-    }
-
-    async function initApp() {
+    async function verifyAuth() {
       try {
-        currentActor = await api("/api/me");
+        const res = await apiFetch("/api/auth/me");
+        currentActor = res.actor;
         renderUserHeader(currentActor);
-        applyPermissionsToUI(currentActor);
         document.getElementById("authScreen").style.display = "none";
         document.getElementById("appContainer").style.display = "block";
         document.getElementById("navDockWrap").style.display = "block";
@@ -1410,7 +1355,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         initBroadcastComposer();
       } catch (err) {
         document.getElementById("authRing").style.color = "var(--danger)";
-        document.getElementById("authTitle").textContent = "تعذر الدخول";
+        document.getElementById("authTitle").textContent = "تم رفض الوصول";
         document.getElementById("authMsg").textContent = err.message;
       }
     }
@@ -1529,7 +1474,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
     async function loadBanks() {
-      banksCache = await api("/api/banks");
+      banksCache = await apiFetch("/api/banks");
       const list = document.getElementById("banksList");
       const pubSelect = document.getElementById("pubBankSelect");
       list.innerHTML = "";
@@ -1543,6 +1488,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const listFrag = [];
       const selFrag = [];
       banksCache.forEach(b => {
+        const appendBtn = b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, '${escHtml(b.name)}')"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : "";
+        const delBtn = b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${b.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : "";
         const subMeta = [];
         if (b.mcq_count) subMeta.push(`MCQ: ${b.mcq_count}`);
         if (b.written_count) subMeta.push(`Written: ${b.written_count}`);
@@ -1554,7 +1501,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <div>
                 <strong style="font-size:1rem;">${escHtml(b.name)}</strong>
-                <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">بواسطة: ${escHtml(b.owner_name)}${subLine}</div>
+                <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">المنشئ: ${escHtml(b.owner_name)}${subLine}</div>
               </div>
               <span class="badge">${b.count} سؤال</span>
             </div>
@@ -1570,8 +1517,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(${b.id}, '${escHtml(b.name)}')">
                 <svg class="ico ico-sm"><use href="#i-download"/></svg> CSV
               </button>
-              ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, '${escHtml(b.name)}')"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
-              ${b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${b.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+              ${appendBtn}
+              ${delBtn}
             </div>
           </div>`);
         selFrag.push(`<option value="${b.id}">${escHtml(b.name)} (${b.count} سؤال)</option>`);
@@ -1585,35 +1532,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     async function createBank() {
       const name = document.getElementById("newBankName").value.trim();
       if (!name) return showToast("يرجى إدخال اسم البنك.");
-      try {
-        await api("/api/banks", { method: "POST", body: JSON.stringify({ name }) });
-        closeModal("newBankModal");
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      await apiFetch("/api/banks", { method: "POST", body: JSON.stringify({ name }) });
+      closeModal("newBankModal");
+      await loadBanks();
     }
 
     async function deleteBank(id) {
       if (!confirm("هل أنت متأكد من حذف هذا البنك بالكامل؟ (يمكن استعادته من سجل النشاط)")) return;
-      try {
-        await api(`/api/banks/${id}`, { method: "DELETE" });
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/banks/${id}`, { method: "DELETE" });
+      await loadBanks();
     }
 
-    async function openBankQuestions(bankId, bankName, canEdit, canDelete) {
+    async function openBankQuestions(bankId, bankName, canEdit = true, canDelete = true) {
       currentBankId = bankId;
       currentBankName = bankName;
       currentBankCanEdit = Boolean(canEdit);
       currentBankCanDelete = Boolean(canDelete);
       document.getElementById("currentBankTitle").textContent = bankName;
-      document.getElementById("btnRenameBank").style.display = currentBankCanEdit ? "inline-flex" : "none";
-      document.getElementById("btnAddQ").style.display = currentBankCanEdit ? "inline-flex" : "none";
-      document.getElementById("btnAppendCsv").style.display = currentBankCanEdit ? "inline-flex" : "none";
       document.getElementById("searchQ").value = "";
       document.getElementById("filterQType").value = "all";
 
+      document.getElementById("btnRenameBank").style.display = currentBankCanEdit ? "inline-flex" : "none";
+      document.getElementById("btnAddQ").style.display = currentBankCanEdit ? "inline-flex" : "none";
+      document.getElementById("btnAppendCsv").style.display = currentBankCanEdit ? "inline-flex" : "none";
+
       switchTab("questions");
-      questionsCache = await api(`/api/banks/${bankId}/questions`);
+      questionsCache = await apiFetch(`/api/banks/${bankId}/questions`);
 
       const catSel = document.getElementById("filterQCategory");
       const cats = Array.from(new Set(questionsCache.map(q => (q.category || "").trim()).filter(Boolean)));
@@ -1625,21 +1569,23 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     function buildSingleQuestionCardHtml(q) {
       const qt = (q.q_type || "mcq").toLowerCase();
-      const actionsHtml = `
-        <div class="row-actions" style="justify-content:center;">
-          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-          <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-          ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
-        </div>
-      `;
+      const editActions = currentBankCanEdit ? `
+        <button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>
+        <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>
+      ` : "";
+      const copyAction = currentActor && currentActor.can_create_bank ? `
+        <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+      ` : "";
+      const delAction = currentBankCanDelete ? `
+        <button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>
+      ` : "";
 
       if (qt === "title") {
         return `
           <div class="title-divider-card">
             <div style="font-size:0.7rem; color:var(--hint); margin-bottom:4px;">عنوان محاضرة / فاصل</div>
             <div class="sec-text">${escHtml(q.question)}</div>
-            ${actionsHtml}
+            <div class="row-actions" style="justify-content:center;">${editActions}${copyAction}${delAction}</div>
           </div>`;
       }
 
@@ -1659,12 +1605,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
             ${ansBlock}
             ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">المصدر / الشرح: ${escHtml(q.explanation)}</small>` : ""}
-            <div class="row-actions">
-              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-              <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-              ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
-            </div>
+            <div class="row-actions">${editActions}${copyAction}${delAction}</div>
           </div>`;
       }
 
@@ -1680,12 +1621,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
           ${optsHtml}
           ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">الشرح: ${escHtml(q.explanation)}</small>` : ""}
-          <div class="row-actions">
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-            <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-            ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
-          </div>
+          <div class="row-actions">${editActions}${copyAction}${delAction}</div>
         </div>`;
     }
 
@@ -1736,12 +1672,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     async function renameCurrentBank() {
       const newName = prompt("أدخل الاسم الجديد للبنك:", currentBankName);
       if (!newName || newName.trim() === currentBankName) return;
-      try {
-        await api(`/api/banks/${currentBankId}`, { method: "PUT", body: JSON.stringify({ name: newName.trim() }) });
-        currentBankName = newName.trim();
-        document.getElementById("currentBankTitle").textContent = currentBankName;
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/banks/${currentBankId}`, { method: "PUT", body: JSON.stringify({ name: newName.trim() }) });
+      currentBankName = newName.trim();
+      document.getElementById("currentBankTitle").textContent = currentBankName;
+      await loadBanks();
     }
 
     function toggleQuestionModalFields() {
@@ -1841,16 +1775,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       if (!question) return showToast("يرجى إدخال النص.");
 
-      let payload = {
-        bank_id: currentBankId,
-        q_type,
-        category,
-        question,
-        written_answer,
-        explanation,
-        options: [],
-        correct_idx: 0,
-      };
+      let payload = { q_type, category, question, written_answer, explanation, options: [], correct_idx: 0 };
 
       if (q_type === "mcq") {
         const inputs = Array.from(document.querySelectorAll("#dynamicOptionsBox .dyn-opt-input"));
@@ -1859,23 +1784,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         if (options.length < 2) return showToast("يرجى إدخال خيارين على الأقل.");
         if (correct_idx >= options.length) return showToast("يرجى اختيار الإجابة الصحيحة.");
         payload.options = options;
-        payload.opt1 = options[0] || "-";
-        payload.opt2 = options[1] || "-";
-        payload.opt3 = options[2] || "-";
-        payload.opt4 = options[3] || "-";
         payload.correct_idx = correct_idx;
       }
 
-      try {
-        if (editingQuestionId) {
-          await api(`/api/questions/${editingQuestionId}`, { method: "PUT", body: JSON.stringify(payload) });
-        } else {
-          await api("/api/questions", { method: "POST", body: JSON.stringify(payload) });
-        }
-        closeModal("qModal");
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      if (editingQuestionId) {
+        await apiFetch(`/api/questions/${editingQuestionId}`, { method: "PUT", body: JSON.stringify(payload) });
+      } else {
+        await apiFetch(`/api/banks/${currentBankId}/questions`, { method: "POST", body: JSON.stringify(payload) });
+      }
+      closeModal("qModal");
+      await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
+      await loadBanks();
     }
 
     function openTransferModal(qId, mode) {
@@ -1884,7 +1803,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("transferModalTitle").textContent = mode === "move" ? "نقل إلى بنك آخر" : "نسخ إلى بنك آخر";
       const select = document.getElementById("transferTargetBank");
       select.innerHTML = "";
-      banksCache.filter(b => b.id !== currentBankId).forEach(b => {
+      banksCache.filter(b => b.id !== currentBankId && (mode === "copy" || b.can_edit)).forEach(b => {
         select.innerHTML += `<option value="${b.id}">${escHtml(b.name)}</option>`;
       });
       if (!select.options.length) return showToast("لا يوجد بنك آخر متاح.");
@@ -1893,25 +1812,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function confirmTransferQuestion() {
       const target_bank_id = parseInt(document.getElementById("transferTargetBank").value);
-      const endpoint = transferMode === "move" ? "move" : "copy";
-      try {
-        await api(`/api/questions/${transferringQuestionId}/${endpoint}`, {
-          method: "POST",
-          body: JSON.stringify({ target_bank_id })
-        });
-        closeModal("transferModal");
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/questions/${transferringQuestionId}/${transferMode}`, {
+        method: "POST",
+        body: JSON.stringify({ target_bank_id })
+      });
+      closeModal("transferModal");
+      await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
+      await loadBanks();
     }
 
     async function deleteQuestion(qId) {
       if (!confirm("هل تريد حذف هذا العنصر نهائياً؟")) return;
-      try {
-        await api(`/api/questions/${qId}`, { method: "DELETE" });
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/questions/${qId}`, { method: "DELETE" });
+      await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
+      await loadBanks();
     }
 
     function openAppendCsvModal(bankId = currentBankId, bankName = currentBankName) {
@@ -1924,22 +1838,26 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     async function submitAppendCsv() {
       const fileInput = document.getElementById("appendCsvFile");
       if (!fileInput.files.length) return showToast("يرجى اختيار ملف CSV أولاً.");
-      const formData = new FormData();
-      formData.append("bank_id", appendTargetBankId);
-      formData.append("structure", document.getElementById("appendCsvStructure").value);
-      formData.append("file", fileInput.files[0]);
+      const structure = document.getElementById("appendCsvStructure").value;
+      const fd = new FormData();
+      fd.append("structure", structure);
+      fd.append("file", fileInput.files[0]);
 
       const btn = document.getElementById("btnConfirmAppendCsv");
       btn.disabled = true; btn.textContent = "جاري الدمج...";
       try {
-        const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم دمج ${res.added} عنصر (MCQ: ${res.mcq_added || 0}، مقالي: ${res.written_added || 0}، عناوين: ${res.titles_added || 0}).`);
+        const res = await apiFetch(`/api/banks/${appendTargetBankId}/append_csv`, { method: "POST", body: fd });
+        showToast(`تم دمج ${res.added_count} عنصر (MCQ: ${res.mcq_count || 0}، مقالي: ${res.written_count || 0}، عناوين: ${res.title_count || 0}).`);
         closeModal("appendCsvModal");
         await loadBanks();
         if (currentBankId === appendTargetBankId && document.getElementById("tab-questions").classList.contains("active")) {
           await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
         }
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "دمج وحفظ"; }
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "دمج وحفظ";
+      }
     }
 
     function ensureModalListStructure(listEl, prefix) {
@@ -1966,7 +1884,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
       openModal("exportCsvModal");
 
-      exportBankQuestions = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      exportBankQuestions = preloadedQuestions ? [...preloadedQuestions] : await apiFetch(`/api/banks/${bankId}/questions`);
       csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
 
       if (!csvExportSW) {
@@ -2011,11 +1929,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function toggleAllCsvExport(state) {
-      if (state) {
-        csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
-      } else {
-        csvSelectedIdsSet.clear();
-      }
+      if (state) csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
+      else csvSelectedIdsSet.clear();
       document.querySelectorAll(".csv-exp-chk").forEach(c => {
         c.checked = state;
         const row = document.getElementById("csv_exp_row_" + c.value);
@@ -2025,18 +1940,22 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function submitExportCsv() {
-      const selectedIds = exportBankQuestions.filter(q => csvSelectedIdsSet.has(q.id)).map(q => q.id);
-      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
+      const question_ids = Array.from(csvSelectedIdsSet);
+      if (!question_ids.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
       const btn = document.getElementById("btnConfirmExportCsv");
-      btn.disabled = true;
+      btn.disabled = true; btn.textContent = "جاري الإرسال...";
       try {
-        const res = await api("/api/export_csv", {
+        await apiFetch(`/api/banks/${exportTargetBankId}/export_csv`, {
           method: "POST",
-          body: JSON.stringify({ bank_id: exportTargetBankId, question_ids: selectedIds })
+          body: JSON.stringify({ question_ids })
         });
-        showToast(`تم إرسال ملف ${res.filename} (${res.exported_count} عنصر) إلى محادثتك الخاصة.`);
+        showToast("تم إرسال ملف CSV إلى محادثتك الخاصة مع البوت.");
         closeModal("exportCsvModal");
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "إرسال CSV إلى تيليجرام";
+      }
     }
 
     const PDF_THEMES = {
@@ -2068,7 +1987,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
             <select onchange="pdfCustomHeadings[${i}].placement=this.value" style="margin-bottom:0;">
               <option value="before_q_1" ${h.placement==='before_q_1'?'selected':''}>قبل السؤال رقم 1</option>
-              <option value="running_header" ${h.placement==='running_header'?'selected':''}>رأس علوي ثابت بكل صفحة</option>
+              <option value="running_header" ${h.placement==='running_header'?'selected':''}>رأس علوي ثابت</option>
             </select>
             <input type="number" min="1" placeholder="قبل سؤال رقم..." value="${h.q_num || ''}" oninput="pdfCustomHeadings[${i}].q_num=this.value; pdfCustomHeadings[${i}].placement='before_q_'+(this.value||1)" style="margin-bottom:0;" />
           </div>
@@ -2084,7 +2003,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function addPdfCustomHeading() {
-      pdfCustomHeadings.push({ text: "", subtitle: "", placement: "before_q_1", q_num: 1, font_size: 14, color: "#1e3a8a", align: "center", bordered: true });
+      pdfCustomHeadings.push({ text: "", placement: "before_q_1", q_num: 1, font_size: 14, color: "#1e3a8a", align: "center", bordered: true });
       renderPdfCustomHeadings();
     }
 
@@ -2159,7 +2078,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري تحميل العناصر...</div>`;
       openModal("pdfStudioModal");
 
-      const rawItems = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      const rawItems = preloadedQuestions ? [...preloadedQuestions] : await apiFetch(`/api/banks/${bankId}/questions`);
       let qIdx = 0;
       pdfStudioItems = rawItems.map(q => {
         const qt = (q.q_type || "mcq").toLowerCase();
@@ -2222,11 +2141,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function toggleAllPdfItems(state) {
-      if (state) {
-        pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
-      } else {
-        pdfSelectedIdsSet.clear();
-      }
+      if (state) pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
+      else pdfSelectedIdsSet.clear();
       document.querySelectorAll(".pdf-stu-chk").forEach(c => {
         c.checked = state;
         const row = document.getElementById("pdf_stu_row_" + c.value);
@@ -2235,17 +2151,107 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       updatePdfStudioCounter();
     }
 
-    async function submitExportPdfPair() {
-      const selectedIds = pdfStudioItems.filter(q => pdfSelectedIdsSet.has(q.id)).map(q => q.id);
-      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
+    function buildAcademicTocHtml(selectedItems, cfg) {
+      if (!cfg.show_index) return "";
+      const sections = [];
+      let secIdx = 0;
+      let currentSec = null;
+      let estItemsBefore = 2;
+      let runningQ = 0;
 
-      const settings = {
+      selectedItems.forEach(item => {
+        const qt = (item.q_type || "mcq").toLowerCase();
+        if (qt === "title") {
+          secIdx++;
+          const estPage = Math.max(2, Math.floor(estItemsBefore / 5) + 2);
+          currentSec = {
+            num: secIdx,
+            anchor: `sec_${secIdx}`,
+            title: item.question,
+            qCount: 0,
+            startQ: null,
+            endQ: null,
+            estPage
+          };
+          sections.push(currentSec);
+          estItemsBefore += 0.5;
+        } else {
+          runningQ++;
+          estItemsBefore += 1;
+          if (currentSec) {
+            currentSec.qCount++;
+            if (currentSec.startQ === null) currentSec.startQ = runningQ;
+            currentSec.endQ = runningQ;
+          }
+        }
+      });
+
+      if (!sections.length) return "";
+
+      return `
+        <div class="toc-wrapper" style="margin-bottom:24px; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; background:#ffffff; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+          <div style="background:${cfg.col_sec_text}; color:#ffffff; padding:11px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:800; font-size:14px; letter-spacing:0.02em;">${escHtml(cfg.index_title)}</span>
+            <span style="font-size:11px; background:rgba(255,255,255,0.18); padding:3px 10px; border-radius:999px; font-weight:600;">
+              ${sections.length} Lectures • ${runningQ} Questions
+            </span>
+          </div>
+          <table class="academic-toc" dir="ltr" style="width:100%; border-collapse:collapse; text-align:left; font-size:12.5px;">
+            <thead>
+              <tr style="background:#f1f5f9; color:#334155; border-bottom:1.5px solid #cbd5e1; font-size:11px; text-transform:uppercase; letter-spacing:0.04em;">
+                <th style="padding:9px 10px; width:44px; text-align:center; border-right:1px solid #e2e8f0;">#</th>
+                <th style="padding:9px 14px; border-right:1px solid #e2e8f0;">Lecture / Module Topic</th>
+                <th style="padding:9px 10px; width:96px; text-align:center; border-right:1px solid #e2e8f0;">Range</th>
+                <th style="padding:9px 10px; width:68px; text-align:center; border-right:1px solid #e2e8f0;">Qs</th>
+                <th style="padding:9px 10px; width:68px; text-align:center;">Page</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sections.map((s, idx) => {
+                const rowBg = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
+                const rangeLabel = s.startQ ? `Q${s.startQ}–${s.endQ}` : "—";
+                return `
+                  <tr style="background:${rowBg}; border-bottom:1px solid #e2e8f0; page-break-inside:avoid;">
+                    <td style="padding:9px 10px; text-align:center; font-family:monospace; font-weight:700; color:#64748b; border-right:1px solid #e2e8f0;">
+                      ${String(s.num).padStart(2, "0")}
+                    </td>
+                    <td style="padding:9px 14px; font-weight:700; color:#0f172a; line-height:1.45; border-right:1px solid #e2e8f0;" dir="auto">
+                      <a href="#${s.anchor}" style="color:inherit; text-decoration:none; display:block;">
+                        ${escHtml(s.title)}
+                      </a>
+                    </td>
+                    <td style="padding:9px 10px; text-align:center; font-family:monospace; font-size:11.5px; color:#475569; border-right:1px solid #e2e8f0;">
+                      ${rangeLabel}
+                    </td>
+                    <td style="padding:9px 10px; text-align:center; font-weight:700; color:#0f172a; border-right:1px solid #e2e8f0;">
+                      ${s.qCount}
+                    </td>
+                    <td style="padding:9px 10px; text-align:center; font-family:monospace; font-weight:800;">
+                      <a href="#${s.anchor}" style="color:${cfg.col_q_num}; text-decoration:none; background:${cfg.col_badge}; padding:2px 8px; border-radius:4px; display:inline-block;">
+                        P. ${s.estPage}
+                      </a>
+                    </td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="page-break-after: always;"></div>`;
+    }
+
+    async function submitExportPdfPair() {
+      const question_ids = Array.from(pdfSelectedIdsSet);
+      if (!question_ids.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
+
+      const selectedItems = pdfStudioItems.filter(q => pdfSelectedIdsSet.has(q.id));
+      const baseConfig = {
+        question_ids,
         question_type_filter: document.getElementById("pdfQuestionTypeFilter").value,
         selected_categories: Array.from(pdfSelectedCategories),
         show_category: document.getElementById("pdfShowCategory").checked,
-        include_titles: document.getElementById("pdfIncludeTitles").checked,
         show_index: document.getElementById("pdfShowIndex").checked,
-        index_title: document.getElementById("pdfIndexTitle").value.trim() || "فهرس المحاضرات (Index)",
+        index_title: document.getElementById("pdfIndexTitle").value.trim() || "Table of Contents • فهرس المحاضرات",
+        index_style: "academic_table",
         cover_enabled: document.getElementById("pdfCoverEnabled").checked,
         cover_title: document.getElementById("pdfCoverTitle").value.trim() || pdfStudioBankName,
         cover_subtitle: document.getElementById("pdfCoverSubtitle").value.trim(),
@@ -2253,6 +2259,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         cover_size: parseInt(document.getElementById("pdfCoverSize").value, 10) || 19,
         cover_color: document.getElementById("pdfCoverColor").value,
         cover_bordered: document.getElementById("pdfCoverBordered").checked,
+        include_titles: document.getElementById("pdfIncludeTitles").checked,
         col_sec_bg: document.getElementById("colSecBg").value,
         col_sec_text: document.getElementById("colSecText").value,
         col_sec_border: document.getElementById("colSecBorder").value,
@@ -2266,50 +2273,31 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         col_correct: document.getElementById("colCorrect").value,
         body_font: parseInt(document.getElementById("pdfBodyFont").value, 10) || 13,
         opt_style: document.getElementById("pdfOptStyle").value,
-        font_style: document.getElementById("pdfFontStyle").value,
         show_expl: document.getElementById("pdfShowExpl").checked,
         correct_underline: document.getElementById("pdfUnderlineCorrect").checked,
-        custom_headings: pdfCustomHeadings.filter(h => (h.text || "").trim() !== ""),
+        shuffle_questions: document.getElementById("pdfShuffleQuestions").checked,
+        custom_headings: pdfCustomHeadings.filter(h => (h.text || "").trim() !== "")
+      };
+
+      const payload = {
+        ...baseConfig,
+        custom_toc_html: buildAcademicTocHtml(selectedItems, baseConfig)
       };
 
       const btn = document.getElementById("btnConfirmExportPdf");
-      btn.disabled = true; btn.textContent = "جاري توليد الملفات...";
+      btn.disabled = true; btn.textContent = "جاري توليد وإرسال نسختي PDF...";
       try {
-        const res = await api("/api/export_pdf_pair", {
+        await apiFetch(`/api/banks/${pdfStudioBankId}/export_pdf_pair`, {
           method: "POST",
-          body: JSON.stringify({
-            bank_id: pdfStudioBankId,
-            question_ids: selectedIds,
-            ordered_question_ids: pdfStudioItems.map(x => x.id),
-            shuffle_questions: document.getElementById("pdfShuffleQuestions").checked,
-            settings,
-          })
+          body: JSON.stringify(payload)
         });
-        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${res.exported_count} سؤال إلى محادثتك الخاصة.`);
+        showToast("تم توليد وإرسال نسختي PDF (المحلولة وغير المحلولة) مع جدول الفهرس الأكاديمي إلى محادثتك.");
         closeModal("pdfStudioModal");
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> توليد وإرسال PDF للخاص`; }
-    }
-
-    async function uploadPDF() {
-      const bankName = document.getElementById("pdfBankName").value.trim();
-      const fileInput = document.getElementById("pdfFile");
-      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف PDF.");
-
-      const formData = new FormData();
-      formData.append("bank_name", bankName);
-      formData.append("file", fileInput.files[0]);
-
-      const btn = document.getElementById("uploadPdfBtn");
-      btn.disabled = true; btn.textContent = "جاري الاستخراج والتحليل...";
-      try {
-        const res = await api("/api/upload_pdf", { method: "POST", body: formData });
-        document.getElementById("pdfBankName").value = "";
-        fileInput.value = "";
-        const rep = document.getElementById("pdfReviewReport");
-        rep.style.display = "block";
-        rep.innerHTML = `<div class="warn-box">تم استخراج <b>${res.added}</b> سؤال من ${res.scanned_pages} صفحة (مؤكد تلقائياً: ${res.verified_count} | يحتاج مراجعة: ${res.needs_review_count} | مقالي معزول: ${res.essay_count}).</div>`;
-        await loadBanks();
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "استخراج وحفظ أسئلة PDF"; }
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "توليد وإرسال النسختين";
+      }
     }
 
     async function uploadCSV() {
@@ -2318,25 +2306,60 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const fileInput = document.getElementById("csvFile");
       if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف CSV.");
 
-      const formData = new FormData();
-      formData.append("bank_name", bankName);
-      formData.append("structure", structure);
-      formData.append("file", fileInput.files[0]);
+      const fd = new FormData();
+      fd.append("bank_name", bankName);
+      fd.append("structure", structure);
+      fd.append("file", fileInput.files[0]);
 
       const btn = document.getElementById("uploadCsvBtn");
       btn.disabled = true; btn.textContent = "جاري الاستيراد...";
       try {
-        const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر (MCQ: ${res.mcq_added || 0}، مقالي: ${res.written_added || 0}، عناوين: ${res.titles_added || 0}).`);
+        const res = await apiFetch("/api/upload/csv", { method: "POST", body: fd });
+        showToast(`تم إنشاء البنك واستيراد ${res.count} عنصر (MCQ: ${res.mcq_count || 0}، مقالي: ${res.written_count || 0}، عناوين: ${res.title_count || 0}).`);
         document.getElementById("csvBankName").value = "";
         fileInput.value = "";
         await loadBanks();
         switchTab("banks");
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة"; }
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة"; }
+    }
+
+    async function uploadPDF() {
+      const bankName = document.getElementById("pdfBankName").value.trim();
+      const fileInput = document.getElementById("pdfFile");
+      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف PDF.");
+
+      const fd = new FormData();
+      fd.append("bank_name", bankName);
+      fd.append("file", fileInput.files[0]);
+
+      const btn = document.getElementById("uploadPdfBtn");
+      btn.disabled = true;
+      document.getElementById("pdfProgressBox").style.display = "block";
+      document.getElementById("pdfProgressBar").style.width = "10%";
+      document.getElementById("pdfStatusText").textContent = "جاري رفع الملف...";
+
+      try {
+        const res = await apiFetch("/api/upload/pdf", { method: "POST", body: fd });
+        const timer = setInterval(async () => {
+          const st = await apiFetch(`/api/tasks/${res.task_id}`);
+          document.getElementById("pdfProgressBar").style.width = st.progress + "%";
+          document.getElementById("pdfPercentText").textContent = st.progress + "%";
+          document.getElementById("pdfStatusText").textContent = st.message;
+          if (st.status === "completed") {
+            clearInterval(timer); btn.disabled = false;
+            showToast("تم تحليل PDF واستخراج الأسئلة بنجاح.");
+            await loadBanks(); switchTab("banks");
+          } else if (st.status === "failed") {
+            clearInterval(timer); btn.disabled = false;
+            showToast(st.message);
+          }
+        }, 2000);
+      } catch (e) { btn.disabled = false; showToast(e.message); }
     }
 
     async function loadCommunities() {
-      communitiesCache = await api("/api/communities");
+      communitiesCache = await apiFetch("/api/communities");
       const list = document.getElementById("communitiesList");
       const pubSelect = document.getElementById("pubSavedCommSelect");
       const bcSelect = document.getElementById("bcCommSelect");
@@ -2345,6 +2368,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (bcSelect) bcSelect.innerHTML = "";
 
       communitiesCache.forEach(c => {
+        const delBtn = currentActor.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteCommunity(${c.id})">حذف</button>` : "";
         list.innerHTML += `
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -2352,7 +2376,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                 <strong>${escHtml(c.title)}</strong>
                 <div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${c.topic_id}` : ""}</div>
               </div>
-              <button class="btn btn-sm btn-danger" onclick="deleteCommunity(${c.id})">حذف</button>
+              ${delBtn}
             </div>
           </div>`;
         const optHtml = `<option value="${c.id}">${escHtml(c.title)}</option>`;
@@ -2362,13 +2386,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function testCommunity() {
-      const title = document.getElementById("commTitle").value.trim() || "اختبار";
       const chat_id = document.getElementById("commChatId").value.trim();
       const topicRaw = document.getElementById("commTopicId").value.trim();
-      if (!chat_id) return showToast("يرجى إدخال Chat ID.");
+      if (!chat_id) return showToast("يرجى إدخال Chat ID أو @username.");
       try {
-        await api("/api/test_community", { method: "POST", body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }) });
-        showToast("تم الاتصال بالوجهة وإرسال رسالة التحقق بنجاح.");
+        const res = await apiFetch("/api/communities/test", {
+          method: "POST",
+          body: JSON.stringify({ chat_id, topic_id: topicRaw ? parseInt(topicRaw, 10) : null })
+        });
+        showToast(`الاتصال سليم: ${res.chat_title || chat_id}`);
       } catch (e) { showToast(e.message); }
     }
 
@@ -2377,18 +2403,21 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const chat_id = document.getElementById("commChatId").value.trim();
       const topicRaw = document.getElementById("commTopicId").value.trim();
       if (!title || !chat_id) return showToast("يرجى إدخال اسم الوجهة ومعرّفها.");
-      try {
-        await api("/api/communities", { method: "POST", body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }) });
-        document.getElementById("commTitle").value = "";
-        document.getElementById("commChatId").value = "";
-        document.getElementById("commTopicId").value = "";
-        await loadCommunities();
-      } catch (e) { showToast(e.message); }
+      await apiFetch("/api/communities", {
+        method: "POST",
+        body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw, 10) : null })
+      });
+      document.getElementById("commTitle").value = "";
+      document.getElementById("commChatId").value = "";
+      document.getElementById("commTopicId").value = "";
+      await loadCommunities();
+      showToast("تم حفظ الوجهة بنجاح.");
     }
 
     async function deleteCommunity(id) {
       if (!confirm("حذف هذه الوجهة؟")) return;
-      try { await api(`/api/communities/${id}`, { method: "DELETE" }); await loadCommunities(); } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/communities/${id}`, { method: "DELETE" });
+      await loadCommunities();
     }
 
     function initBroadcastComposer() {
@@ -2481,15 +2510,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function loadTemplates() {
-      templatesCache = await api("/api/templates");
-      const sel = document.getElementById("tplSelect");
-      const curVal = sel.value;
-      sel.innerHTML = `<option value="">-- رسالة حرة (بدون تيمبلت) --</option>`;
-      templatesCache.forEach(t => {
-        sel.innerHTML += `<option value="${t.id}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`;
-      });
-      if (curVal) sel.value = curVal;
-      onTemplateSelected();
+      try {
+        templatesCache = await apiFetch("/api/templates");
+        const sel = document.getElementById("tplSelect");
+        const curVal = sel.value;
+        sel.innerHTML = `<option value="">-- رسالة حرة (بدون تيمبلت) --</option>`;
+        templatesCache.forEach(t => {
+          sel.innerHTML += `<option value="${t.id}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`;
+        });
+        if (curVal) sel.value = curVal;
+        onTemplateSelected();
+      } catch (_) {}
     }
 
     function onTemplateSelected() {
@@ -2523,80 +2554,70 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     async function saveAsNewTemplate() {
       const name = document.getElementById("tplNameInput").value.trim();
       if (!name) return showToast("يرجى إدخال اسم التيمبلت.");
-      try {
-        const res = await api("/api/templates", {
-          method: "POST",
-          body: JSON.stringify({
-            name,
-            category: document.getElementById("tplCategoryInput").value.trim() || "عام",
-            body_html: document.getElementById("bcBodyInput").value,
-            buttons: getCleanBcButtons(),
-            disable_preview: document.getElementById("bcDisablePreview").checked,
-          })
-        });
-        await loadTemplates();
-        document.getElementById("tplSelect").value = res.id;
-        onTemplateSelected();
-        showToast("تم حفظ التيمبلت بنجاح.");
-      } catch (e) { showToast(e.message); }
+      const res = await apiFetch("/api/templates", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          category: document.getElementById("tplCategoryInput").value.trim() || "عام",
+          body_html: document.getElementById("bcBodyInput").value,
+          buttons: getCleanBcButtons(),
+          disable_preview: document.getElementById("bcDisablePreview").checked,
+        })
+      });
+      await loadTemplates();
+      document.getElementById("tplSelect").value = res.id;
+      onTemplateSelected();
+      showToast("تم حفظ التيمبلت بنجاح.");
     }
 
     async function updateSelectedTemplate() {
       const id = parseInt(document.getElementById("tplSelect").value);
       if (!id) return;
-      try {
-        await api(`/api/templates/${id}`, {
-          method: "PUT",
-          body: JSON.stringify({
-            name: document.getElementById("tplNameInput").value.trim(),
-            category: document.getElementById("tplCategoryInput").value.trim() || "عام",
-            body_html: document.getElementById("bcBodyInput").value,
-            buttons: getCleanBcButtons(),
-            disable_preview: document.getElementById("bcDisablePreview").checked,
-          })
-        });
-        await loadTemplates();
-        showToast("تم تحديث التيمبلت.");
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/templates/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name: document.getElementById("tplNameInput").value.trim(),
+          category: document.getElementById("tplCategoryInput").value.trim() || "عام",
+          body_html: document.getElementById("bcBodyInput").value,
+          buttons: getCleanBcButtons(),
+          disable_preview: document.getElementById("bcDisablePreview").checked,
+        })
+      });
+      await loadTemplates();
+      showToast("تم تحديث التيمبلت.");
     }
 
     async function deleteSelectedTemplate() {
       const id = parseInt(document.getElementById("tplSelect").value);
       if (!id || !confirm("حذف هذا التيمبلت؟")) return;
-      try {
-        await api(`/api/templates/${id}`, { method: "DELETE" });
-        clearBroadcastDraft();
-        await loadTemplates();
-      } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/templates/${id}`, { method: "DELETE" });
+      clearBroadcastDraft();
+      await loadTemplates();
     }
 
     async function sendBroadcastMessage() {
+      const body = document.getElementById("bcBodyInput").value.trim();
+      if (!body) return showToast("يرجى كتابة نص الرسالة أولاً.");
       const target_type = document.getElementById("bcTargetType").value;
       const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("bcCommSelect").value) : null;
-      const tplId = parseInt(document.getElementById("tplSelect").value);
-      const tpl = templatesCache.find(t => t.id === tplId);
-
       const btn = document.getElementById("btnSendBroadcast");
       btn.disabled = true; btn.textContent = "جاري الإرسال...";
       try {
-        const res = await api("/api/broadcast_message", {
+        await apiFetch("/api/broadcast/send", {
           method: "POST",
           body: JSON.stringify({
             target_type,
             comm_id,
-            body_html: document.getElementById("bcBodyInput").value,
+            body_html: body,
             buttons: getCleanBcButtons(),
             disable_preview: document.getElementById("bcDisablePreview").checked,
             silent: document.getElementById("bcSilent").checked,
-            pin_message: document.getElementById("bcPin").checked,
-            template_name: tpl ? tpl.name : null,
+            pin: document.getElementById("bcPin").checked,
           })
         });
-        showToast(`تم إرسال الرسالة بنجاح إلى «${res.target_label}».`);
-      } catch (e) { showToast(e.message); } finally {
-        btn.disabled = false;
-        btn.innerHTML = `<svg class="ico"><use href="#i-send"/></svg> إرسال الرسالة الآن`;
-      }
+        showToast("تم إرسال المنشور بنجاح.");
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.innerHTML = `<svg class="ico"><use href="#i-send"/></svg> إرسال المنشور الآن`; }
     }
 
     function togglePublishTarget() {
@@ -2605,7 +2626,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function onPublishBankChange() {
-      publishQuestionsCache = [];
       if (document.getElementById("enableSelectiveMode").checked) {
         await loadSelectiveQuestions();
       }
@@ -2618,13 +2638,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function loadSelectiveQuestions() {
-      const bankId = parseInt(document.getElementById("pubBankSelect").value);
+      const bankId = document.getElementById("pubBankSelect").value;
       if (!bankId) return;
       const listEl = document.getElementById("selectiveQuestionsList");
       const parts = ensureModalListStructure(listEl, "pub_sw");
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
 
-      const rawItems = await api(`/api/banks/${bankId}/questions`);
+      const rawItems = await apiFetch(`/api/banks/${bankId}/questions`);
       let qIdx = 0;
       publishQuestionsCache = rawItems.map(q => {
         const prefix = q.q_type === "title" ? "[عنوان]" : `${++qIdx}.`;
@@ -2673,11 +2693,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function toggleAllSelective(state) {
-      if (state) {
-        pubSelectedIdsSet = new Set(publishQuestionsCache.map(q => q.id));
-      } else {
-        pubSelectedIdsSet.clear();
-      }
+      if (state) pubSelectedIdsSet = new Set(publishQuestionsCache.map(q => q.id));
+      else pubSelectedIdsSet.clear();
       document.querySelectorAll(".sel-q-chk").forEach(c => {
         c.checked = state;
         const row = document.getElementById("sel_row_" + c.value);
@@ -2687,88 +2704,71 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function startBatchPublish() {
-      const bankId = parseInt(document.getElementById("pubBankSelect").value);
-      if (!bankId) return showToast("يرجى اختيار بنك أسئلة.");
-
-      let qIds = [];
-      if (document.getElementById("enableSelectiveMode").checked) {
-        qIds = publishQuestionsCache.filter(q => pubSelectedIdsSet.has(q.id)).map(q => q.id);
-      } else {
-        if (!publishQuestionsCache.length) {
-          publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
-        }
-        qIds = publishQuestionsCache.map(q => q.id);
-      }
-      if (!qIds.length) return showToast("لا توجد أسئلة محددة للإرسال.");
-
+      const bank_id = parseInt(document.getElementById("pubBankSelect").value);
       const target_type = document.getElementById("pubTargetType").value;
       const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("pubSavedCommSelect").value) : null;
-      const limit_count = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value) : null;
-      const open_period = document.getElementById("enableTimer").checked ? parseInt(document.getElementById("pubTimer").value) : null;
+      const limit = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value) : null;
+      const shuffle_options = document.getElementById("pubShuffle").checked;
+      const shuffle_questions = document.getElementById("pubShuffleQuestions").checked;
+      const quiz_title = document.getElementById("pubTitle").value.trim();
+      const send_titles = document.getElementById("pubSendTitles").checked;
+
+      let selected_question_ids = null;
+      if (document.getElementById("enableSelectiveMode").checked) {
+        selected_question_ids = Array.from(pubSelectedIdsSet);
+        if (!selected_question_ids.length) return showToast("يرجى تحديد سؤال واحد على الأقل.");
+      }
 
       const btn = document.getElementById("startPublishBtn");
-      btn.disabled = true;
+      btn.disabled = true; btn.textContent = "جاري الجدولة...";
       try {
-        const res = await api("/api/publish_batch", {
+        const res = await apiFetch("/api/publish/start", {
           method: "POST",
           body: JSON.stringify({
-            bank_id: bankId,
-            question_ids: qIds,
+            bank_id,
             target_type,
             comm_id,
-            delay_sec: parseFloat(document.getElementById("pubDelay").value) || 0,
-            shuffle_options: document.getElementById("pubShuffle").checked,
-            shuffle_questions: document.getElementById("pubShuffleQuestions").checked,
-            is_anonymous: document.getElementById("pubAnonymous").checked,
-            open_period,
-            limit_count,
-            quiz_title: document.getElementById("pubTitle").value.trim(),
-            send_titles: document.getElementById("pubSendTitles").checked,
+            limit,
+            shuffle_options,
+            shuffle_questions,
+            quiz_title,
+            send_titles,
+            selected_question_ids
           })
         });
-        showToast(`تم بدء الإرسال (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
+        showToast(`بدأت عملية الإرسال (#${res.job_id}) في الخلفية لـ ${res.total_count} عنصر.`);
         await loadPublishJobs(true);
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = "بدء الإرسال في الخلفية"; }
     }
 
     async function loadPublishJobs(showLoading = false) {
       const list = document.getElementById("publishJobsList");
       if (showLoading) list.innerHTML = `<div style="text-align:center; color:var(--hint);">جاري التحديث...</div>`;
-      const jobs = await api("/api/publish_jobs");
+      const jobs = await apiFetch("/api/publish/jobs");
       list.innerHTML = "";
       if (!jobs.length) {
         list.innerHTML = `<div style="text-align:center; color:var(--hint); font-size:0.85rem;">لا توجد عمليات إرسال حديثة.</div>`;
         return;
       }
       jobs.forEach(j => {
-        const retryBtn = j.failed_count > 0
-          ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة إرسال المتعذرة (${j.failed_count})</button>`
-          : "";
         list.innerHTML += `
           <div class="log-item">
             <div class="log-meta">
               <span>#${j.id} • ${escHtml(j.target_label)}</span>
               <span>${j.sent_count}/${j.total_count} (${j.status})</span>
             </div>
-            <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)}</div>
-            ${retryBtn ? `<div class="log-actions">${retryBtn}</div>` : ""}
+            <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)}${j.failed_count ? ` • فشل: ${j.failed_count}` : ""}</div>
           </div>`;
       });
     }
 
-    async function retryJob(jobId) {
-      try {
-        const res = await api("/api/publish_jobs/retry_failed", { method: "POST", body: JSON.stringify({ job_id: jobId }) });
-        showToast(`تمت جدولة إعادة إرسال ${res.retried_count} سؤال.`);
-        await loadPublishJobs(true);
-      } catch (e) { showToast(e.message); }
-    }
-
     async function loadAdmins() {
-      const admins = await api("/api/admins");
+      const admins = await apiFetch("/api/admins");
       const list = document.getElementById("adminsList");
       list.innerHTML = "";
       admins.forEach(a => {
+        const delBtn = currentActor.role === "owner" ? `<button class="btn btn-sm btn-danger" onclick="removeAdmin(${a.user_id})">إزالة</button>` : "";
         list.innerHTML += `
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -2776,13 +2776,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                 <strong>${escHtml(a.name)}</strong> <span class="badge-tag">${escHtml(a.tag)}</span>
                 <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">ID: ${a.user_id}</div>
               </div>
-              ${!a.is_owner ? `<button class="btn btn-sm btn-danger" onclick="removeAdmin(${a.user_id})">إزالة</button>` : ""}
+              ${delBtn}
             </div>
             <div class="perm-pills">
               <span class="perm-pill ${a.can_create_bank?'active':''}">إنشاء بنوك</span>
               <span class="perm-pill ${a.can_edit_others_banks?'active':''}">تعديل بنوك الغير</span>
               <span class="perm-pill ${a.can_delete?'active':''}">حذف</span>
               <span class="perm-pill ${a.can_publish?'active':''}">إرسال</span>
+              <span class="perm-pill ${a.can_manage_admins?'active':''}">إدارة المشرفين</span>
             </div>
           </div>`;
       });
@@ -2791,32 +2792,31 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     async function saveAdmin() {
       const user_id = parseInt(document.getElementById("admUserId").value);
       if (!user_id) return showToast("يرجى إدخال معرّف المستخدم.");
-      try {
-        await api("/api/admins", {
-          method: "POST",
-          body: JSON.stringify({
-            user_id,
-            name: document.getElementById("admName").value.trim() || "مشرف",
-            tag: document.getElementById("admTag").value.trim() || "مشرف",
-            can_create_bank: document.getElementById("permCreate").checked,
-            can_edit_others_banks: document.getElementById("permEditOthers").checked,
-            can_delete: document.getElementById("permDelete").checked,
-            can_publish: document.getElementById("permPublish").checked,
-            can_manage_admins: document.getElementById("permManageAdmins").checked,
-          })
-        });
-        showToast("تم حفظ بيانات المشرف.");
-        await loadAdmins();
-      } catch (e) { showToast(e.message); }
+      await apiFetch("/api/admins", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id,
+          name: document.getElementById("admName").value.trim() || "مشرف",
+          tag: document.getElementById("admTag").value.trim() || "مشرف",
+          can_create_bank: document.getElementById("permCreate").checked,
+          can_edit_others_banks: document.getElementById("permEditOthers").checked,
+          can_delete: document.getElementById("permDelete").checked,
+          can_publish: document.getElementById("permPublish").checked,
+          can_manage_admins: document.getElementById("permManageAdmins").checked,
+        })
+      });
+      showToast("تم حفظ بيانات المشرف.");
+      await loadAdmins();
     }
 
     async function removeAdmin(id) {
       if (!confirm("إزالة هذا المشرف؟")) return;
-      try { await api(`/api/admins/${id}`, { method: "DELETE" }); await loadAdmins(); } catch (e) { showToast(e.message); }
+      await apiFetch(`/api/admins/${id}`, { method: "DELETE" });
+      await loadAdmins();
     }
 
     async function loadLogs() {
-      const logs = await api("/api/logs");
+      const logs = await apiFetch("/api/logs");
       const list = document.getElementById("logsList");
       list.innerHTML = "";
       if (!logs.length) {
@@ -2841,20 +2841,21 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function undoLog(id) {
       try {
-        const res = await api(`/api/logs/${id}/undo`, { method: "POST" });
-        showToast(`تمت استعادة البنك (${res.restored_questions} عنصر).`);
+        const res = await apiFetch(`/api/logs/${id}/undo`, { method: "POST" });
+        showToast(res.message || "تمت الاستعادة بنجاح.");
         await Promise.all([loadLogs(), loadBanks()]);
       } catch (e) { showToast(e.message); }
     }
 
     async function clearAllLogs() {
       if (!confirm("مسح سجل النشاط بالكامل؟")) return;
-      try { await api("/api/logs", { method: "DELETE" }); await loadLogs(); } catch (e) { showToast(e.message); }
+      await apiFetch("/api/logs", { method: "DELETE" });
+      await loadLogs();
     }
 
     document.addEventListener("DOMContentLoaded", () => {
       initLiquidDockSwipe();
-      initApp();
+      verifyAuth();
     });
   </script>
 </body>
