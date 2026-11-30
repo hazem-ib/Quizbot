@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
@@ -7,9 +8,11 @@ from fastapi import HTTPException
 from api.index import (
     CollectiveQuizSaveReq,
     _collective_question_snapshots,
+    _collective_quiz_completion,
     _format_written_question,
     _prepare_collective_attempt_questions,
     create_collective_quiz,
+    get_collective_quiz_participants,
     list_collective_quizzes,
 )
 
@@ -43,6 +46,19 @@ class _Connection:
 
     def cursor(self):
         return self._cursor
+
+
+class _ScriptedCursor(_Cursor):
+    def __init__(self, one_rows, all_rows=()):
+        super().__init__(all_rows)
+        self.one_rows = list(one_rows)
+        self.queries = []
+
+    def execute(self, query, params=None):
+        self.queries.append((query, params))
+
+    def fetchone(self):
+        return self.one_rows.pop(0)
 
 
 class CollectiveQuizTests(unittest.TestCase):
@@ -135,6 +151,67 @@ class CollectiveQuizTests(unittest.TestCase):
             _collective_question_snapshots(req)
 
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_completion_summary_uses_best_attempt_percentage(self):
+        cursor = _ScriptedCursor(
+            [
+                (9, "Revision", 3, 2, 0, 5, 42),
+                (10, 12, 8, 3, 0.75),
+            ]
+        )
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            result = _collective_quiz_completion(21)
+
+        self.assertEqual(result["participants_completed"], 8)
+        self.assertEqual(result["perfect_scores"], 3)
+        self.assertEqual(result["average_best_score"], 0.75)
+        self.assertIn(
+            "correct_count::numeric / NULLIF(question_count, 0) DESC",
+            cursor.queries[1][0],
+        )
+        self.assertIn("correct_count = question_count", cursor.queries[1][0])
+
+    def test_participant_summary_keeps_best_attempt_question_count(self):
+        started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        cursor = _ScriptedCursor(
+            [(5,), (10, 9, 8, 2, 0.72)],
+            [
+                (
+                    42,
+                    "Participant",
+                    "participant",
+                    3,
+                    4,
+                    5,
+                    started,
+                    2,
+                    "completed",
+                    4,
+                    1,
+                    0,
+                    started,
+                    started,
+                )
+            ],
+        )
+        with (
+            patch("api.index.verify_actor", return_value={
+                "role": "admin",
+                "can_manage_collective_quizzes": True,
+            }),
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+        ):
+            result = get_collective_quiz_participants(9, "valid-init-data")
+
+        self.assertEqual(result["stats"]["participants_completed"], 8)
+        self.assertEqual(result["stats"]["attempts_completed"], 9)
+        self.assertEqual(result["stats"]["average_best_score"], 0.72)
+        self.assertEqual(result["participants"][0]["best_score"], 4)
+        self.assertEqual(result["participants"][0]["question_count"], 5)
+        self.assertIn(
+            "correct_count::numeric / NULLIF(question_count, 0) DESC",
+            cursor.queries[1][0],
+        )
 
 
 if __name__ == "__main__":

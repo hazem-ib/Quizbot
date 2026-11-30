@@ -1511,20 +1511,27 @@ def _collective_quiz_completion(attempt_id: int) -> Optional[Dict[str, Any]]:
             if not attempt:
                 return None
             c.execute(
-                """WITH best AS (
-                       SELECT telegram_user_id, MAX(correct_count) AS best_score
+                """WITH ranked AS (
+                       SELECT telegram_user_id, correct_count, question_count,
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY telegram_user_id
+                                  ORDER BY correct_count::numeric / NULLIF(question_count, 0) DESC,
+                                           started_at DESC, id DESC
+                              ) AS attempt_rank
                        FROM collective_quiz_attempts
                        WHERE quiz_id = %s AND status = 'completed'
-                       GROUP BY telegram_user_id
+                   ),
+                   best AS (
+                       SELECT * FROM ranked WHERE attempt_rank = 1
                    )
                    SELECT
                        (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s),
-                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
                        (SELECT COUNT(*) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
-                       (SELECT COUNT(*) FROM best WHERE best_score = %s),
-                       (SELECT AVG(best_score)::float FROM best)
+                       (SELECT COUNT(*) FROM best),
+                       (SELECT COUNT(*) FROM best WHERE correct_count = question_count),
+                       (SELECT AVG(correct_count::float / NULLIF(question_count, 0)) FROM best)
                    """,
-                (attempt[0], attempt[0], attempt[0], attempt[0], attempt[5]),
+                (attempt[0], attempt[0], attempt[0]),
             )
             stats = c.fetchone()
     return {
@@ -1535,8 +1542,8 @@ def _collective_quiz_completion(attempt_id: int) -> Optional[Dict[str, Any]]:
         "skipped": attempt[4],
         "total": attempt[5],
         "participants": stats[0],
-        "participants_completed": stats[1],
-        "attempts_completed": stats[2],
+        "attempts_completed": stats[1],
+        "participants_completed": stats[2],
         "perfect_scores": stats[3],
         "average_best_score": stats[4] or 0,
         "user_id": attempt[6],
@@ -1613,7 +1620,7 @@ async def _finish_collective_quiz(bot, attempt_id: int):
     if not result:
         return
     percentage = round(result["correct"] * 100 / result["total"])
-    average_percentage = round(result["average_best_score"] * 100 / result["total"], 1)
+    average_percentage = round(result["average_best_score"] * 100, 1)
     message = (
         f"🏁 <b>Quiz complete: {html.escape(result['title'])}</b>\n\n"
         f"📊 <b>Your result: {result['correct']} / {result['total']} ({percentage}%)</b>\n"
@@ -3314,32 +3321,46 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
                 raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
             total_questions = question_row[0]
             c.execute(
-                """WITH best AS (
-                       SELECT telegram_user_id, MAX(correct_count) AS best_score
+                """WITH ranked AS (
+                       SELECT telegram_user_id, correct_count, question_count,
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY telegram_user_id
+                                  ORDER BY correct_count::numeric / NULLIF(question_count, 0) DESC,
+                                           started_at DESC, id DESC
+                              ) AS attempt_rank
                        FROM collective_quiz_attempts
                        WHERE quiz_id = %s AND status = 'completed'
-                       GROUP BY telegram_user_id
+                   ),
+                   best AS (
+                       SELECT * FROM ranked WHERE attempt_rank = 1
                    )
                    SELECT
                        (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s),
-                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
                        (SELECT COUNT(*) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
-                       (SELECT COUNT(*) FROM best WHERE best_score = %s),
-                       (SELECT AVG(best_score)::float FROM best)""",
-                (quiz_id, quiz_id, quiz_id, quiz_id, total_questions),
+                       (SELECT COUNT(*) FROM best),
+                       (SELECT COUNT(*) FROM best WHERE correct_count = question_count),
+                       (SELECT AVG(correct_count::float / NULLIF(question_count, 0)) FROM best)""",
+                (quiz_id, quiz_id, quiz_id),
             )
             stats = c.fetchone()
             c.execute(
                 """WITH summary AS (
                        SELECT telegram_user_id, MAX(participant_name) AS participant_name,
                               MAX(username) AS username, COUNT(*) AS attempts,
-                              MAX(correct_count) FILTER (WHERE status = 'completed') AS best_score,
-                              MAX(question_count) AS question_count,
                               MAX(started_at) AS last_started,
                               COUNT(*) FILTER (WHERE status = 'completed') AS completed_attempts
                        FROM collective_quiz_attempts
                        WHERE quiz_id = %s
                        GROUP BY telegram_user_id
+                   ),
+                   best AS (
+                       SELECT DISTINCT ON (telegram_user_id)
+                              telegram_user_id, correct_count, question_count
+                       FROM collective_quiz_attempts
+                       WHERE quiz_id = %s AND status = 'completed'
+                       ORDER BY telegram_user_id,
+                                correct_count::numeric / NULLIF(question_count, 0) DESC,
+                                started_at DESC, id DESC
                    ),
                    latest AS (
                        SELECT DISTINCT ON (telegram_user_id) telegram_user_id, status,
@@ -3349,22 +3370,23 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
                        ORDER BY telegram_user_id, started_at DESC, id DESC
                    )
                    SELECT s.telegram_user_id, s.participant_name, s.username, s.attempts,
-                          s.best_score, s.question_count, s.last_started, s.completed_attempts,
+                          best.correct_count, best.question_count, s.last_started, s.completed_attempts,
                           latest.status, latest.correct_count, latest.wrong_count,
                           latest.skipped_count, latest.started_at, latest.completed_at
                    FROM summary s JOIN latest USING (telegram_user_id)
+                   LEFT JOIN best USING (telegram_user_id)
                    ORDER BY s.last_started DESC LIMIT 500""",
-                (quiz_id, quiz_id),
+                (quiz_id, quiz_id, quiz_id),
             )
             participants = c.fetchall()
     return {
         "total_questions": total_questions,
         "stats": {
             "participants_started": stats[0],
-            "participants_completed": stats[1],
-            "attempts_completed": stats[2],
+            "participants_completed": stats[2],
+            "attempts_completed": stats[1],
             "perfect_scores": stats[3],
-            "average_best_score": round((stats[4] or 0) / total_questions, 2),
+            "average_best_score": round(stats[4] or 0, 2),
         },
         "participants": [{
             "user_id": row[0],
