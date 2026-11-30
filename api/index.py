@@ -1577,6 +1577,13 @@ async def _send_collective_quiz_question(
             answer_index = 0
         else:
             poll_question = question or ""
+            if len(poll_question) > 300:
+                await _telegram_call_with_retry(
+                    bot.send_message,
+                    chat_id=user_id,
+                    text=poll_question,
+                )
+                poll_question = f"Question {position + 1}: choose an answer"
             poll_options = [str(option) for option in options[:10]]
             answer_index = correct_idx
         poll_kwargs = {
@@ -3184,11 +3191,16 @@ def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str
         ]
         if len(options) < 2:
             raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على خيارين صالحين على الأقل.")
-        if not (row[1] or "").strip():
+        question_text = (row[1] or "").strip()
+        written_answer = (row[10] or "").strip()
+        if not question_text:
             raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على نص.")
-        if len(row[1]) > 300:
-            raise HTTPException(status_code=400, detail=f"نص السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 300 حرف.")
-        if question_type == "written" and len(row[1]) + len(row[10] or "") > 3900:
+        if question_type == "mcq" and len(question_text) > 4096:
+            raise HTTPException(status_code=400, detail=f"نص السؤال رقم {question_id} يتجاوز حد رسالة تيليجرام البالغ 4096 حرفاً.")
+        written_message_length = len("Written Question:\n") + len(question_text)
+        if written_answer:
+            written_message_length += len("\n\n\n\nAnswer:\n") + len(written_answer)
+        if question_type == "written" and written_message_length > 4096:
             raise HTTPException(status_code=400, detail=f"السؤال المقالي رقم {question_id} وإجابته يتجاوزان حد الرسالة.")
         if any(len(option) > 100 for option in options):
             raise HTTPException(status_code=400, detail=f"أحد خيارات السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 100 حرف.")
@@ -3197,12 +3209,12 @@ def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str
             raise HTTPException(status_code=400, detail=f"الإجابة الصحيحة للسؤال رقم {question_id} غير صالحة.")
         snapshots.append({
             "source_question_id": question_id,
-            "question": row[1].strip(),
+            "question": question_text,
             "options": options,
             "correct_idx": correct_idx,
             "explanation": (row[8] or "").strip(),
             "q_type": question_type,
-            "written_answer": (row[10] or "").strip() if question_type == "written" else "",
+            "written_answer": written_answer if question_type == "written" else "",
         })
     return bank, snapshots
 

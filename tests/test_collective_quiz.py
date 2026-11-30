@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
@@ -11,6 +12,7 @@ from api.index import (
     _collective_quiz_completion,
     _format_written_question,
     _prepare_collective_attempt_questions,
+    _send_collective_quiz_question,
     create_collective_quiz,
     get_collective_quiz_participants,
     list_collective_quizzes,
@@ -151,6 +153,72 @@ class CollectiveQuizTests(unittest.TestCase):
             _collective_question_snapshots(req)
 
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_long_questions_use_telegram_message_limit_not_poll_limit(self):
+        long_question = "Q" * 301
+        rows = [(7, long_question, "A", "B", "-", "-", None, 0, "", "mcq", "")]
+        req = CollectiveQuizSaveReq(title="Revision", bank_id=4, question_ids=[7])
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
+        ):
+            _, questions = _collective_question_snapshots(req)
+
+        self.assertEqual(questions[0]["question"], long_question)
+
+        written_rows = [(8, long_question, "-", "-", "-", "-", None, 0, "", "written", "Model answer")]
+        written_req = CollectiveQuizSaveReq(title="Revision", bank_id=4, question_ids=[8])
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor(written_rows))),
+        ):
+            _, written_questions = _collective_question_snapshots(written_req)
+
+        self.assertEqual(written_questions[0]["question"], long_question)
+
+        too_long_req = CollectiveQuizSaveReq(title="Revision", bank_id=4, question_ids=[9])
+        too_long_rows = [(9, "Q" * 4097, "A", "B", "-", "-", None, 0, "", "mcq", "")]
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor(too_long_rows))),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                _collective_question_snapshots(too_long_req)
+
+        self.assertIn("4096", raised.exception.detail)
+
+    def test_long_mcq_question_is_sent_before_short_telegram_poll(self):
+        question = "What is the function of the mitochondria? " + ("Additional context. " * 15)
+        bot = SimpleNamespace(
+            send_message=AsyncMock(),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        question_row = (
+            42,
+            "Revision",
+            60,
+            0,
+            question,
+            ["A", "B"],
+            0,
+            "",
+            "mcq",
+            "",
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 6))
+
+        bot.send_message.assert_awaited_once_with(chat_id=42, text=question)
+        poll_question = bot.send_poll.await_args.kwargs["question"]
+        self.assertLessEqual(len(poll_question), 300)
+        self.assertIn("Question 7", poll_question)
 
     def test_completion_summary_uses_best_attempt_percentage(self):
         cursor = _ScriptedCursor(
