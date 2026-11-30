@@ -150,6 +150,20 @@ input[type="checkbox"]:checked::before {
 .header-meta { flex-direction: column; display: flex; align-items: flex-start; justify-content: center; gap: 6px; flex-shrink: 0; }
 .startup-load-error { border: 1px solid rgba(255,214,10,.2); background: rgba(255,214,10,.07); }
 .startup-load-error[hidden] { display: none; }
+.pdf-import-status {
+  display: flex; align-items: flex-start; gap: 12px; margin: 14px 0;
+  padding: 14px; border: 1px solid rgba(255, 214, 10, .2); border-radius: 16px;
+  background: linear-gradient(135deg, rgba(255, 214, 10, .09), rgba(255, 255, 255, .025));
+}
+.pdf-import-status-icon {
+  display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 12px;
+  color: #ffd60a; background: rgba(255, 214, 10, .12);
+}
+.pdf-import-status-icon .ico { width: 19px; height: 19px; }
+.pdf-import-status-copy { min-width: 0; }
+.pdf-import-status-title { display: block; margin: 1px 0 4px; color: #f4e7a5; font-size: .88rem; font-weight: 700; }
+.pdf-import-status-copy p { margin: 0; color: var(--hint); font-size: .79rem; line-height: 1.55; }
+#pdfBankName:disabled, #pdfFile:disabled { opacity: .48; cursor: not-allowed; }
 .badge {
   background: rgba(255,255,255,.07); color: #e4e4e7;
   padding: 5px 10px; border: 1px solid rgba(255,255,255,.06); border-radius: 999px; font-size: .69rem; font-weight: 650;
@@ -539,12 +553,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="hint-box">
           يستخرج المحتوى النصي من ملف PDF، ويعزل المقدمات والعناوين التمهيدية والأسئلة المقالية، ويحلل أسئلة الاختيار من متعدد لتحديد الخيار الملوّن أو المظلل تلقائياً.
         </div>
+        <div class="pdf-import-status" role="status">
+          <span class="pdf-import-status-icon"><svg class="ico"><use href="#i-shield"/></svg></span>
+          <div class="pdf-import-status-copy">
+            <span class="pdf-import-status-title">استيراد PDF متوقف مؤقتًا</span>
+            <p>الميزة غير متاحة حاليًا. يمكنك استيراد بنك الأسئلة عبر CSV أو إضافته يدويًا إلى أن تعود الخدمة.</p>
+          </div>
+        </div>
         <label>اسم البنك الجديد:</label>
-        <input type="text" id="pdfBankName" placeholder="مثال: علم الأدوية - بنك PDF" />
+        <input type="text" id="pdfBankName" placeholder="مثال: علم الأدوية - بنك PDF" disabled />
         <label>ملف PDF:</label>
-        <input type="file" id="pdfFile" accept=".pdf,application/pdf" />
-        <button class="btn btn-primary-glass" id="uploadPdfBtn" onclick="uploadPDF()">
-          <svg class="ico"><use href="#i-upload"/></svg> استخراج وحفظ أسئلة PDF
+        <input type="file" id="pdfFile" accept=".pdf,application/pdf" disabled />
+        <button class="btn btn-primary-glass" id="uploadPdfBtn" onclick="uploadPDF()" disabled>
+          <svg class="ico"><use href="#i-shield"/></svg> الاستيراد متوقف مؤقتًا
         </button>
         <div id="pdfReviewReport" style="display:none;"></div>
       </div>

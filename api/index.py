@@ -55,6 +55,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
 TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
+PDF_WEB_IMPORT_ENABLED = False
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quiz Management & Governance System")
@@ -2194,6 +2195,11 @@ def upload_pdf(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
+    if not PDF_WEB_IMPORT_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="استيراد الأسئلة من ملفات PDF غير متاح حاليًا. يمكنك استخدام استيراد CSV أو الإضافة اليدوية.",
+        )
     filename = (file.filename or "").lower()
     if not filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="يرجى رفع ملف بصيغة PDF.")
