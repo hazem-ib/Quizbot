@@ -1355,7 +1355,7 @@ def _written_answer_callback_signature(scope: str, primary_id: int, secondary_id
 def _written_answer_popup_text(answer: str) -> str:
     answer = (answer or "").strip()
     if not answer:
-        return "لا توجد إجابة نموذجية محفوظة لهذا السؤال."
+        return "No reference answer is available for this question."
     if len(answer) <= 200:
         return answer
     return answer[:197].rstrip() + "..."
@@ -1823,12 +1823,12 @@ async def _send_collective_quiz_question(
             if written_delivery_method == "reveal":
                 sig = _written_answer_callback_signature("c", attempt_id, position)
                 written_markup = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("👁 عرض الإجابة", callback_data=f"wa:c:{attempt_id}:{position}:{sig}")
+                    InlineKeyboardButton("Show Answer", callback_data=f"wa:c:{attempt_id}:{position}:{sig}")
                 ]])
                 written_text = f"Written Question:\n{html.escape(question or '')}"
             else:
                 written_text = _format_written_question(question, written_answer)
-            await _telegram_call_with_retry(
+            written_message = await _telegram_call_with_retry(
                 bot.send_message,
                 chat_id=user_id,
                 text=written_text,
@@ -1836,8 +1836,8 @@ async def _send_collective_quiz_question(
                 reply_markup=written_markup,
             )
             if written_delivery_method == "reveal":
-                poll_question = "هل حليت السؤال؟"
-                poll_options = ["أيوة حليته", "محلتوش"]
+                poll_question = "Did you solve this question correctly?"
+                poll_options = ["Yes, I solved it", "No, I did not solve it"]
             else:
                 poll_question = "Did you solve this question correctly?"
                 poll_options = ["Yes, I solved it", "No, I did not solve it"]
@@ -1861,6 +1861,8 @@ async def _send_collective_quiz_question(
             "correct_option_id": answer_index,
             "is_anonymous": False,
         }
+        if q_type == "written":
+            poll_kwargs["reply_to_message_id"] = written_message.message_id
         if timer:
             poll_kwargs["open_period"] = timer
         if q_type != "written" and explanation:
@@ -4822,7 +4824,7 @@ async def _execute_publish_job(
                     if written_delivery_method == "reveal":
                         sig = _written_answer_callback_signature("j", job_id, qid)
                         w_kwargs["reply_markup"] = InlineKeyboardMarkup([[
-                            InlineKeyboardButton("👁 عرض الإجابة", callback_data=f"wa:j:{job_id}:{qid}:{sig}")
+                            InlineKeyboardButton("Show Answer", callback_data=f"wa:j:{job_id}:{qid}:{sig}")
                         ]])
                     if topic_id:
                         w_kwargs["message_thread_id"] = topic_id
@@ -4834,16 +4836,17 @@ async def _execute_publish_job(
                         )
                     if track_responses or written_delivery_method == "reveal":
                         response_options = (
-                            ["أيوة حليته", "محلتوش"]
+                            ["Yes, I solved it", "No, I did not solve it"]
                             if written_delivery_method == "reveal"
-                            else ["أجبت عن السؤال", "لم أجب"]
+                            else ["I answered", "I did not answer"]
                         )
                         poll_kwargs = {
                             "chat_id": target_chat,
-                            "question": "هل حليت السؤال المقالي؟" if written_delivery_method == "reveal" else "هل أجبت عن السؤال المقالي؟",
+                            "question": "Did you solve this question correctly?" if written_delivery_method == "reveal" else "Did you answer this written question?",
                             "options": response_options,
                             "type": Poll.REGULAR,
                             "is_anonymous": not track_responses,
+                            "reply_to_message_id": written_message.message_id,
                         }
                         if topic_id:
                             poll_kwargs["message_thread_id"] = topic_id
