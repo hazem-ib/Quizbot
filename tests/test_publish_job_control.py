@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from api.index import (
     _job_controls,
+    _format_written_question,
     _set_job_control,
     execute_publish_job,
 )
@@ -34,6 +35,21 @@ class PublishJobControlTests(unittest.IsolatedAsyncioTestCase):
                 await execute_publish_job(job_id, [])
 
         self.assertNotIn(job_id, _job_controls)
+
+
+class WrittenQuestionFormattingTests(unittest.TestCase):
+    def test_formats_question_with_three_blank_lines_and_spoiler_answer(self):
+        self.assertEqual(
+            _format_written_question("What is the function of mitochondria?", "Produces energy"),
+            "What is the function of mitochondria?\n\n\n\nAnswer:\n"
+            "<tg-spoiler>Produces energy</tg-spoiler>",
+        )
+
+    def test_escapes_html_and_omits_answer_label_when_answer_is_empty(self):
+        self.assertEqual(
+            _format_written_question("<b>Question</b>", ""),
+            "&lt;b&gt;Question&lt;/b&gt;",
+        )
 
 
 if __name__ == "__main__":

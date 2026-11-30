@@ -3,6 +3,7 @@ import io
 import re
 import csv
 import json
+import html
 import hmac
 import hashlib
 import logging
@@ -2606,6 +2607,14 @@ def _finalize_publish_job(job_id: int, status: str, sent_count: int, failed_coun
         conn.commit()
 
 
+def _format_written_question(question: str, answer: str) -> str:
+    question_text = html.escape(question or "")
+    answer_text = html.escape(answer or "")
+    if not answer_text:
+        return question_text
+    return f"{question_text}\n\n\n\nAnswer:\n<tg-spoiler>{answer_text}</tg-spoiler>"
+
+
 async def _execute_publish_job(
     job_id: int,
     q_ids: List[int],
@@ -2753,19 +2762,15 @@ async def _execute_publish_job(
                         if topic_id:
                             t_kwargs["message_thread_id"] = topic_id
                         await bot_app.bot.send_message(**t_kwargs)
-                        await asyncio.sleep(0.25)
                     except Exception:
                         pass
                 continue
 
             if q_type == "written":
-                # Written questions are sent as formatted messages with spoiler answer
                 try:
-                    cat_tag = f" [{category}]" if category else ""
-                    ans_part = f"\n\n✅ <b>الإجابة:</b>\n<tg-spoiler>{written_ans}</tg-spoiler>" if written_ans else ""
                     w_kwargs = {
                         "chat_id": target_chat,
-                        "text": f"✍️ <b>سؤال مقالي{cat_tag}:</b>\n{q_text}{ans_part}",
+                        "text": _format_written_question(q_text, written_ans),
                         "parse_mode": ParseMode.HTML,
                     }
                     if topic_id:
@@ -2851,13 +2856,8 @@ async def _execute_publish_job(
                 )
                 await _push_live_update("running", force=False)
 
-            if delivered and idx < len(ordered_rows) - 1:
-                if delay_sec > 0:
-                    await asyncio.sleep(delay_sec)
-                elif is_group_or_channel:
-                    await asyncio.sleep(0.05)
-                else:
-                    await asyncio.sleep(0.01)
+            if delivered and delay_sec > 0 and idx < len(ordered_rows) - 1:
+                await asyncio.sleep(delay_sec)
 
         if cancelled_early:
             final_status = "cancelled"
