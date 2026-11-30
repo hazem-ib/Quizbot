@@ -354,6 +354,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .question-order-copy { min-width: 0; }
 .question-order-copy small { display: block; color: var(--hint); font-size: .68rem; margin-bottom: 3px; }
 .question-order-copy span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
+.bank-order-item { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 6px; margin-bottom: 10px; }
+.bank-order-item.is-dragging { opacity: .48; }
+.bank-order-grip { position: sticky; top: 72px; display: grid; place-items: center; width: 34px; min-height: 52px; padding: 8px 0; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; color: var(--hint); background: var(--surface-2); cursor: grab; touch-action: none; }
+.bank-order-grip:active { color: var(--accent); cursor: grabbing; }
+.bank-order-grip svg { width: 19px; height: 19px; }
+.bank-order-card .row-actions { display: none; }
+.bank-order-toolbar { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 9px; }
 .question-modal-context { margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(10,132,255,.09); border: 1px solid rgba(10,132,255,.16); color: #bcd9ff; font-size: .78rem; line-height: 1.5; }
 .question-type-badge {
   display: inline-flex; align-items: center; padding: 2px 7px; margin-inline-start: 4px;
@@ -544,7 +551,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <svg class="ico ico-sm"><use href="#i-edit"/></svg> الاسم
           </button>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div id="bankMainActions" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <button class="btn btn-sm btn-primary-glass" id="btnAddQ" onclick="openQuestionModal()">
             <svg class="ico ico-sm"><use href="#i-plus"/></svg> إضافة سؤال / عنوان
           </button>
@@ -558,20 +565,31 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <svg class="ico ico-sm"><use href="#i-download"/></svg> CSV للخاص
           </button>
         </div>
+        <div class="bank-order-toolbar">
+          <button type="button" class="btn btn-sm btn-outline" id="btnEditQuestionOrder" onclick="toggleQuestionOrderMode(true)" style="display:none;">
+            <svg class="ico ico-sm"><use href="#i-move"/></svg> ترتيب العناصر
+          </button>
+          <div id="bankOrderSaveControls" style="display:none; grid-template-columns:1fr 1fr; gap:8px;">
+            <button type="button" class="btn btn-sm btn-success" onclick="saveQuestionOrder()">حفظ الترتيب</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="toggleQuestionOrderMode(false)">إلغاء</button>
+          </div>
+        </div>
       </div>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:4px;">
-        <select id="filterQType" onchange="renderQuestions()" style="margin-bottom:8px;">
-          <option value="all">جميع الأنواع</option>
-          <option value="mcq">أسئلة الاختيار من متعدد</option>
-          <option value="written">الأسئلة المقالية</option>
-          <option value="title">العناوين والفواصل</option>
-        </select>
-        <select id="filterQCategory" onchange="renderQuestions()" style="margin-bottom:8px;">
-          <option value="all">كل التصنيفات</option>
-        </select>
+      <div id="questionFiltersWrap">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:4px;">
+          <select id="filterQType" onchange="renderQuestions()" style="margin-bottom:8px;">
+            <option value="all">جميع الأنواع</option>
+            <option value="mcq">أسئلة الاختيار من متعدد</option>
+            <option value="written">الأسئلة المقالية</option>
+            <option value="title">العناوين والفواصل</option>
+          </select>
+          <select id="filterQCategory" onchange="renderQuestions()" style="margin-bottom:8px;">
+            <option value="all">كل التصنيفات</option>
+          </select>
+        </div>
+        <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="renderQuestions()" />
       </div>
-      <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="renderQuestions()" />
       <div id="questionsWindowBadge" class="window-status-pill" style="display:none;"></div>
       <div id="questionsTopSpacer" class="sw-spacer"></div>
       <div id="questionsList"></div>
@@ -1060,6 +1078,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     <div class="modal-content">
       <h3 id="qModalTitle" style="margin-top:0;">إضافة عنصر</h3>
       <div id="questionModalContext" class="question-modal-context" aria-live="polite"></div>
+      <div id="questionInsertPositionBox">
+        <label for="questionInsertAfter">مكان الإضافة:</label>
+        <select id="questionInsertAfter" onchange="updateQuestionModalContext()"></select>
+      </div>
 
       <label>نوع العنصر:</label>
       <select id="qTypeInput" onchange="toggleQuestionModalFields()">
@@ -1409,6 +1431,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let selectedCollectiveQuestionIds = new Set();
     let collectiveQuestionOrder = [];
     let activeQuestionOrderDrag = null;
+    let questionOrderMode = false;
+    let questionOrderDraftIds = [];
+    let activeBankOrderDrag = null;
     let currentBankId = null;
     let currentBankName = "";
     let currentBankCanEdit = false;
@@ -2133,10 +2158,16 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       currentBankName = bankName;
       currentBankCanEdit = Boolean(canEdit);
       currentBankCanDelete = Boolean(canDelete);
+      questionOrderMode = false;
+      questionOrderDraftIds = [];
       document.getElementById("currentBankTitle").textContent = bankName;
       document.getElementById("btnRenameBank").style.display = currentBankCanEdit ? "inline-flex" : "none";
       document.getElementById("btnAddQ").style.display = currentBankCanEdit ? "inline-flex" : "none";
       document.getElementById("btnAppendCsv").style.display = currentBankCanEdit ? "inline-flex" : "none";
+      document.getElementById("btnEditQuestionOrder").style.display = currentBankCanEdit ? "inline-flex" : "none";
+      document.getElementById("bankMainActions").style.display = "grid";
+      document.getElementById("bankOrderSaveControls").style.display = "none";
+      document.getElementById("questionFiltersWrap").style.display = "";
       document.getElementById("searchQ").value = "";
       document.getElementById("filterQType").value = "all";
 
@@ -2218,6 +2249,36 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function renderQuestions() {
+      if (questionOrderMode) {
+        const questionsById = new Map(questionsCache.map(question => [question.id, question]));
+        const orderList = document.getElementById("questionsList");
+        let questionNumber = 0;
+        const orderedItems = questionOrderDraftIds
+          .map(id => questionsById.get(id))
+          .filter(Boolean)
+          .map(question => {
+            if ((question.q_type || "mcq").toLowerCase() !== "title") questionNumber += 1;
+            return { ...question, _displayNum: questionNumber };
+          });
+        orderList.innerHTML = orderedItems.map(question => `
+          <div class="bank-order-item" data-question-id="${question.id}">
+            <button type="button" class="bank-order-grip" aria-label="ترتيب العنصر ${question.id}"
+              title="اسحب لتغيير الترتيب" onpointerdown="startBankQuestionDrag(event, this)"
+              onkeydown="moveBankQuestionWithKeyboard(event, this)">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="8" cy="5" r="1.5"/><circle cx="16" cy="5" r="1.5"/>
+                <circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/>
+                <circle cx="8" cy="19" r="1.5"/><circle cx="16" cy="19" r="1.5"/>
+              </svg>
+            </button>
+            <div class="bank-order-card">${buildSingleQuestionCardHtml(question)}</div>
+          </div>`).join("");
+        document.getElementById("questionsTopSpacer").style.height = "0px";
+        document.getElementById("questionsBottomSpacer").style.height = "0px";
+        document.getElementById("questionsWindowBadge").style.display = "none";
+        return;
+      }
+
       const query = document.getElementById("searchQ").value.trim().toLowerCase();
       const typeFilter = document.getElementById("filterQType").value;
       const catFilter = document.getElementById("filterQCategory").value;
@@ -2261,6 +2322,99 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       );
     }
 
+    function toggleQuestionOrderMode(enabled) {
+      questionOrderMode = Boolean(enabled && currentBankCanEdit);
+      if (questionOrderMode) {
+        questionOrderDraftIds = questionsCache.map(question => question.id);
+      } else {
+        questionOrderDraftIds = [];
+      }
+      document.getElementById("btnEditQuestionOrder").style.display =
+        currentBankCanEdit && !questionOrderMode ? "inline-flex" : "none";
+      document.getElementById("bankMainActions").style.display = questionOrderMode ? "none" : "grid";
+      document.getElementById("bankOrderSaveControls").style.display = questionOrderMode ? "grid" : "none";
+      document.getElementById("questionFiltersWrap").style.display = questionOrderMode ? "none" : "";
+      renderQuestions();
+    }
+
+    function startBankQuestionDrag(event, handle) {
+      if (event.button !== 0 || !questionOrderMode) return;
+      const item = handle.closest(".bank-order-item");
+      if (!item) return;
+      event.preventDefault();
+      activeBankOrderDrag = { item, list: item.parentElement, pointerId: event.pointerId };
+      item.classList.add("is-dragging");
+    }
+
+    function syncBankQuestionOrderFromList() {
+      questionOrderDraftIds = Array.from(document.querySelectorAll("#questionsList .bank-order-item"))
+        .map(item => Number(item.dataset.questionId))
+        .filter(id => Number.isInteger(id));
+    }
+
+    function moveBankQuestionWithKeyboard(event, handle) {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const item = handle.closest(".bank-order-item");
+      const sibling = event.key === "ArrowUp" ? item?.previousElementSibling : item?.nextElementSibling;
+      if (!item || !sibling) return;
+      if (event.key === "ArrowUp") item.parentElement.insertBefore(item, sibling);
+      else item.parentElement.insertBefore(sibling, item);
+      syncBankQuestionOrderFromList();
+      const questionId = item.dataset.questionId;
+      renderQuestions();
+      document.querySelector(`#questionsList [data-question-id="${questionId}"] .bank-order-grip`)?.focus();
+    }
+
+    document.addEventListener("pointermove", event => {
+      const drag = activeBankOrderDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".bank-order-item");
+      if (target && target.parentElement === drag.list && target !== drag.item) {
+        const bounds = target.getBoundingClientRect();
+        drag.list.insertBefore(drag.item, event.clientY < bounds.top + bounds.height / 2 ? target : target.nextSibling);
+      }
+      const edgeSize = 84;
+      if (event.clientY < edgeSize) window.scrollBy(0, -Math.max(5, (edgeSize - event.clientY) / 5));
+      else if (event.clientY > window.innerHeight - edgeSize) {
+        window.scrollBy(0, Math.max(5, (event.clientY - (window.innerHeight - edgeSize)) / 5));
+      }
+    }, { passive: false });
+
+    function finishBankQuestionDrag(event) {
+      const drag = activeBankOrderDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      drag.item.classList.remove("is-dragging");
+      activeBankOrderDrag = null;
+      syncBankQuestionOrderFromList();
+      renderQuestions();
+    }
+
+    document.addEventListener("pointerup", finishBankQuestionDrag);
+    document.addEventListener("pointercancel", finishBankQuestionDrag);
+
+    async function saveQuestionOrder() {
+      if (!questionOrderMode) return;
+      const button = document.querySelector("#bankOrderSaveControls .btn-success");
+      button.disabled = true;
+      try {
+        syncBankQuestionOrderFromList();
+        await api(`/api/banks/${currentBankId}/questions/order`, {
+          method: "PUT",
+          body: JSON.stringify({ question_ids: questionOrderDraftIds })
+        });
+        const orderedQuestions = new Map(questionsCache.map(question => [question.id, question]));
+        questionsCache = questionOrderDraftIds.map(id => orderedQuestions.get(id)).filter(Boolean);
+        toggleQuestionOrderMode(false);
+        showToast("تم حفظ ترتيب عناصر البنك.");
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     async function renameCurrentBank() {
       const newName = prompt("أدخل الاسم الجديد للبنك:", currentBankName);
       if (!newName || newName.trim() === currentBankName) return;
@@ -2279,14 +2433,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("qCategoryBox").style.display = qt === "title" ? "none" : "block";
       document.getElementById("explFieldBox").style.display = qt === "title" ? "none" : "block";
       document.getElementById("qTextLabel").textContent = qt === "title" ? "نص عنوان المحاضرة / الفاصل:" : "نص السؤال:";
-      if (!editingQuestionId) {
-        const questionCount = questionsCache.filter(
-          question => (question.q_type || "mcq").toLowerCase() !== "title"
-        ).length;
-        document.getElementById("questionModalContext").textContent = qt === "title"
-          ? `سيُضاف العنوان في نهاية البنك، بعد ${questionCount} سؤال.`
-          : `سيُضاف السؤال في نهاية البنك بالترتيب رقم ${questionCount + 1}.`;
+      updateQuestionModalContext();
+    }
+
+    function updateQuestionModalContext() {
+      if (editingQuestionId) return;
+      const selectedAfterId = document.getElementById("questionInsertAfter").value;
+      const itemType = document.getElementById("qTypeInput").value === "title" ? "العنوان" : "السؤال";
+      if (selectedAfterId === "0") {
+        document.getElementById("questionModalContext").textContent = `سيُضاف ${itemType} في بداية البنك.`;
+      } else if (selectedAfterId) {
+        const previousItem = questionsCache.find(question => question.id === Number(selectedAfterId));
+        document.getElementById("questionModalContext").textContent =
+          `سيُضاف ${itemType} بعد: ${previousItem?.question || "العنصر المحدد"}.`;
+      } else {
+        document.getElementById("questionModalContext").textContent = `سيُضاف ${itemType} في نهاية البنك.`;
       }
+    }
+
+    function populateQuestionInsertPosition(selectedValue = "") {
+      const select = document.getElementById("questionInsertAfter");
+      select.innerHTML = `<option value="">آخر البنك</option><option value="0">بداية البنك</option>` +
+        questionsCache.map((question, index) => {
+          const itemType = (question.q_type || "mcq").toLowerCase() === "title" ? "عنوان" : "سؤال";
+          return `<option value="${question.id}">بعد ${index + 1}. ${itemType}: ${escHtml(question.question)}</option>`;
+        }).join("");
+      select.value = String(selectedValue);
     }
 
     function refreshDynamicOptionsUI(selectedIdx = 0) {
@@ -2336,6 +2508,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     function openQuestionModal(qId = null) {
       editingQuestionId = qId;
       document.getElementById("qModalTitle").textContent = qId ? "تعديل العنصر" : "إضافة سؤال أو عنوان";
+      document.getElementById("questionInsertPositionBox").style.display = qId ? "none" : "block";
       const box = document.getElementById("dynamicOptionsBox");
       box.innerHTML = "";
       const questionItems = questionsCache.filter(question => (question.q_type || "mcq").toLowerCase() !== "title");
@@ -2364,7 +2537,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           refreshDynamicOptionsUI(0);
         }
       } else {
-        context.textContent = `سيُضاف السؤال في نهاية البنك بالترتيب رقم ${questionItems.length + 1}.`;
+        populateQuestionInsertPosition("");
         document.getElementById("qTypeInput").value = "mcq";
         document.getElementById("qCategoryInput").value = "";
         document.getElementById("qText").value = "";
@@ -2396,6 +2569,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         options: [],
         correct_idx: 0,
       };
+
+      if (!editingQuestionId) {
+        const selectedAfterId = document.getElementById("questionInsertAfter").value;
+        payload.insert_after_id = selectedAfterId === "" ? null : Number(selectedAfterId);
+      }
 
       if (q_type === "mcq") {
         const inputs = Array.from(document.querySelectorAll("#dynamicOptionsBox .dyn-opt-input"));

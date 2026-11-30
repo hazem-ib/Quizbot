@@ -303,6 +303,24 @@ def init_db():
                 c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS q_type TEXT DEFAULT 'mcq'")
                 c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS category TEXT DEFAULT ''")
                 c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS written_answer TEXT DEFAULT ''")
+                c.execute("CREATE SEQUENCE IF NOT EXISTS question_order_seq")
+                c.execute("ALTER TABLE questions ADD COLUMN IF NOT EXISTS position BIGINT")
+                c.execute("UPDATE questions SET position = id WHERE position IS NULL")
+                c.execute(
+                    """SELECT setval(
+                           'question_order_seq',
+                           COALESCE(MAX(position), 1),
+                           MAX(position) IS NOT NULL
+                       ) FROM questions"""
+                )
+                c.execute(
+                    "ALTER TABLE questions ALTER COLUMN position SET DEFAULT nextval('question_order_seq')"
+                )
+                c.execute("ALTER TABLE questions ALTER COLUMN position SET NOT NULL")
+                c.execute(
+                    """CREATE INDEX IF NOT EXISTS questions_bank_position_idx
+                       ON questions (bank_id, position, id)"""
+                )
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS communities (
@@ -1048,6 +1066,10 @@ class QuestionUpdate(BaseModel):
 class QuestionCreate(QuestionUpdate):
     bank_id: int
     insert_after_id: Optional[int] = None
+
+
+class QuestionOrderUpdate(BaseModel):
+    question_ids: List[int]
 
 
 class TransferQuestionReq(BaseModel):
@@ -2483,7 +2505,7 @@ def delete_bank(bank_id: int, x_telegram_init_data: str = Header(default="")):
             c.execute(
                 """SELECT question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
                           COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                   FROM questions WHERE bank_id = %s ORDER BY id ASC""",
+                   FROM questions WHERE bank_id = %s ORDER BY position ASC, id ASC""",
                 (bank_id,),
             )
             q_rows = c.fetchall()
@@ -2549,7 +2571,7 @@ async def export_questions_csv(
                 c.execute(
                     """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
                               COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                       FROM questions WHERE bank_id = %s ORDER BY id ASC""",
+                       FROM questions WHERE bank_id = %s ORDER BY position ASC, id ASC""",
                     (req.bank_id,),
                 )
                 rows = c.fetchall()
@@ -2691,7 +2713,7 @@ async def _execute_pdf_export_job(
                 c.execute(
                     """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
                               COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                       FROM questions WHERE bank_id = %s ORDER BY id ASC""",
+                       FROM questions WHERE bank_id = %s ORDER BY position ASC, id ASC""",
                     (req.bank_id,),
                 )
                 all_rows = c.fetchall()
@@ -3338,7 +3360,7 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
             c.execute(
                 """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
                           COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                   FROM questions WHERE bank_id = %s ORDER BY id ASC""",
+                   FROM questions WHERE bank_id = %s ORDER BY position ASC, id ASC""",
                 (bank_id,),
             )
             rows = c.fetchall()
@@ -3363,6 +3385,46 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
             "explanation": r[8] or "",
         })
     return result
+
+
+@app.put("/api/banks/{bank_id}/questions/order")
+@app.put("/banks/{bank_id}/questions/order")
+def update_question_order(
+    bank_id: int,
+    req: QuestionOrderUpdate,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    bank = get_bank_record(bank_id)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+    require_bank_edit_access(actor, bank)
+    if len(req.question_ids) != len(set(req.question_ids)):
+        raise HTTPException(status_code=400, detail="قائمة الترتيب تحتوي على عناصر مكررة.")
+
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT id FROM banks WHERE id = %s FOR UPDATE", (bank_id,))
+            c.execute(
+                """SELECT id FROM questions
+                   WHERE bank_id = %s ORDER BY position ASC, id ASC FOR UPDATE""",
+                (bank_id,),
+            )
+            current_ids = [row[0] for row in c.fetchall()]
+            if set(req.question_ids) != set(current_ids):
+                raise HTTPException(
+                    status_code=400,
+                    detail="تغيّرت عناصر البنك. حدّث القائمة ثم أعد حفظ الترتيب.",
+                )
+            for position, question_id in enumerate(req.question_ids, start=1):
+                c.execute(
+                    "UPDATE questions SET position = %s WHERE id = %s AND bank_id = %s",
+                    (position, question_id, bank_id),
+                )
+        conn.commit()
+
+    write_audit_log(actor, "reorder_questions", f"غيّر ترتيب عناصر بنك «{bank['name']}».")
+    return {"status": "ok"}
 
 
 def _collective_question_snapshots(
@@ -3826,10 +3888,30 @@ def add_question(req: QuestionCreate, x_telegram_init_data: str = Header(default
     o1, o2, o3, o4 = legacy_four_cols(opts)
     with PooledConn() as conn:
         with conn.cursor() as c:
+            c.execute("SELECT id FROM banks WHERE id = %s FOR UPDATE", (req.bank_id,))
+            c.execute(
+                """SELECT id FROM questions
+                   WHERE bank_id = %s ORDER BY position ASC, id ASC FOR UPDATE""",
+                (req.bank_id,),
+            )
+            ordered_ids = [row[0] for row in c.fetchall()]
+            if req.insert_after_id == 0:
+                insert_at = 0
+            elif req.insert_after_id is None:
+                insert_at = len(ordered_ids)
+            else:
+                try:
+                    insert_at = ordered_ids.index(req.insert_after_id) + 1
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="العنصر المحدد للإدراج غير موجود في هذا البنك.",
+                    ) from exc
             c.execute(
                 """INSERT INTO questions
                    (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+                   RETURNING id""",
                 (
                     req.bank_id,
                     q_text,
@@ -3845,6 +3927,13 @@ def add_question(req: QuestionCreate, x_telegram_init_data: str = Header(default
                     written_answer,
                 ),
             )
+            new_question_id = c.fetchone()[0]
+            ordered_ids.insert(insert_at, new_question_id)
+            for position, question_id in enumerate(ordered_ids, start=1):
+                c.execute(
+                    "UPDATE questions SET position = %s WHERE id = %s AND bank_id = %s",
+                    (position, question_id, req.bank_id),
+                )
         conn.commit()
 
     label_ar = "عنوان محاضرة" if q_type == "title" else ("سؤالاً مقالياً" if q_type == "written" else "سؤالاً جديداً")
@@ -3945,7 +4034,11 @@ def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("UPDATE questions SET bank_id = %s WHERE id = %s", (req.target_bank_id, q_id))
+            c.execute(
+                """UPDATE questions SET bank_id = %s, position = nextval('question_order_seq')
+                   WHERE id = %s""",
+                (req.target_bank_id, q_id),
+            )
         conn.commit()
 
     write_audit_log(

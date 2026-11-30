@@ -9,9 +9,12 @@ from api.index import (
     CollectiveQuizSaveReq,
     ExportCsvReq,
     ExportPdfReq,
+    QuestionCreate,
+    QuestionOrderUpdate,
     TransferQuestionReq,
     _collective_question_snapshots,
     _load_publish_job_rows,
+    add_question,
     app,
     copy_question,
     export_bank_pdf_pair,
@@ -20,6 +23,7 @@ from api.index import (
     get_questions,
     publish_batch,
     setup_webhook,
+    update_question_order,
 )
 
 
@@ -87,6 +91,52 @@ class BankAccessRegressionTests(unittest.IsolatedAsyncioTestCase):
             patch("api.index.PooledConn", return_value=_Connection(cursor)),
         ):
             self.assertEqual(get_questions(4, "valid"), [])
+
+    def test_question_order_update_saves_the_complete_requested_order(self):
+        cursor = _Cursor(rows=[(7,), (9,), (11,)])
+        with (
+            patch("api.index.verify_actor", return_value=self.actor),
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Own bank", "owner_id": 42}),
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+            patch("api.index.write_audit_log"),
+        ):
+            result = update_question_order(4, QuestionOrderUpdate(question_ids=[11, 7, 9]), "valid")
+
+        updates = [params for query, params in cursor.queries if query.startswith("UPDATE questions")]
+        self.assertEqual(result, {"status": "ok"})
+        self.assertEqual(updates, [(1, 11, 4), (2, 7, 4), (3, 9, 4)])
+
+    def test_question_order_update_rejects_duplicate_ids(self):
+        with (
+            patch("api.index.verify_actor", return_value=self.actor),
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Own bank", "owner_id": 42}),
+            patch("api.index.PooledConn") as pooled_conn,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                update_question_order(4, QuestionOrderUpdate(question_ids=[7, 7]), "valid")
+
+        self.assertEqual(raised.exception.status_code, 400)
+        pooled_conn.assert_not_called()
+
+    def test_new_question_can_be_inserted_after_an_existing_bank_item(self):
+        cursor = _Cursor(row=(12,), rows=[(7,), (9,)])
+        request = QuestionCreate(
+            bank_id=4,
+            question="New item",
+            options=["A", "B"],
+            insert_after_id=7,
+        )
+        with (
+            patch("api.index.verify_actor", return_value=self.actor),
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Own bank", "owner_id": 42}),
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+            patch("api.index.write_audit_log"),
+        ):
+            result = add_question(request, "valid")
+
+        updates = [params for query, params in cursor.queries if query.startswith("UPDATE questions")]
+        self.assertEqual(result, {"status": "ok"})
+        self.assertEqual(updates, [(1, 7, 4), (2, 12, 4), (3, 9, 4)])
 
     async def test_csv_export_denies_access_to_another_admins_bank(self):
         with (
