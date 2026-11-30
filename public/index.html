@@ -777,6 +777,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>مصدر الأسئلة:</label>
         <select id="pubBankSelect" onchange="onPublishBankChange()"></select>
 
+        <label>طريقة إرسال الأسئلة المقالية (Written):</label>
+        <select id="pubWrittenDeliveryMethod">
+          <option value="classic" selected>الطريقة الحالية</option>
+          <option value="reveal">عرض الإجابة في Popup + أيوة حليته / محلتهوش</option>
+        </select>
+
         <div class="switch-row" style="margin-top:4px; padding-top:10px; border-top:1px solid var(--hairline);">
           <span>إظهار عناوين الأقسام ضمن النشر</span>
           <input type="checkbox" id="pubSendTitles" />
@@ -921,6 +927,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
           بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
         </div>
+        <label>طريقة إرسال الأسئلة المقالية (Written):</label>
+        <select id="cqWrittenDeliveryMethod">
+          <option value="classic" selected>الطريقة الحالية</option>
+          <option value="reveal">عرض الإجابة في Popup + أيوة حليته / محلتهوش</option>
+        </select>
         <div class="switch-row">
           <div>
             <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
@@ -3607,6 +3618,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             limit_count,
             quiz_title: document.getElementById("pubTitle").value.trim(),
             send_titles: document.getElementById("pubSendTitles").checked,
+            written_delivery_method: document.getElementById("pubWrittenDeliveryMethod").value,
           })
         });
         showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
@@ -3815,6 +3827,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqShuffleQuestions").checked = false;
       document.getElementById("cqShuffleOptions").checked = false;
       document.getElementById("cqTrackResponses").checked = false;
+      document.getElementById("cqWrittenDeliveryMethod").value = "classic";
       document.getElementById("cqIsActive").checked = true;
       document.getElementById("collectiveQuizFormTitle").innerHTML =
         `<svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي`;
@@ -3845,6 +3858,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           shuffle_questions: document.getElementById("cqShuffleQuestions").checked,
           shuffle_options: document.getElementById("cqShuffleOptions").checked,
           track_responses: document.getElementById("cqTrackResponses").checked,
+          written_delivery_method: document.getElementById("cqWrittenDeliveryMethod").value,
           is_active: document.getElementById("cqIsActive").checked,
         };
         if (editId) {
@@ -3948,6 +3962,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("cqShuffleQuestions").checked = quiz.shuffle_questions;
         document.getElementById("cqShuffleOptions").checked = quiz.shuffle_options;
         document.getElementById("cqTrackResponses").checked = quiz.track_responses;
+        document.getElementById("cqWrittenDeliveryMethod").value = quiz.written_delivery_method || "classic";
         document.getElementById("cqIsActive").checked = quiz.is_active;
         document.getElementById("collectiveQuizFormTitle").innerHTML =
           `<svg class="ico"><use href="#i-edit"/></svg> تعديل الاختبار الجماعي`;
