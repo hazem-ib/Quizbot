@@ -3,8 +3,11 @@
 Telegram Web App for managing question banks and publishing quizzes. The FastAPI
 application is in `api/index.py`; PDF import/export helpers are in `api/`.
 
-Configure `BOT_TOKEN` and `DATABASE_URL` in the deployment environment. The
-application accepts Telegram Web App authentication data for up to 24 hours
+Configure `BOT_TOKEN` and `DATABASE_URL` in the deployment environment. Set
+`OWNER_ID` to the intended owner's numeric Telegram user ID when initializing a
+new database. A new database will not assign ownership to its first visitor;
+existing databases continue using their stored owner ID. The application accepts
+Telegram Web App authentication data for up to 24 hours
 after Telegram issues it; reopen the Web App if a session has expired.
 After deploying webhook changes, call `/api/setup_webhook` once to register
 Telegram's required webhook secret token.
@@ -25,6 +28,8 @@ python -m uvicorn api.index:app --host 0.0.0.0 --port 8000
 In **Configuration > Application settings**, add:
 
 - `BOT_TOKEN`: the Telegram bot token.
+- `OWNER_ID`: the intended owner's numeric Telegram user ID; required when
+  initializing a database that has no stored owner.
 - `DATABASE_URL`: the PostgreSQL connection URL. The app can continue using its
   existing database; make sure that database accepts connections from Azure
   before switching the web app, and do not point at a new empty database unless

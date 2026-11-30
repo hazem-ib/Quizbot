@@ -3,12 +3,15 @@ import hmac
 import json
 import unittest
 from urllib.parse import urlencode
+from unittest.mock import MagicMock, patch
 
+from fastapi import HTTPException
 from api.index import (
     TELEGRAM_INIT_DATA_MAX_AGE_SECONDS,
     _is_valid_telegram_webhook_secret,
     _telegram_webhook_secret,
     _validate_telegram_init_data,
+    verify_actor,
 )
 
 
@@ -69,6 +72,30 @@ class TelegramInitDataTests(unittest.TestCase):
         self.assertFalse(_is_valid_telegram_webhook_secret("", self.token))
         self.assertFalse(_is_valid_telegram_webhook_secret(secret, "another-token"))
         self.assertFalse(_is_valid_telegram_webhook_secret(secret, ""))
+
+    def test_unconfigured_owner_cannot_be_claimed_by_first_visitor(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = None
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        pooled_connection = MagicMock()
+        pooled_connection.__enter__.return_value = connection
+
+        with (
+            patch("api.index.BOT_TOKEN", self.token),
+            patch("api.index.OWNER_ID", ""),
+            patch("api.index.init_db"),
+            patch(
+                "api.index._validate_telegram_init_data",
+                return_value={"user": json.dumps({"id": 12345})},
+            ),
+            patch("api.index.PooledConn", return_value=pooled_connection),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                verify_actor("signed-init-data")
+
+        self.assertEqual(raised.exception.status_code, 503)
+        cursor.execute.assert_called_once_with("SELECT value FROM config WHERE key = 'owner_id'")
 
 
 if __name__ == "__main__":

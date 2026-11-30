@@ -28,7 +28,7 @@ class _AdminCursor:
         return False
 
     def execute(self, query, params=None):
-        if query.startswith("SELECT can_view_diagnostics"):
+        if query.startswith("SELECT can_create_bank"):
             self._selected = True
         elif query.startswith("INSERT INTO admins"):
             self.insert_params = params
@@ -37,7 +37,11 @@ class _AdminCursor:
         if not self._selected:
             return None
         self._selected = False
-        return (self.existing_permission,) if self.existing_permission is not None else None
+        if self.existing_permission is None:
+            return None
+        if isinstance(self.existing_permission, tuple):
+            return self.existing_permission
+        return (self.existing_permission,) * 7
 
 
 class _AdminConnection:
@@ -122,7 +126,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-1])
+        self.assertTrue(cursor.insert_params[-2])
 
     def test_admin_cannot_grant_diagnostics_permission_to_another_admin(self):
         cursor = _AdminCursor(existing_permission=None)
@@ -141,7 +145,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertFalse(cursor.insert_params[-1])
+        self.assertFalse(cursor.insert_params[-2])
 
     def test_admin_cannot_revoke_existing_diagnostics_permission(self):
         cursor = _AdminCursor(existing_permission=True)
@@ -160,7 +164,26 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-1])
+        self.assertTrue(cursor.insert_params[-2])
+
+    def test_admin_manager_cannot_grant_themselves_publish_permission(self):
+        cursor = _AdminCursor(existing_permission=(False,) * 7)
+        connection = _AdminConnection(cursor)
+        with (
+            patch(
+                "api.index.verify_actor",
+                return_value={"role": "admin", "user_id": 200, "can_manage_admins": True},
+            ),
+            patch("api.index.get_owner_id", return_value=100),
+            patch("api.index.PooledConn", return_value=connection),
+            patch("api.index.write_audit_log"),
+        ):
+            upsert_admin(
+                AdminUpsertReq(user_id=200, can_publish=True),
+                "valid-init-data",
+            )
+
+        self.assertFalse(cursor.insert_params[6])
 
     async def test_telegram_diagnostics_report_bot_and_matching_webhook(self):
         with patch("api.index.BOT_TOKEN", "test-token"), patch(

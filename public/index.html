@@ -123,29 +123,22 @@ input[type="checkbox"]:checked::before {
 #appContainer { display: none; width: 100%; max-width: 680px; margin: 0 auto; }
 
 .profile-header {
-  position: relative; isolation: isolate; overflow: hidden;
   display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px;
-  background: linear-gradient(115deg, rgba(10, 132, 255, .14), rgba(28, 28, 30, .98) 48%, rgba(35, 40, 50, .92));
-  border: 1px solid rgba(255,255,255,.08); border-radius: 22px;
-  box-shadow: 0 12px 32px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.04);
-  padding: 14px 16px; margin: 2px 0 16px; text-align: right;
-}
-.profile-header::after {
-  content: ""; position: absolute; z-index: -1; width: 130px; height: 130px; border-radius: 50%;
-  left: -55px; top: -75px; background: rgba(10,132,255,.12); filter: blur(2px);
+  background: var(--surface); border: 1px solid var(--hairline);
+  border-radius: var(--radius-card); padding: 12px 14px; margin: 2px 0 16px; text-align: right;
 }
 .user-identity { flex-direction: row; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .avatar-box {
-  width: 60px; height: 60px; border-radius: 19px; overflow: hidden;
-  background: linear-gradient(135deg, #438cff, #22c5a6);
+  width: 48px; height: 48px; border-radius: 14px; overflow: hidden;
+  background: var(--surface-2);
   display: flex; align-items: center; justify-content: center;
-  color: #fff; font-weight: 700; font-size: 1.25rem; flex-shrink: 0;
-  border: 1px solid rgba(255,255,255,.18); box-shadow: 0 5px 16px rgba(10,132,255,.2);
+  color: var(--accent); font-weight: 700; font-size: 1.05rem; flex-shrink: 0;
+  border: 1px solid var(--hairline);
 }
 .avatar-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .user-names { min-width: 0; }
-.profile-eyebrow { display: block; color: #8bc4ff; font-size: .65rem; font-weight: 700; letter-spacing: .06em; margin-bottom: 3px; }
-.user-primary-name { font-size: 1.08rem; font-weight: 750; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.profile-eyebrow { display: block; color: var(--hint); font-size: .72rem; font-weight: 600; margin-bottom: 2px; }
+.user-primary-name { font-size: 1rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-sub-handle { font-size: .78rem; color: #a1a1aa; margin-top: 4px; direction: ltr; text-align: right; }
 .header-meta { flex-direction: column; display: flex; align-items: flex-start; justify-content: center; gap: 6px; flex-shrink: 0; }
 .startup-load-error { border: 1px solid rgba(255,214,10,.2); background: rgba(255,214,10,.07); }
@@ -592,8 +585,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     </div>
 
     <div id="tab-communities" class="tab">
-      <div class="card">
-        <h3><svg class="ico"><use href="#i-globe"/></svg> إدارة الوجهات المحفوظة</h3>
+      <div class="card" id="communityManagementForm" style="display:none;">
+        <h3 id="communityFormHeading"><svg class="ico"><use href="#i-globe"/></svg> إضافة وجهة محفوظة</h3>
         <div class="hint-box">
           أضف البوت كمشرف في القناة أو المجموعة مع صلاحية النشر، ثم أدخل اسم الوجهة ومعرّفها (Chat ID أو @username) ورقم الموضوع (Topic ID) إن وجد.
         </div>
@@ -604,8 +597,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>رقم الموضوع (Topic ID - اختياري):</label>
         <input type="number" id="commTopicId" placeholder="اتركه فارغاً إذا لم تكن هناك مواضيع" />
         <div style="display:flex; gap:8px;">
-          <button class="btn btn-outline" onclick="testCommunity()">فحص الصلاحيات</button>
-          <button class="btn btn-success" onclick="saveCommunity()">حفظ الوجهة</button>
+          <button class="btn btn-success" id="saveCommunityBtn" onclick="saveCommunity()">حفظ الوجهة</button>
+          <button class="btn btn-outline" id="cancelCommunityEditBtn" style="display:none;" onclick="resetCommunityForm()">إلغاء التعديل</button>
         </div>
       </div>
       <div id="communitiesList"></div>
@@ -719,21 +712,21 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     <div id="tab-publish" class="tab">
       <div class="card">
-        <h3><svg class="ico"><use href="#i-send"/></svg> إرسال الاختبار</h3>
+        <h3><svg class="ico"><use href="#i-send"/></svg> إعداد ونشر الاختبار</h3>
 
-        <label>عنوان / مقدمة الاختبار (اختياري):</label>
+        <label>عنوان الاختبار أو مقدمته (اختياري):</label>
         <input type="text" id="pubTitle" placeholder="مثال: اختبار مراجعة - الأسبوع الرابع" />
 
-        <label>بنك الأسئلة:</label>
+        <label>مصدر الأسئلة:</label>
         <select id="pubBankSelect" onchange="onPublishBankChange()"></select>
 
         <div class="switch-row" style="margin-top:4px; padding-top:10px; border-top:1px solid var(--hairline);">
-          <span>إرسال عناوين المحاضرات (Titles) كفواصل نصية</span>
+          <span>إظهار عناوين الأقسام ضمن النشر</span>
           <input type="checkbox" id="pubSendTitles" />
         </div>
 
         <div class="switch-row">
-          <span>تخصيص الأسئلة المرسلة أو المستبعدة</span>
+          <span>اختيار الأسئلة المراد نشرها</span>
           <input type="checkbox" id="enableSelectiveMode" onchange="toggleSelectiveMode()" />
         </div>
 
@@ -748,28 +741,28 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div id="selectiveQuestionsList" class="select-list"></div>
         </div>
 
-        <label>وجهة الإرسال:</label>
+        <label>جهة النشر:</label>
         <select id="pubTargetType" onchange="togglePublishTarget()">
           <option value="private">المحادثة الخاصة مع البوت</option>
-          <option value="saved_comm">وجهة محفوظة (قناة أو مجموعة)</option>
+          <option value="saved_comm">وجهة محفوظة</option>
         </select>
 
         <div id="savedCommBox" style="display:none;">
-          <label>اختر الوجهة المحفوظة:</label>
+          <label>اختر جهة النشر:</label>
           <select id="pubSavedCommSelect"></select>
         </div>
 
         <div class="switch-row">
-          <span>تحديد عدد أقصى للأسئلة المرسلة</span>
+          <span>تحديد حد أقصى لعدد الأسئلة</span>
           <input type="checkbox" id="enableLimit" onchange="document.getElementById('limitBox').style.display = this.checked ? 'block' : 'none'" />
         </div>
         <div id="limitBox" style="display:none;">
           <input type="number" id="pubLimit" min="1" placeholder="عدد الأسئلة (مثال: 20)" />
         </div>
 
-        <label>الفاصل الزمني بين الأسئلة:</label>
+        <label>الفاصل بين كل سؤال وآخر:</label>
         <select id="pubDelay">
-          <option value="0" selected>فوري بدون تأخير (أسرع وضع)</option>
+          <option value="0" selected>بدون فاصل زمني</option>
           <option value="1">1 ثانية</option>
           <option value="2">2 ثانية</option>
           <option value="3">3 ثوانٍ</option>
@@ -777,44 +770,44 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </select>
 
         <div class="switch-row">
-          <span>خلط ترتيب الأسئلة عشوائياً</span>
+          <span>ترتيب الأسئلة عشوائيًا</span>
           <input type="checkbox" id="pubShuffleQuestions" />
         </div>
 
         <div class="switch-row">
-          <span>خلط ترتيب الخيارات عشوائياً</span>
+          <span>ترتيب خيارات الإجابة عشوائيًا</span>
           <input type="checkbox" id="pubShuffle" />
         </div>
 
         <div class="switch-row">
           <div>
-            <span>تصويت مجهول (Anonymous)</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند الإيقاف في المجموعات: يظهر من أجاب على كل خيار</small>
+            <span>إخفاء هوية المشاركين في التصويت</span>
+            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند التعطيل، قد تظهر أسماء المشاركين وفق إعدادات تيليجرام.</small>
           </div>
           <input type="checkbox" id="pubAnonymous" checked />
         </div>
 
         <div class="switch-row">
-          <span>تفعيل مؤقت لكل سؤال</span>
+          <span>تحديد مدة الإجابة لكل سؤال</span>
           <input type="checkbox" id="enableTimer" onchange="document.getElementById('timerBox').style.display = this.checked ? 'block' : 'none'" />
         </div>
         <div id="timerBox" style="display:none;">
-          <input type="number" id="pubTimer" min="5" max="600" placeholder="المدة بالثواني (من 5 إلى 600)" />
+          <input type="number" id="pubTimer" min="5" max="600" placeholder="المدة بالثواني (5–600)" />
         </div>
 
         <button class="btn btn-primary-glass" id="startPublishBtn" onclick="startBatchPublish()">
-          <svg class="ico"><use href="#i-send"/></svg> إرسال الاختبار
+          <svg class="ico"><use href="#i-send"/></svg> نشر الاختبار
         </button>
 
         <div class="progress-box" id="progressBox">
-          <div id="progressText" style="font-size:0.86rem; font-weight:bold;">جاري الإرسال...</div>
+          <div id="progressText" style="font-size:0.86rem; font-weight:bold;">جارٍ نشر الاختبار...</div>
           <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressBarFill"></div></div>
         </div>
       </div>
 
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة الإرسال والعمليات</h3>
+          <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة عمليات النشر</h3>
           <button class="btn btn-sm btn-outline" onclick="loadPublishJobs(true)">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
           </button>
@@ -836,14 +829,21 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>الوسم التعريفي (Tag):</label>
         <input type="text" id="admTag" placeholder="مثال: مشرف الفسيولوجي / محرر أسئلة" />
 
-        <div class="switch-row"><span>إنشاء بنوك أسئلة جديدة</span><input type="checkbox" id="permCreate" checked /></div>
-        <div class="switch-row"><span>التعديل على بنوك المشرفين الآخرين</span><input type="checkbox" id="permEditOthers" /></div>
-        <div class="switch-row"><span>حذف الأسئلة والبنوك والوجهات</span><input type="checkbox" id="permDelete" /></div>
-        <div class="switch-row"><span>إرسال الاختبارات</span><input type="checkbox" id="permPublish" checked /></div>
-        <div class="switch-row" id="permManageAdminsRow"><span>إدارة المشرفين (للمالك فقط)</span><input type="checkbox" id="permManageAdmins" /></div>
-        <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات (للمالك فقط)</span><input type="checkbox" id="permViewDiagnostics" /></div>
+        <div id="adminPermissionsSection">
+          <div class="switch-row"><span>إنشاء بنوك أسئلة جديدة</span><input type="checkbox" id="permCreate" checked /></div>
+          <div class="switch-row"><span>التعديل على بنوك المشرفين الآخرين</span><input type="checkbox" id="permEditOthers" /></div>
+          <div class="switch-row"><span>حذف الأسئلة والبنوك والوجهات</span><input type="checkbox" id="permDelete" /></div>
+          <div class="switch-row"><span>نشر الاختبارات والرسائل</span><input type="checkbox" id="permPublish" checked /></div>
+          <div class="switch-row" id="permManageAdminsRow"><span>إدارة المشرفين</span><input type="checkbox" id="permManageAdmins" /></div>
+          <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات</span><input type="checkbox" id="permViewDiagnostics" /></div>
+          <div class="switch-row" id="permManageDestinationsRow"><span>إدارة الوجهات المحفوظة</span><input type="checkbox" id="permManageDestinations" /></div>
+        </div>
+        <div id="adminPermissionsOwnerHint" class="hint-box" style="display:none;">
+          تعديل الصلاحيات متاح للمالك فقط. يمكن للمشرف المخوّل تعديل الاسم والوسم.
+        </div>
 
-        <button class="btn btn-primary-glass" style="margin-top:8px;" onclick="saveAdmin()">حفظ بيانات المشرف</button>
+        <button class="btn btn-primary-glass" id="btnSaveAdmin" style="margin-top:8px;" onclick="saveAdmin()">حفظ بيانات المشرف</button>
+        <button class="btn btn-outline" id="cancelAdminEditBtn" style="margin-top:8px; display:none;" onclick="resetAdminForm()">إلغاء التعديل</button>
       </div>
       <div id="adminsList"></div>
     </div>
@@ -903,7 +903,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <svg class="ico"><use href="#i-broadcast"/></svg><span>النشر</span>
       </div>
       <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
-        <svg class="ico"><use href="#i-send"/></svg><span>الإرسال</span>
+        <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
       </div>
       <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
@@ -1262,6 +1262,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let currentActor = null;
     let banksCache = [];
     let communitiesCache = [];
+    let editingCommunityId = null;
+    let adminsCache = [];
     let questionsCache = [];
     let publishQuestionsCache = [];
     let currentBankId = null;
@@ -1598,13 +1600,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("uploadPdfBtn").disabled = true;
       }
       if (!isOwner && !actor.can_publish) {
-        document.getElementById("startPublishBtn").disabled = true;
         document.getElementById("btnSendBroadcast").disabled = true;
       }
       if (isOwner || actor.can_manage_admins) {
         document.getElementById("navAdmins").style.display = "flex";
         document.getElementById("permManageAdminsRow").style.display = isOwner ? "flex" : "none";
       }
+      document.getElementById("adminPermissionsSection").style.display = isOwner ? "block" : "none";
+      document.getElementById("adminPermissionsOwnerHint").style.display =
+        !isOwner && actor.can_manage_admins ? "block" : "none";
+      document.getElementById("communityManagementForm").style.display =
+        isOwner || actor.can_manage_destinations ? "block" : "none";
       if (isOwner || actor.can_view_diagnostics) {
         document.getElementById("navDiagnostics").style.display = "flex";
       }
@@ -2628,6 +2634,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const list = document.getElementById("communitiesList");
       const pubSelect = document.getElementById("pubSavedCommSelect");
       const bcSelect = document.getElementById("bcCommSelect");
+      const canManageDestinations = currentActor.role === "owner" || currentActor.can_manage_destinations;
+      const canDeleteDestinations = currentActor.role === "owner" || currentActor.can_delete;
       list.innerHTML = "";
       pubSelect.innerHTML = "";
       if (bcSelect) bcSelect.innerHTML = "";
@@ -2635,12 +2643,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       communitiesCache.forEach(c => {
         list.innerHTML += `
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div>
                 <strong>${escHtml(c.title)}</strong>
                 <div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${c.topic_id}` : ""}</div>
               </div>
-              <button class="btn btn-sm btn-danger" onclick="deleteCommunity(${c.id})">حذف</button>
+            </div>
+            <div class="row-actions">
+              ${canManageDestinations ? `<button class="btn btn-sm btn-outline" onclick="testCommunity(${c.id})">اختبار الاتصال</button><button class="btn btn-sm btn-outline" onclick="editCommunity(${c.id})">تعديل</button>` : ""}
+              ${canDeleteDestinations && canManageDestinations ? `<button class="btn btn-sm btn-danger" onclick="deleteCommunity(${c.id})">حذف</button>` : ""}
             </div>
           </div>`;
         const optHtml = `<option value="${c.id}">${escHtml(c.title)}</option>`;
@@ -2649,13 +2660,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       });
     }
 
-    async function testCommunity() {
-      const title = document.getElementById("commTitle").value.trim() || "اختبار";
-      const chat_id = document.getElementById("commChatId").value.trim();
-      const topicRaw = document.getElementById("commTopicId").value.trim();
-      if (!chat_id) return showToast("يرجى إدخال Chat ID.");
+    function editCommunity(id) {
+      const community = communitiesCache.find(item => item.id === id);
+      if (!community) return showToast("الوجهة غير موجودة.");
+      editingCommunityId = community.id;
+      document.getElementById("commTitle").value = community.title;
+      document.getElementById("commChatId").value = community.chat_id;
+      document.getElementById("commTopicId").value = community.topic_id || "";
+      document.getElementById("communityFormHeading").textContent = "تعديل الوجهة المحفوظة";
+      document.getElementById("saveCommunityBtn").textContent = "حفظ التعديلات";
+      document.getElementById("cancelCommunityEditBtn").style.display = "inline-flex";
+      document.getElementById("communityManagementForm").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function resetCommunityForm() {
+      editingCommunityId = null;
+      document.getElementById("commTitle").value = "";
+      document.getElementById("commChatId").value = "";
+      document.getElementById("commTopicId").value = "";
+      document.getElementById("communityFormHeading").textContent = "إضافة وجهة محفوظة";
+      document.getElementById("saveCommunityBtn").textContent = "حفظ الوجهة";
+      document.getElementById("cancelCommunityEditBtn").style.display = "none";
+    }
+
+    async function testCommunity(commId) {
       try {
-        await api("/api/test_community", { method: "POST", body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }) });
+        await api("/api/test_community", { method: "POST", body: JSON.stringify({ comm_id: commId }) });
         showToast("تم الاتصال بالوجهة وإرسال رسالة التحقق بنجاح.");
       } catch (e) { showToast(e.message); }
     }
@@ -2666,10 +2696,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const topicRaw = document.getElementById("commTopicId").value.trim();
       if (!title || !chat_id) return showToast("يرجى إدخال اسم الوجهة ومعرّفها.");
       try {
-        await api("/api/communities", { method: "POST", body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }) });
-        document.getElementById("commTitle").value = "";
-        document.getElementById("commChatId").value = "";
-        document.getElementById("commTopicId").value = "";
+        const method = editingCommunityId ? "PUT" : "POST";
+        const endpoint = editingCommunityId ? `/api/communities/${editingCommunityId}` : "/api/communities";
+        await api(endpoint, {
+          method,
+          body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }),
+        });
+        showToast(editingCommunityId ? "تم تحديث الوجهة المحفوظة." : "تمت إضافة الوجهة المحفوظة.");
+        resetCommunityForm();
         await loadCommunities();
       } catch (e) { showToast(e.message); }
     }
@@ -2979,6 +3013,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     async function startBatchPublish() {
+      if (currentActor.role !== "owner" && !currentActor.can_publish) {
+        return showToast("لا تملك صلاحية نشر الاختبارات. اطلب من المالك تفعيلها لحسابك.");
+      }
       const bankId = parseInt(document.getElementById("pubBankSelect").value);
       if (!bankId) return showToast("يرجى اختيار بنك أسئلة.");
 
@@ -3018,7 +3055,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             send_titles: document.getElementById("pubSendTitles").checked,
           })
         });
-        showToast(`تم بدء الإرسال (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
+        showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
         await loadPublishJobs(true);
       } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
     }
@@ -3029,18 +3066,27 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const jobs = await api("/api/publish_jobs");
       list.innerHTML = "";
       if (!jobs.length) {
-        list.innerHTML = `<div style="text-align:center; color:var(--hint); font-size:0.85rem;">لا توجد عمليات إرسال حديثة.</div>`;
+        list.innerHTML = `<div style="text-align:center; color:var(--hint); font-size:0.85rem;">لا توجد عمليات نشر حديثة.</div>`;
         return;
       }
+      const statusLabels = {
+        queued: "في الانتظار",
+        running: "جارٍ النشر",
+        paused: "متوقف مؤقتًا",
+        cancelled: "ملغي",
+        completed: "مكتمل",
+        partial_failed: "اكتمل مع تعذر بعض الأسئلة",
+        failed: "فشل النشر",
+      };
       jobs.forEach(j => {
         const retryBtn = j.failed_count > 0
-          ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة إرسال المتعذرة (${j.failed_count})</button>`
+          ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة نشر الأسئلة المتعذرة (${j.failed_count})</button>`
           : "";
         list.innerHTML += `
           <div class="log-item">
             <div class="log-meta">
               <span>#${j.id} • ${escHtml(j.target_label)}</span>
-              <span>${j.sent_count}/${j.total_count} (${j.status})</span>
+              <span>${j.sent_count}/${j.total_count} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
             </div>
             <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)}</div>
             ${retryBtn ? `<div class="log-actions">${retryBtn}</div>` : ""}
@@ -3058,17 +3104,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function loadAdmins() {
       const admins = await api("/api/admins");
+      adminsCache = admins;
       const list = document.getElementById("adminsList");
       list.innerHTML = "";
       admins.forEach(a => {
         list.innerHTML += `
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div>
                 <strong>${escHtml(a.name)}</strong> <span class="badge-tag">${escHtml(a.tag)}</span>
                 <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">ID: ${a.user_id}</div>
               </div>
-              ${!a.is_owner ? `<button class="btn btn-sm btn-danger" onclick="removeAdmin(${a.user_id})">إزالة</button>` : ""}
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                ${!a.is_owner ? `<button class="btn btn-sm btn-outline" onclick="editAdmin(${a.user_id})">تعديل</button><button class="btn btn-sm btn-danger" onclick="removeAdmin(${a.user_id})">إزالة</button>` : ""}
+              </div>
             </div>
             <div class="perm-pills">
               <span class="perm-pill ${a.can_create_bank?'active':''}">إنشاء بنوك</span>
@@ -3076,9 +3125,45 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span class="perm-pill ${a.can_delete?'active':''}">حذف</span>
               <span class="perm-pill ${a.can_publish?'active':''}">إرسال</span>
               <span class="perm-pill ${a.can_view_diagnostics?'active':''}">الفحوصات</span>
+              <span class="perm-pill ${a.can_manage_destinations?'active':''}">الوجهات</span>
             </div>
           </div>`;
       });
+    }
+
+    function editAdmin(userId) {
+      const admin = adminsCache.find(item => item.user_id === userId);
+      if (!admin || admin.is_owner) return showToast("لا يمكن تعديل حساب المالك.");
+      document.getElementById("admUserId").value = admin.user_id;
+      document.getElementById("admUserId").disabled = true;
+      document.getElementById("admName").value = admin.name || "";
+      document.getElementById("admTag").value = admin.tag || "";
+      document.getElementById("permCreate").checked = admin.can_create_bank;
+      document.getElementById("permEditOthers").checked = admin.can_edit_others_banks;
+      document.getElementById("permDelete").checked = admin.can_delete;
+      document.getElementById("permPublish").checked = admin.can_publish;
+      document.getElementById("permManageAdmins").checked = admin.can_manage_admins;
+      document.getElementById("permViewDiagnostics").checked = admin.can_view_diagnostics;
+      document.getElementById("permManageDestinations").checked = admin.can_manage_destinations;
+      document.getElementById("btnSaveAdmin").textContent = "حفظ تعديلات المشرف";
+      document.getElementById("cancelAdminEditBtn").style.display = "inline-flex";
+      document.getElementById("tab-admins").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function resetAdminForm() {
+      document.getElementById("admUserId").value = "";
+      document.getElementById("admUserId").disabled = false;
+      document.getElementById("admName").value = "";
+      document.getElementById("admTag").value = "";
+      document.getElementById("permCreate").checked = true;
+      document.getElementById("permEditOthers").checked = false;
+      document.getElementById("permDelete").checked = false;
+      document.getElementById("permPublish").checked = true;
+      document.getElementById("permManageAdmins").checked = false;
+      document.getElementById("permViewDiagnostics").checked = false;
+      document.getElementById("permManageDestinations").checked = false;
+      document.getElementById("btnSaveAdmin").textContent = "حفظ بيانات المشرف";
+      document.getElementById("cancelAdminEditBtn").style.display = "none";
     }
 
     async function saveAdmin() {
@@ -3097,9 +3182,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             can_publish: document.getElementById("permPublish").checked,
             can_manage_admins: document.getElementById("permManageAdmins").checked,
             can_view_diagnostics: document.getElementById("permViewDiagnostics").checked,
+            can_manage_destinations: document.getElementById("permManageDestinations").checked,
           })
         });
-        showToast("تم حفظ بيانات المشرف.");
+        const wasEditing = document.getElementById("admUserId").disabled;
+        const message = wasEditing
+          ? (currentActor.role === "owner" ? "تم تحديث بيانات المشرف وصلاحياته." : "تم تحديث بيانات المشرف.")
+          : "تم حفظ بيانات المشرف.";
+        showToast(message);
+        resetAdminForm();
         await loadAdmins();
       } catch (e) { showToast(e.message); }
     }

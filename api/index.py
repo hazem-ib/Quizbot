@@ -53,6 +53,7 @@ def build_bank_pdf_bytes(
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+OWNER_ID = os.environ.get("OWNER_ID", "").strip()
 TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
 TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
 PDF_WEB_IMPORT_ENABLED = False
@@ -239,7 +240,8 @@ def init_db():
                         can_delete BOOLEAN DEFAULT FALSE,
                         can_publish BOOLEAN DEFAULT TRUE,
                         can_manage_admins BOOLEAN DEFAULT FALSE,
-                        can_view_diagnostics BOOLEAN DEFAULT FALSE
+                        can_view_diagnostics BOOLEAN DEFAULT FALSE,
+                        can_manage_destinations BOOLEAN DEFAULT FALSE
                     )
                 """)
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS tag TEXT DEFAULT 'مشرف'")
@@ -249,6 +251,7 @@ def init_db():
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_publish BOOLEAN DEFAULT TRUE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_admins BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_view_diagnostics BOOLEAN DEFAULT FALSE")
+                c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_destinations BOOLEAN DEFAULT FALSE")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS banks (
@@ -449,31 +452,19 @@ def get_owner_id() -> Optional[int]:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
             row = c.fetchone()
-    return int(row[0]) if row else None
+    if row:
+        return int(row[0])
+    return _configured_owner_id()
 
 
-def set_owner_id(user_id: int, name: str = "المالك"):
-    with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute(
-                "INSERT INTO config (key, value) VALUES ('owner_id', %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                (str(user_id),),
-            )
-            c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics)
-                   VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
-                   ON CONFLICT (user_id) DO UPDATE SET
-                     name = EXCLUDED.name,
-                     tag = 'المالك',
-                     can_create_bank = TRUE,
-                     can_edit_others_banks = TRUE,
-                     can_delete = TRUE,
-                     can_publish = TRUE,
-                     can_manage_admins = TRUE,
-                     can_view_diagnostics = TRUE""",
-                (user_id, name),
-            )
-        conn.commit()
+def _configured_owner_id() -> Optional[int]:
+    if not OWNER_ID:
+        return None
+    try:
+        configured_owner_id = int(OWNER_ID)
+    except (TypeError, ValueError):
+        return None
+    return configured_owner_id if configured_owner_id > 0 else None
 
 
 def format_display_name(user_info: dict) -> str:
@@ -509,11 +500,12 @@ def get_actor_profile(
             "can_publish": True,
             "can_manage_admins": True,
             "can_view_diagnostics": True,
+            "can_manage_destinations": True,
         }
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -532,6 +524,7 @@ def get_actor_profile(
         "can_publish": bool(row[6]),
         "can_manage_admins": bool(row[7]),
         "can_view_diagnostics": bool(row[8]),
+        "can_manage_destinations": bool(row[9]),
     }
 
 
@@ -634,34 +627,41 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
             owner_row = c.fetchone()
-            owner_id = int(owner_row[0]) if owner_row else None
+            owner_id = int(owner_row[0]) if owner_row else _configured_owner_id()
 
             if owner_id is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="مالك البوت غير مهيأ. أضف OWNER_ID في إعدادات التشغيل قبل فتح اللوحة.",
+                )
+
+            if not owner_row:
                 c.execute(
                     """INSERT INTO config (key, value)
                        VALUES ('owner_id', %s)
                        ON CONFLICT (key) DO NOTHING""",
-                    (str(user_id),),
+                    (str(owner_id),),
                 )
                 c.execute("SELECT value FROM config WHERE key = 'owner_id'")
                 owner_row = c.fetchone()
                 owner_id = int(owner_row[0]) if owner_row else None
 
-                if owner_id == user_id:
-                    c.execute(
-                        """INSERT INTO admins
-                           (user_id, name, tag, can_create_bank, can_edit_others_banks,
-                            can_delete, can_publish, can_manage_admins, can_view_diagnostics)
-                           VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
-                           ON CONFLICT (user_id) DO UPDATE SET
-                             name = EXCLUDED.name, tag = 'المالك',
-                             can_create_bank = TRUE, can_edit_others_banks = TRUE,
-                             can_delete = TRUE, can_publish = TRUE,
-                             can_manage_admins = TRUE,
-                             can_view_diagnostics = TRUE""",
-                        (user_id, display_name),
-                    )
-                    conn.commit()
+                if owner_id != _configured_owner_id():
+                    raise HTTPException(status_code=503, detail="تعذر تهيئة مالك البوت من OWNER_ID.")
+                c.execute(
+                    """INSERT INTO admins
+                       (user_id, name, tag, can_create_bank, can_edit_others_banks,
+                        can_delete, can_publish, can_manage_admins, can_view_diagnostics,
+                        can_manage_destinations)
+                       VALUES (%s, 'المالك', 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         tag = 'المالك', can_create_bank = TRUE,
+                         can_edit_others_banks = TRUE, can_delete = TRUE,
+                         can_publish = TRUE, can_manage_admins = TRUE,
+                         can_view_diagnostics = TRUE, can_manage_destinations = TRUE""",
+                    (owner_id,),
+                )
+                conn.commit()
 
             if owner_id == user_id:
                 return {
@@ -676,11 +676,13 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     "can_publish": True,
                     "can_manage_admins": True,
                     "can_view_diagnostics": True,
+                    "can_manage_destinations": True,
                 }
 
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks,
-                          can_delete, can_publish, can_manage_admins, can_view_diagnostics
+                          can_delete, can_publish, can_manage_admins, can_view_diagnostics,
+                          can_manage_destinations
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -701,6 +703,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         "can_publish": bool(profile_row[6]),
         "can_manage_admins": bool(profile_row[7]),
         "can_view_diagnostics": bool(profile_row[8]),
+        "can_manage_destinations": bool(profile_row[9]),
     }
 
 
@@ -709,6 +712,23 @@ def require_perm(actor: Dict[str, Any], perm_key: str, error_msg: str):
         return
     if not actor.get(perm_key, False):
         raise HTTPException(status_code=403, detail=error_msg)
+
+
+def _can_control_publish_job(
+    actor: Optional[Dict[str, Any]],
+    job: Dict[str, Any],
+    action: str,
+) -> bool:
+    if not actor:
+        return False
+    is_owner = actor.get("role") == "owner"
+    can_manage_all_jobs = is_owner or actor.get("can_manage_admins", False)
+    owns_job = int(job["actor_id"]) == int(actor["user_id"])
+    if action == "refresh":
+        return can_manage_all_jobs or owns_job
+    if action not in ("pause", "resume", "cancel"):
+        return False
+    return (is_owner or actor.get("can_publish", False)) and (can_manage_all_jobs or owns_job)
 
 
 def get_bank_record(bank_id: int) -> Optional[Dict[str, Any]]:
@@ -897,6 +917,10 @@ class CommunityCreateReq(BaseModel):
     topic_id: Optional[int] = None
 
 
+class CommunityTestReq(BaseModel):
+    comm_id: int
+
+
 class BatchPublishReq(BaseModel):
     bank_id: Optional[int] = None
     question_ids: List[int]
@@ -931,6 +955,7 @@ class AdminUpsertReq(BaseModel):
     can_publish: bool = True
     can_manage_admins: bool = False
     can_view_diagnostics: bool = False
+    can_manage_destinations: bool = False
 
 
 class BroadcastButtonItem(BaseModel):
@@ -1029,8 +1054,9 @@ def _format_live_job_card(
         "partial_failed": "مكتمل مع أسئلة متعذرة",
         "failed": "فشل الإرسال",
     }
-    status_ar = status_map.get(status, status)
-    title_line = f"<b>{quiz_title}</b>\n" if quiz_title else ""
+    status_ar = html.escape(str(status_map.get(status, status)))
+    title_line = f"<b>{html.escape(quiz_title)}</b>\n" if quiz_title else ""
+    safe_target_label = html.escape(target_label or "المحادثة الخاصة")
     anon_label = "مجهول" if is_anonymous else "ظاهر (من يجاوب يظهر)"
     timer_label = f"{open_period}ث" if open_period else "بدون مؤقت"
     shuffle_q_lbl = "نعم" if shuffle_questions else "لا"
@@ -1040,7 +1066,7 @@ def _format_live_job_card(
         f"📡 <b>متابعة عملية إرسال الاختبار #{job_id}</b>\n"
         f"{title_line}"
         f"• الحالة: <b>{status_ar}</b>\n"
-        f"• الوجهة: <b>{target_label}</b>\n"
+        f"• الوجهة: <b>{safe_target_label}</b>\n"
         f"• التقدم: <code>[{bar}]</code> <b>{pct}%</b> ({done_count}/{total_count})\n"
         f"• تم إرسالها: <b>{sent_count}</b> | متعذرة: <b>{failed_count}</b>\n"
         f"• الوقت المنقضي: <code>{int(elapsed_sec)}s</code> | التأخير: <code>{delay_sec}s</code>\n"
@@ -1119,12 +1145,14 @@ def build_bot_app(webapp_url: str = ""):
             "username": getattr(user, "username", ""),
         })
 
-        if get_owner_id() is None:
-            set_owner_id(user.id, display_name)
-
         profile = get_actor_profile(user.id, display_name)
         if not profile:
-            await update.message.reply_text("عذراً، أنت لست مشرفاً في البوت.")
+            if get_owner_id() is None:
+                await update.message.reply_text(
+                    "لوحة البوت غير مهيأة بعد. على مالك النظام ضبط OWNER_ID في إعدادات التشغيل."
+                )
+            else:
+                await update.message.reply_text("عذراً، أنت لست مشرفاً في البوت.")
             return
 
         url = webapp_url or _configured_base_url()
@@ -1145,7 +1173,7 @@ def build_bot_app(webapp_url: str = ""):
         chat_title = (getattr(chat, "title", None) or "").strip()
         lines = []
         if chat.type in ("group", "supergroup", "channel"):
-            lines.append(f"اسم المجموعة / القناة: <b>{chat_title or 'بدون اسم'}</b>")
+            lines.append(f"اسم المجموعة / القناة: <b>{html.escape(chat_title or 'بدون اسم')}</b>")
             lines.append(f"معرّف المجموعة / القناة (Chat ID): <code>{chat.id}</code>")
             topic_id = getattr(msg, "message_thread_id", None)
             if topic_id:
@@ -1189,12 +1217,7 @@ def build_bot_app(webapp_url: str = ""):
 
         caller_id = query.from_user.id if query.from_user else 0
         actor = await run_in_threadpool(get_actor_profile, caller_id)
-        is_allowed = (
-            (actor and actor.get("role") == "owner")
-            or (actor and actor.get("can_manage_admins"))
-            or int(snap["actor_id"]) == int(caller_id)
-        )
-        if not is_allowed:
+        if not _can_control_publish_job(actor, snap, action):
             await query.answer("لا تملك صلاحية التحكم في هذه العملية", show_alert=True)
             return
 
@@ -2753,6 +2776,7 @@ def get_communities(x_telegram_init_data: str = Header(default="")):
 @app.post("/communities")
 def add_community(req: CommunityCreateReq, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_destinations", "لا تملك صلاحية إدارة الوجهات المحفوظة.")
     title = req.title.strip()
     chat_id = req.chat_id.strip()
     if not title or not chat_id:
@@ -2770,11 +2794,42 @@ def add_community(req: CommunityCreateReq, x_telegram_init_data: str = Header(de
     return {"status": "ok"}
 
 
+@app.put("/api/communities/{comm_id}")
+@app.put("/communities/{comm_id}")
+def update_community(
+    comm_id: int,
+    req: CommunityCreateReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_destinations", "لا تملك صلاحية إدارة الوجهات المحفوظة.")
+    title = req.title.strip()
+    chat_id = req.chat_id.strip()
+    if not title or not chat_id:
+        raise HTTPException(status_code=400, detail="يرجى إدخال اسم الوجهة ومعرّفها.")
+
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT title FROM communities WHERE id = %s", (comm_id,))
+            existing = c.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="الوجهة غير موجودة.")
+            c.execute(
+                "UPDATE communities SET title = %s, chat_id = %s, topic_id = %s WHERE id = %s",
+                (title, chat_id, req.topic_id, comm_id),
+            )
+        conn.commit()
+
+    write_audit_log(actor, "update_community", f"حدّث الوجهة «{existing[0]}» إلى «{title}».")
+    return {"status": "ok"}
+
+
 @app.delete("/api/communities/{comm_id}")
 @app.delete("/communities/{comm_id}")
 def delete_community(comm_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_delete", "لا تملك صلاحية حذف الوجهات.")
+    require_perm(actor, "can_manage_destinations", "لا تملك صلاحية إدارة الوجهات المحفوظة.")
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT title FROM communities WHERE id = %s", (comm_id,))
@@ -2790,15 +2845,30 @@ def delete_community(comm_id: int, x_telegram_init_data: str = Header(default=""
 
 @app.post("/api/test_community")
 @app.post("/test_community")
-async def test_community(req: CommunityCreateReq, x_telegram_init_data: str = Header(default="")):
-    verify_actor(x_telegram_init_data)
+async def test_community(req: CommunityTestReq, x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_destinations", "لا تملك صلاحية إدارة الوجهات المحفوظة.")
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT title, chat_id, topic_id FROM communities WHERE id = %s",
+                (req.comm_id,),
+            )
+            community = c.fetchone()
+    if not community:
+        raise HTTPException(status_code=404, detail="الوجهة غير موجودة.")
+
     bot_app = build_bot_app()
     async with bot_app:
         try:
-            kwargs = {"chat_id": req.chat_id.strip(), "text": "تم التحقق من صلاحيات البوت والاتصال بالوجهة بنجاح."}
-            if req.topic_id:
-                kwargs["message_thread_id"] = req.topic_id
+            kwargs = {
+                "chat_id": community[1].strip(),
+                "text": f"تم التحقق من صلاحيات البوت والاتصال بالوجهة «{community[0]}» بنجاح.",
+            }
+            if community[2]:
+                kwargs["message_thread_id"] = community[2]
             await bot_app.bot.send_message(**kwargs)
+            write_audit_log(actor, "test_community", f"تحقق من الاتصال بالوجهة «{community[0]}».")
             return {"status": "ok"}
         except Exception as e:
             raise HTTPException(
@@ -3207,7 +3277,7 @@ async def _execute_publish_job(
                     try:
                         t_kwargs = {
                             "chat_id": target_chat,
-                            "text": f"📌 <b>{q_text}</b>",
+                            "text": f"📌 <b>{html.escape(q_text or '')}</b>",
                             "parse_mode": ParseMode.HTML,
                         }
                         if topic_id:
@@ -3645,7 +3715,8 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete,
+                          can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations
                    FROM admins ORDER BY user_id ASC"""
             )
             rows = c.fetchall()
@@ -3662,6 +3733,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
             "can_publish": bool(r[6]),
             "can_manage_admins": bool(r[7]),
             "can_view_diagnostics": True if r[0] == owner else bool(r[8]),
+            "can_manage_destinations": True if r[0] == owner else bool(r[9]),
         }
         for r in rows
     ]
@@ -3678,22 +3750,37 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
 
     clean_name = (req.name or "مشرف").strip()
     clean_tag = "المالك" if req.user_id == owner else ((req.tag or "مشرف").strip() or "مشرف")
-    can_mgr = True if req.user_id == owner else (bool(req.can_manage_admins) if actor["role"] == "owner" else False)
-
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT can_view_diagnostics FROM admins WHERE user_id = %s", (req.user_id,))
+            c.execute(
+                """SELECT can_create_bank, can_edit_others_banks, can_delete, can_publish,
+                          can_manage_admins, can_view_diagnostics, can_manage_destinations
+                   FROM admins WHERE user_id = %s""",
+                (req.user_id,),
+            )
             existing_admin = c.fetchone()
             existed = existing_admin is not None
             if req.user_id == owner:
-                can_view_diagnostics = True
+                permissions = (True, True, True, True, True, True, True)
             elif actor["role"] == "owner":
-                can_view_diagnostics = bool(req.can_view_diagnostics)
+                permissions = (
+                    bool(req.can_create_bank),
+                    bool(req.can_edit_others_banks),
+                    bool(req.can_delete),
+                    bool(req.can_publish),
+                    bool(req.can_manage_admins),
+                    bool(req.can_view_diagnostics),
+                    bool(req.can_manage_destinations),
+                )
             else:
-                can_view_diagnostics = bool(existing_admin[0]) if existing_admin else False
+                permissions = (
+                    tuple(bool(permission) for permission in existing_admin)
+                    if existing_admin
+                    else (False, False, False, False, False, False, False)
+                )
             c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (user_id) DO UPDATE SET
                      name = EXCLUDED.name,
                      tag = EXCLUDED.tag,
@@ -3702,17 +3789,13 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                      can_delete = EXCLUDED.can_delete,
                      can_publish = EXCLUDED.can_publish,
                      can_manage_admins = EXCLUDED.can_manage_admins,
-                     can_view_diagnostics = EXCLUDED.can_view_diagnostics""",
+                     can_view_diagnostics = EXCLUDED.can_view_diagnostics,
+                     can_manage_destinations = EXCLUDED.can_manage_destinations""",
                 (
                     req.user_id,
                     clean_name,
                     clean_tag,
-                    bool(req.can_create_bank),
-                    bool(req.can_edit_others_banks),
-                    bool(req.can_delete),
-                    bool(req.can_publish),
-                    can_mgr,
-                    can_view_diagnostics,
+                    *permissions,
                 ),
             )
         conn.commit()
