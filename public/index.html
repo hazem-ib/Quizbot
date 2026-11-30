@@ -800,6 +800,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
 
         <div class="switch-row">
+          <div>
+            <span>تسجيل المشاركين وإجاباتهم</span>
+            <small style="display:block; color:var(--hint); font-size:0.75rem;">
+              تظهر الردود في لوحة الموقع. يتطلب تصويتاً غير مجهول، ولا يعمل مع القنوات. للمقالي يُرسل استطلاع تقييم ذاتي.
+              يُسجّل من يصوّت فقط؛ تيليجرام لا يكشف من شاهد الاستطلاع دون إجابة.
+            </small>
+          </div>
+          <input type="checkbox" id="pubTrackResponses" onchange="togglePublishResponseTracking(this.checked)" />
+        </div>
+
+        <div class="switch-row">
           <span>تحديد مدة الإجابة لكل سؤال</span>
           <input type="checkbox" id="enableTimer" onchange="document.getElementById('timerBox').style.display = this.checked ? 'block' : 'none'" />
         </div>
@@ -853,6 +864,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="hint-box">
           في الأسئلة المقالية، تقييم «صحيح / خطأ» ذاتي. عند ضبط مؤقت، عدم الإجابة حتى انتهائه تُسجل كتخطي وينتقل الكويز للسؤال التالي.
           بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
+        </div>
+        <div class="switch-row">
+          <div>
+            <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
+            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند التعطيل، تبقى الإحصاءات الإجمالية فقط دون أسماء أو تفاصيل الإجابات.</small>
+          </div>
+          <input type="checkbox" id="cqTrackResponses" />
         </div>
         <label>الفاصل بعد كل إجابة:</label>
         <select id="cqDelay">
@@ -3177,6 +3195,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             shuffle_options: document.getElementById("pubShuffle").checked,
             shuffle_questions: document.getElementById("pubShuffleQuestions").checked,
             is_anonymous: document.getElementById("pubAnonymous").checked,
+            track_responses: document.getElementById("pubTrackResponses").checked,
             open_period,
             limit_count,
             quiz_title: document.getElementById("pubTitle").value.trim(),
@@ -3186,6 +3205,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
         await loadPublishJobs(true);
       } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
+    }
+
+    function togglePublishResponseTracking(enabled) {
+      const anonymous = document.getElementById("pubAnonymous");
+      if (enabled) anonymous.checked = false;
+      anonymous.disabled = enabled;
     }
 
     async function loadPublishJobs(showLoading = false) {
@@ -3210,6 +3235,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         const retryBtn = j.failed_count > 0
           ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة نشر الأسئلة المتعذرة (${j.failed_count})</button>`
           : "";
+        const responsesBtn = j.track_responses
+          ? `<button class="btn btn-sm btn-outline" onclick="loadPublishJobResponses(${j.id})">المشاركون والإجابات</button>`
+          : "";
         list.innerHTML += `
           <div class="log-item">
             <div class="log-meta">
@@ -3217,9 +3245,38 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span>${j.sent_count}/${j.total_count} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
             </div>
             <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)}</div>
-            ${retryBtn ? `<div class="log-actions">${retryBtn}</div>` : ""}
+            ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
+            ${responsesBtn ? `<div id="publishResponses-${j.id}" style="display:none; margin-top:10px;"></div>` : ""}
           </div>`;
       });
+    }
+
+    async function loadPublishJobResponses(jobId) {
+      const container = document.getElementById(`publishResponses-${jobId}`);
+      if (!container) return;
+      if (container.style.display === "block") {
+        container.style.display = "none";
+        return;
+      }
+      container.style.display = "block";
+      container.innerHTML = `<div style="color:var(--hint);">جارٍ تحميل الإجابات...</div>`;
+      try {
+        const data = await api(`/api/publish_jobs/${jobId}/responses`);
+        if (!data.track_responses) {
+          container.innerHTML = `<div class="hint-box">تسجيل الإجابات غير مفعّل لهذه العملية.</div>`;
+          return;
+        }
+        container.innerHTML = data.questions.length ? data.questions.map(question => `
+          <div class="log-item">
+            <div class="log-meta"><strong>${question.q_type === "written" ? "Written" : "MCQ"} • ${escHtml(question.question)}</strong>
+              <span>${question.responses.length} إجابة</span></div>
+            ${question.responses.length ? question.responses.map(response => `
+              <div class="log-desc">${escHtml(response.name)}${response.username ? ` (@${escHtml(response.username)})` : ""}
+                — ${escHtml(response.answer)}</div>`).join("") : `<div class="log-desc">لا توجد إجابات بعد.</div>`}
+          </div>`).join("") : `<div class="hint-box">لم تُرسل استطلاعات لهذه العملية بعد.</div>`;
+      } catch (e) {
+        container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
+      }
     }
 
     async function retryJob(jobId) {
@@ -3302,6 +3359,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqTimer").value = "60";
       document.getElementById("cqShuffleQuestions").checked = false;
       document.getElementById("cqShuffleOptions").checked = false;
+      document.getElementById("cqTrackResponses").checked = false;
       document.getElementById("cqIsActive").checked = true;
       document.getElementById("collectiveQuizFormTitle").innerHTML =
         `<svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي`;
@@ -3331,6 +3389,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           question_timer: Number(document.getElementById("cqTimer").value),
           shuffle_questions: document.getElementById("cqShuffleQuestions").checked,
           shuffle_options: document.getElementById("cqShuffleOptions").checked,
+          track_responses: document.getElementById("cqTrackResponses").checked,
           is_active: document.getElementById("cqIsActive").checked,
         };
         if (editId) {
@@ -3394,7 +3453,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                 <strong>${escHtml(quiz.title)}</strong>
                 <div style="font-size:.78rem; color:var(--hint); margin-top:4px;">
                   ${escHtml(quiz.bank_name)} • ${quiz.question_count} سؤال •
-                  ${quiz.is_active ? "الرابط نشط" : "متوقف"}
+                    ${quiz.is_active ? "الرابط نشط" : "متوقف"} •
+                    ${quiz.track_responses ? "تفاصيل الإجابات ظاهرة" : "تفاصيل الإجابات مخفية"}
                 </div>
               </div>
               <span class="badge">${quiz.participants_started} مشارك</span>
@@ -3432,6 +3492,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("cqTimer").value = String(quiz.question_timer);
         document.getElementById("cqShuffleQuestions").checked = quiz.shuffle_questions;
         document.getElementById("cqShuffleOptions").checked = quiz.shuffle_options;
+        document.getElementById("cqTrackResponses").checked = quiz.track_responses;
         document.getElementById("cqIsActive").checked = quiz.is_active;
         document.getElementById("collectiveQuizFormTitle").innerHTML =
           `<svg class="ico"><use href="#i-edit"/></svg> تعديل الكويز الجماعي`;
@@ -3462,6 +3523,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         const data = await api(`/api/collective_quizzes/${quizId}/participants`);
         const stats = data.stats;
         const average = Math.round(stats.average_best_score * 100);
+        if (!data.track_responses) {
+          container.innerHTML = `
+            <div class="hint-box">
+              الإحصاءات الإجمالية فقط — عرض أسماء المشاركين وإجاباتهم غير مفعّل لهذا الكويز.
+              أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •
+              الدرجة الكاملة: <b>${stats.perfect_scores}</b> • متوسط أفضل نتيجة: <b>${average}%</b>
+            </div>`;
+          return;
+        }
         const statusLabels = {
           started: "جارٍ الحل",
           completed: "أكمل",
@@ -3485,6 +3555,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                 أفضل نتيجة: ${person.best_score == null ? "—" : `${person.best_score}/${person.question_count}`}<br />
                 آخر محاولة: صحيح ${person.latest_correct} • خطأ ${person.latest_wrong} • تخطي ${person.latest_skipped}
               </div>
+              <details style="margin-top:8px;">
+                <summary style="cursor:pointer;">إجابات آخر محاولة (${person.answers.length})</summary>
+                ${person.answers.map(answer => `
+                  <div class="log-desc" style="margin-top:6px;">
+                    ${answer.position}. ${escHtml(answer.question)}<br />
+                    الإجابة: <b>${escHtml(answer.answer)}</b>
+                    ${answer.is_correct === null ? "" : (answer.is_correct ? " • صحيحة" : " • غير صحيحة")}
+                  </div>`).join("")}
+              </details>
             </div>`).join("") : `<div style="color:var(--hint);">لم يبدأ أحد هذا الكويز بعد.</div>`}`;
       } catch (e) {
         container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;

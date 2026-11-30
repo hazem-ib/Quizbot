@@ -24,6 +24,13 @@ the participant's latest active attempt. Run `/api/setup_webhook` after
 deploying so Telegram receives poll updates and registers the `/start` and
 `/stop` commands.
 
+Response tracking can be enabled per collective quiz or publishing job. When
+enabled, the dashboard shows named poll answers; polls are non-anonymous, and
+channels are rejected because Telegram does not provide voter identities for
+channel polls. Written questions sent as publishing jobs include a yes/no
+self-assessment poll when tracking is enabled. Telegram does not report who
+opened a poll without voting, so the dashboard lists submitted answers only.
+
 Install dependencies with `pip install -r requirements.txt`. Run the available
 Python tests with `python -m unittest discover -s tests`.
 

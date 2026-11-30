@@ -348,6 +348,7 @@ def init_db():
                         shuffle_options BOOLEAN DEFAULT FALSE,
                         shuffle_questions BOOLEAN DEFAULT FALSE,
                         is_anonymous BOOLEAN DEFAULT TRUE,
+                        track_responses BOOLEAN NOT NULL DEFAULT FALSE,
                         open_period INTEGER DEFAULT NULL,
                         status TEXT DEFAULT 'queued',
                         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
@@ -356,6 +357,32 @@ def init_db():
                 """)
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN DEFAULT TRUE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS track_responses BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS publish_job_polls (
+                        poll_id TEXT PRIMARY KEY,
+                        job_id INTEGER NOT NULL REFERENCES publish_jobs(id) ON DELETE CASCADE,
+                        question_id INTEGER NOT NULL,
+                        question TEXT NOT NULL,
+                        options JSONB NOT NULL,
+                        q_type TEXT NOT NULL DEFAULT 'mcq',
+                        correct_option INTEGER,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    )
+                """)
+                c.execute("ALTER TABLE publish_job_polls ADD COLUMN IF NOT EXISTS correct_option INTEGER")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS publish_job_responses (
+                        poll_id TEXT NOT NULL REFERENCES publish_job_polls(poll_id) ON DELETE CASCADE,
+                        user_id BIGINT NOT NULL,
+                        participant_name TEXT NOT NULL,
+                        username TEXT NOT NULL DEFAULT '',
+                        selected_option INTEGER NOT NULL,
+                        answered_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (poll_id, user_id)
+                    )
+                """)
+                c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_polls_job ON publish_job_polls(job_id, question_id)")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS message_templates (
@@ -406,12 +433,14 @@ def init_db():
                         question_timer INTEGER NOT NULL DEFAULT 60,
                         shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
                         shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
+                        track_responses BOOLEAN NOT NULL DEFAULT TRUE,
                         is_active BOOLEAN NOT NULL DEFAULT TRUE,
                         created_by BIGINT NOT NULL,
                         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
                         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
                     )
                 """)
+                c.execute("ALTER TABLE collective_quizzes ADD COLUMN IF NOT EXISTS track_responses BOOLEAN NOT NULL DEFAULT TRUE")
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS collective_quiz_questions (
                         quiz_id INTEGER NOT NULL REFERENCES collective_quizzes(id) ON DELETE CASCADE,
@@ -1043,6 +1072,7 @@ class BatchPublishReq(BaseModel):
     shuffle_options: bool = False
     shuffle_questions: bool = False
     is_anonymous: bool = True
+    track_responses: bool = False
     open_period: Optional[int] = None
     limit_count: Optional[int] = None
     quiz_title: Optional[str] = None
@@ -1080,6 +1110,7 @@ class CollectiveQuizSaveReq(BaseModel):
     question_timer: int = 60
     shuffle_questions: bool = False
     shuffle_options: bool = False
+    track_responses: bool = False
     is_active: bool = True
 
 
@@ -1538,6 +1569,63 @@ def _save_collective_quiz_poll(attempt_id: int, position: int, poll_id: str, mes
         conn.commit()
 
 
+def _register_publish_job_poll(
+    job_id: int,
+    question_id: int,
+    poll_id: str,
+    question: str,
+    options: List[str],
+    q_type: str,
+    correct_option: Optional[int] = None,
+):
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """INSERT INTO publish_job_polls
+                   (poll_id, job_id, question_id, question, options, q_type, correct_option)
+                   VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s)""",
+                (
+                    str(poll_id), job_id, question_id, question,
+                    json.dumps(options, ensure_ascii=False), q_type, correct_option,
+                ),
+            )
+        conn.commit()
+
+
+def _record_publish_job_poll_answer(poll_id: str, user: Any, option_ids: List[int]) -> bool:
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT 1 FROM publish_job_polls WHERE poll_id = %s", (str(poll_id),))
+            if not c.fetchone():
+                return False
+            user_id = int(user.id)
+            if not option_ids:
+                c.execute(
+                    "DELETE FROM publish_job_responses WHERE poll_id = %s AND user_id = %s",
+                    (str(poll_id), user_id),
+                )
+            else:
+                participant_name = format_display_name({
+                    "first_name": getattr(user, "first_name", ""),
+                    "last_name": getattr(user, "last_name", ""),
+                    "username": getattr(user, "username", ""),
+                })[:128]
+                username = (getattr(user, "username", "") or "")[:64]
+                c.execute(
+                    """INSERT INTO publish_job_responses
+                       (poll_id, user_id, participant_name, username, selected_option)
+                       VALUES (%s, %s, %s, %s, %s)
+                       ON CONFLICT (poll_id, user_id) DO UPDATE SET
+                         participant_name = EXCLUDED.participant_name,
+                         username = EXCLUDED.username,
+                         selected_option = EXCLUDED.selected_option,
+                         answered_at = NOW()""",
+                    (str(poll_id), user_id, participant_name, username, option_ids[0]),
+                )
+        conn.commit()
+    return True
+
+
 async def _telegram_call_with_retry(method, **kwargs):
     for attempt in range(3):
         try:
@@ -1941,7 +2029,15 @@ def build_bot_app(webapp_url: str = ""):
 
     async def collective_quiz_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer = update.poll_answer
-        if not answer or not answer.option_ids:
+        if not answer or not answer.user:
+            return
+        is_publish_poll = await run_in_threadpool(
+            _record_publish_job_poll_answer,
+            answer.poll_id,
+            answer.user,
+            answer.option_ids,
+        )
+        if is_publish_poll or not answer.option_ids:
             return
         await _handle_collective_quiz_poll(
             context.bot,
@@ -3349,7 +3445,8 @@ def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
                           (SELECT COUNT(DISTINCT a.telegram_user_id) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id),
                           (SELECT COUNT(DISTINCT a.telegram_user_id) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'completed'),
                           (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'completed'),
-                          (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'started')
+                          (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'started'),
+                          q.track_responses
                    FROM collective_quizzes q ORDER BY q.id DESC"""
             )
             rows = c.fetchall()
@@ -3370,6 +3467,7 @@ def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
         "participants_completed": row[13],
         "attempts_completed": row[14],
         "attempts_active": row[15],
+        "track_responses": bool(row[16]),
     } for row in rows]
 
 
@@ -3381,7 +3479,7 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
         with conn.cursor() as c:
             c.execute(
                 """SELECT id, title, bank_id, bank_name, delay_sec, question_timer,
-                          shuffle_questions, shuffle_options, is_active, share_url
+                          shuffle_questions, shuffle_options, is_active, share_url, track_responses
                    FROM collective_quizzes WHERE id = %s""",
                 (quiz_id,),
             )
@@ -3404,6 +3502,7 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
         "shuffle_options": bool(quiz[7]),
         "is_active": bool(quiz[8]),
         "share_url": quiz[9],
+        "track_responses": bool(quiz[10]),
         "question_ids": question_ids,
     }
 
@@ -3414,6 +3513,11 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
     require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية عرض إحصاءات الكويزات الجماعية.")
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
+            c.execute("SELECT track_responses FROM collective_quizzes WHERE id = %s", (quiz_id,))
+            quiz_row = c.fetchone()
+            if not quiz_row:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+            track_responses = bool(quiz_row[0])
             c.execute("SELECT COUNT(*) FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
             question_row = c.fetchone()
             if not question_row or question_row[0] == 0:
@@ -3478,8 +3582,44 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
                 (quiz_id, quiz_id, quiz_id),
             )
             participants = c.fetchall()
+            participant_answers = {}
+            if track_responses and participants:
+                participant_ids = [row[0] for row in participants]
+                c.execute(
+                    """WITH latest AS (
+                           SELECT DISTINCT ON (telegram_user_id) id, telegram_user_id, current_position
+                           FROM collective_quiz_attempts
+                           WHERE quiz_id = %s AND telegram_user_id = ANY(%s)
+                           ORDER BY telegram_user_id, started_at DESC, id DESC
+                       )
+                       SELECT latest.telegram_user_id, latest.current_position, latest.status,
+                              q.position, q.question, q.options, q.q_type,
+                              ans.selected_option, ans.is_correct
+                       FROM latest
+                       JOIN collective_quiz_attempt_questions q ON q.attempt_id = latest.id
+                       LEFT JOIN collective_quiz_answers ans
+                         ON ans.attempt_id = q.attempt_id AND ans.question_position = q.position
+                       ORDER BY latest.telegram_user_id, q.position""",
+                    (quiz_id, participant_ids),
+                )
+                for answer_row in c.fetchall():
+                    options = answer_row[5] if isinstance(answer_row[5], list) else json.loads(answer_row[5])
+                    selected = answer_row[7]
+                    position = answer_row[3]
+                    participant_answers.setdefault(answer_row[0], []).append({
+                        "position": position + 1,
+                        "question": answer_row[4],
+                        "q_type": answer_row[6],
+                        "answer": (
+                            options[selected]
+                            if selected is not None and 0 <= selected < len(options)
+                            else ("لم يُعرض" if position > answer_row[1] else "لم يجب")
+                        ),
+                        "is_correct": bool(answer_row[8]) if answer_row[8] is not None else None,
+                    })
     return {
         "total_questions": total_questions,
+        "track_responses": track_responses,
         "stats": {
             "participants_started": stats[0],
             "participants_completed": stats[2],
@@ -3502,7 +3642,8 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
             "latest_skipped": row[11],
             "latest_started": row[12].isoformat() if row[12] else None,
             "latest_completed": row[13].isoformat() if row[13] else None,
-        } for row in participants],
+            **({"answers": participant_answers.get(row[0], [])} if track_responses else {}),
+        } for row in participants] if track_responses else [],
     }
 
 
@@ -3522,11 +3663,11 @@ async def create_collective_quiz(
             c.execute(
                 """INSERT INTO collective_quizzes
                    (token, share_url, title, bank_id, bank_name, delay_sec, question_timer,
-                    shuffle_questions, shuffle_options, is_active, created_by)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                    shuffle_questions, shuffle_options, track_responses, is_active, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (
                     token, share_url, req.title.strip(), bank["id"], bank["name"], req.delay_sec,
-                    req.question_timer, req.shuffle_questions, req.shuffle_options, req.is_active,
+                    req.question_timer, req.shuffle_questions, req.shuffle_options, req.track_responses, req.is_active,
                     actor["user_id"],
                 ),
             )
@@ -3555,11 +3696,11 @@ def update_collective_quiz(
             c.execute(
                 """UPDATE collective_quizzes SET title = %s, bank_id = %s, bank_name = %s,
                        delay_sec = %s, question_timer = %s, shuffle_questions = %s,
-                       shuffle_options = %s, is_active = %s, updated_at = NOW()
+                       shuffle_options = %s, track_responses = %s, is_active = %s, updated_at = NOW()
                    WHERE id = %s""",
                 (
                     req.title.strip(), bank["id"], bank["name"], req.delay_sec, req.question_timer,
-                    req.shuffle_questions, req.shuffle_options, req.is_active, quiz_id,
+                    req.shuffle_questions, req.shuffle_options, req.track_responses, req.is_active, quiz_id,
                 ),
             )
             c.execute("DELETE FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
@@ -4231,6 +4372,7 @@ async def _execute_publish_job(
     actor: Dict[str, Any],
     is_retry: bool = False,
     send_titles: bool = False,
+    track_responses: bool = False,
 ):
     started_mono = time.monotonic()
     q_map = await run_in_threadpool(_load_publish_job_rows, job_id, q_ids)
@@ -4250,7 +4392,9 @@ async def _execute_publish_job(
     target_str = str(target_chat).strip()
     is_group_or_channel = target_str.startswith("-") or target_str.startswith("@")
     is_channel_target = target_str.startswith("@") or (target_str.startswith("-100") and not topic_id)
-    effective_anonymous = True if is_channel_target else bool(is_anonymous)
+    effective_anonymous = (
+        False if track_responses else (True if is_channel_target else bool(is_anonymous))
+    )
 
     live_msg_id: Optional[int] = None
     last_edit_time = 0.0
@@ -4377,8 +4521,32 @@ async def _execute_publish_job(
                     if topic_id:
                         w_kwargs["message_thread_id"] = topic_id
                     await bot_app.bot.send_message(**w_kwargs)
+                    if track_responses:
+                        response_options = ["أجبت عن السؤال", "لم أجب"]
+                        poll_kwargs = {
+                            "chat_id": target_chat,
+                            "question": "هل أجبت عن السؤال المقالي؟",
+                            "options": response_options,
+                            "type": Poll.REGULAR,
+                            "is_anonymous": False,
+                        }
+                        if topic_id:
+                            poll_kwargs["message_thread_id"] = topic_id
+                        if open_period and 5 <= open_period <= 600:
+                            poll_kwargs["open_period"] = open_period
+                        poll_message = await bot_app.bot.send_poll(**poll_kwargs)
+                        await run_in_threadpool(
+                            _register_publish_job_poll,
+                            job_id,
+                            qid,
+                            poll_message.poll.id,
+                            q_text,
+                            response_options,
+                            "written",
+                        )
                     sent_count += 1
                 except Exception:
+                    logger.exception("Failed to publish written question %s for job %s", qid, job_id)
                     failed_count += 1
                     failed_ids.append(qid)
                 continue
@@ -4421,7 +4589,18 @@ async def _execute_publish_job(
                     break
                 attempts += 1
                 try:
-                    await bot_app.bot.send_poll(**kwargs)
+                    poll_message = await bot_app.bot.send_poll(**kwargs)
+                    if track_responses:
+                        await run_in_threadpool(
+                            _register_publish_job_poll,
+                            job_id,
+                            qid,
+                            poll_message.poll.id,
+                            q_text,
+                            opts,
+                            "mcq",
+                            current_correct,
+                        )
                     sent_count += 1
                     delivered = True
                     break
@@ -4495,7 +4674,7 @@ async def execute_publish_job(job_id: int, *args: Any, **kwargs: Any):
 
 @app.post("/api/publish_batch")
 @app.post("/publish_batch")
-def publish_batch(
+async def publish_batch(
     req: BatchPublishReq,
     background_tasks: BackgroundTasks,
     x_telegram_init_data: str = Header(default=""),
@@ -4506,6 +4685,30 @@ def publish_batch(
     q_ids = list(req.question_ids or [])
     if not q_ids:
         raise HTTPException(status_code=400, detail="لم يتم تحديد أي سؤال للإرسال.")
+
+    if req.track_responses and req.target_type == "saved_comm":
+        if not req.comm_id:
+            raise HTTPException(status_code=400, detail="يرجى اختيار وجهة محفوظة.")
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute("SELECT chat_id FROM communities WHERE id = %s", (req.comm_id,))
+                target_row = c.fetchone()
+        if not target_row:
+            raise HTTPException(status_code=404, detail="الوجهة المحفوظة غير موجودة.")
+        bot_app = build_bot_app()
+        try:
+            async with bot_app:
+                target_info = await bot_app.bot.get_chat(target_row[0].strip())
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"تعذر التحقق من نوع الوجهة لتفعيل تسجيل الإجابات. ({exc})",
+            ) from exc
+        if target_info.type == "channel":
+            raise HTTPException(
+                status_code=400,
+                detail="لا يمكن تسجيل أسماء المشاركين وإجاباتهم في القنوات؛ اختر مجموعة أو أوقف تسجيل الإجابات.",
+            )
 
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -4550,8 +4753,8 @@ def publish_batch(
                 """INSERT INTO publish_jobs
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
-                    delay_sec, shuffle_options, shuffle_questions, is_anonymous, open_period, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb, %s, %s, %s, %s, %s, 'queued')
+                    delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses, open_period, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb, %s, %s, %s, %s, %s, %s, 'queued')
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -4566,7 +4769,8 @@ def publish_batch(
                     req.delay_sec,
                     req.shuffle_options,
                     req.shuffle_questions,
-                    bool(req.is_anonymous),
+                    bool(req.is_anonymous) and not req.track_responses,
+                    bool(req.track_responses),
                     req.open_period,
                 ),
             )
@@ -4590,6 +4794,7 @@ def publish_batch(
         actor,
         False,
         bool(req.send_titles),
+        bool(req.track_responses),
     )
     return {
         "status": "queued",
@@ -4640,14 +4845,14 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
                 c.execute("""
                     SELECT id, actor_name, actor_tag, target_label, quiz_title,
                            total_count, sent_count, failed_count, failed_question_ids,
-                           status, created_at, completed_at, shuffle_questions, is_anonymous
+                           status, created_at, completed_at, shuffle_questions, is_anonymous, track_responses
                     FROM publish_jobs ORDER BY id DESC LIMIT 15
                 """)
             else:
                 c.execute("""
                     SELECT id, actor_name, actor_tag, target_label, quiz_title,
                            total_count, sent_count, failed_count, failed_question_ids,
-                           status, created_at, completed_at, shuffle_questions, is_anonymous
+                           status, created_at, completed_at, shuffle_questions, is_anonymous, track_responses
                     FROM publish_jobs WHERE actor_id = %s ORDER BY id DESC LIMIT 15
                 """, (actor["user_id"],))
             rows = c.fetchall()
@@ -4675,13 +4880,69 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
             "completed_at": r[11].isoformat() if r[11] else None,
             "shuffle_questions": bool(r[12]),
             "is_anonymous": bool(r[13]) if r[13] is not None else True,
+            "track_responses": bool(r[14]) if r[14] is not None else False,
         })
     return jobs
 
 
+@app.get("/api/publish_jobs/{job_id}/responses")
+def get_publish_job_responses(job_id: int, x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT actor_id, track_responses FROM publish_jobs WHERE id = %s",
+                (job_id,),
+            )
+            job = c.fetchone()
+            if not job:
+                raise HTTPException(status_code=404, detail="عملية الإرسال غير موجودة.")
+            if (
+                actor["role"] != "owner"
+                and not actor.get("can_manage_admins")
+                and int(job[0]) != int(actor["user_id"])
+            ):
+                raise HTTPException(status_code=403, detail="لا تملك صلاحية عرض إجابات هذه العملية.")
+            if not job[1]:
+                return {"track_responses": False, "questions": []}
+            c.execute(
+                """SELECT p.poll_id, p.question_id, p.question, p.options, p.q_type,
+                          p.correct_option, r.participant_name, r.username, r.selected_option,
+                          r.answered_at
+                   FROM publish_job_polls p
+                   LEFT JOIN publish_job_responses r ON r.poll_id = p.poll_id
+                   WHERE p.job_id = %s
+                   ORDER BY p.created_at, p.question_id, r.answered_at DESC""",
+                (job_id,),
+            )
+            rows = c.fetchall()
+
+    questions = {}
+    for row in rows:
+        poll_id = row[0]
+        if poll_id not in questions:
+            questions[poll_id] = {
+                "question_id": row[1],
+                "question": row[2],
+                "q_type": row[4],
+                "responses": [],
+            }
+        selected = row[8]
+        poll_options = row[3] if isinstance(row[3], list) else json.loads(row[3])
+        if selected is not None and 0 <= selected < len(poll_options):
+            questions[poll_id]["responses"].append({
+                "name": row[6] or "مشارك",
+                "username": row[7] or "",
+                "answer": poll_options[selected],
+                "is_correct": selected == row[5] if row[5] is not None else None,
+                "answered_at": row[9].isoformat() if row[9] else None,
+            })
+    return {"track_responses": True, "questions": list(questions.values())}
+
+
 @app.post("/api/publish_jobs/retry_failed")
 @app.post("/publish_jobs/retry_failed")
-def retry_failed_questions(
+async def retry_failed_questions(
     req: RetryFailedReq,
     background_tasks: BackgroundTasks,
     x_telegram_init_data: str = Header(default=""),
@@ -4689,12 +4950,12 @@ def retry_failed_questions(
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_publish", "لا تملك صلاحية إرسال الاختبارات.")
 
-    with PooledConn() as conn:
+    with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
                 """SELECT id, actor_id, bank_id, target_type, comm_id, target_label,
                           quiz_title, failed_question_ids, delay_sec, shuffle_options,
-                          open_period, shuffle_questions, is_anonymous
+                          open_period, shuffle_questions, is_anonymous, track_responses
                    FROM publish_jobs WHERE id = %s""",
                 (req.job_id,),
             )
@@ -4732,13 +4993,29 @@ def retry_failed_questions(
 
             shuf_q = bool(row[11])
             is_anon = bool(row[12]) if row[12] is not None else True
+            track_responses = bool(row[13])
 
+    if track_responses and target_type == "saved_comm":
+        bot_app = build_bot_app()
+        try:
+            async with bot_app:
+                target_info = await bot_app.bot.get_chat(target_chat)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"تعذر التحقق من نوع الوجهة لتسجيل الإجابات. ({exc})",
+            ) from exc
+        if target_info.type == "channel":
+            raise HTTPException(status_code=400, detail="لا يمكن تسجيل الإجابات في القنوات.")
+
+    with PooledConn() as conn:
+        with conn.cursor() as c:
             c.execute(
                 """INSERT INTO publish_jobs
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
-                    delay_sec, shuffle_options, shuffle_questions, is_anonymous, open_period, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb, %s, %s, %s, %s, %s, 'queued')
+                    delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses, open_period, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb, %s, %s, %s, %s, %s, %s, 'queued')
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -4753,7 +5030,8 @@ def retry_failed_questions(
                     row[8] or 0.0,
                     bool(row[9]),
                     shuf_q,
-                    is_anon,
+                    is_anon and not track_responses,
+                    track_responses,
                     row[10],
                 ),
             )
@@ -4777,6 +5055,7 @@ def retry_failed_questions(
         actor,
         True,
         False,
+        track_responses,
     )
     return {
         "status": "queued",

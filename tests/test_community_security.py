@@ -162,13 +162,13 @@ class CommunityAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 403)
         pooled_conn.assert_not_called()
 
-    def test_publish_api_rejects_admin_without_publish_permission(self):
+    async def test_publish_api_rejects_admin_without_publish_permission(self):
         with patch(
             "api.index.verify_actor",
             return_value={"role": "admin", "can_publish": False},
         ), patch("api.index.PooledConn") as pooled_conn:
             with self.assertRaises(HTTPException) as raised:
-                publish_batch(
+                await publish_batch(
                     BatchPublishReq(question_ids=[1], target_type="private"),
                     None,
                     "valid",

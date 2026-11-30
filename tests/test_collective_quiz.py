@@ -320,27 +320,35 @@ class CollectiveQuizTests(unittest.TestCase):
 
     def test_participant_summary_keeps_best_attempt_question_count(self):
         started = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        cursor = _ScriptedCursor(
-            [(5,), (10, 9, 8, 2, 0.72)],
-            [
-                (
-                    42,
-                    "Participant",
-                    "participant",
-                    3,
-                    4,
-                    5,
-                    started,
-                    2,
-                    "completed",
-                    4,
-                    1,
-                    0,
-                    started,
-                    started,
-                )
-            ],
+        participant = (
+            42,
+            "Participant",
+            "participant",
+            3,
+            4,
+            5,
+            started,
+            2,
+            "completed",
+            4,
+            1,
+            0,
+            started,
+            started,
         )
+
+        class ParticipantCursor(_ScriptedCursor):
+            def __init__(self):
+                super().__init__([(True,), (5,), (10, 9, 8, 2, 0.72)])
+                self.all_rows = [
+                    [participant],
+                    [(42, 0, "started", 0, "Question", ["A", "B"], "mcq", 1, True)],
+                ]
+
+            def fetchall(self):
+                return self.all_rows.pop(0)
+
+        cursor = ParticipantCursor()
         with (
             patch("api.index.verify_actor", return_value={
                 "role": "admin",
@@ -355,10 +363,29 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(result["stats"]["average_best_score"], 0.72)
         self.assertEqual(result["participants"][0]["best_score"], 4)
         self.assertEqual(result["participants"][0]["question_count"], 5)
+        self.assertEqual(result["participants"][0]["answers"][0]["answer"], "B")
         self.assertIn(
             "correct_count::numeric / NULLIF(question_count, 0) DESC",
-            cursor.queries[1][0],
+            cursor.queries[2][0],
         )
+
+    def test_participant_endpoint_hides_individuals_when_tracking_is_disabled(self):
+        cursor = _ScriptedCursor(
+            [(False,), (2,), (1, 1, 1, 0, 0.5)],
+            [(42, "Participant", "participant", 1, 1, 2, None, 1, "completed", 1, 0, 0, None, None)],
+        )
+        with (
+            patch("api.index.verify_actor", return_value={
+                "role": "admin",
+                "can_manage_collective_quizzes": True,
+            }),
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+        ):
+            result = get_collective_quiz_participants(9, "valid-init-data")
+
+        self.assertFalse(result["track_responses"])
+        self.assertEqual(result["stats"]["participants_started"], 1)
+        self.assertEqual(result["participants"], [])
 
 
 if __name__ == "__main__":
