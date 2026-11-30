@@ -75,8 +75,12 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_database_check_returns_readable_failure_without_leaking_details(self):
-        with patch("api.index.PooledConn", side_effect=RuntimeError("private connection detail")):
-            check = _run_database_diagnostic()
+        with self.assertLogs("api.index", level="ERROR"):
+            with patch(
+                "api.index.PooledConn",
+                side_effect=RuntimeError("private connection detail"),
+            ):
+                check = _run_database_diagnostic()
 
         self.assertEqual(check["status"], "failed")
         self.assertNotIn("private connection detail", check["message"])

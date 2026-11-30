@@ -19,7 +19,7 @@ import psycopg2
 from psycopg2 import pool
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, Poll, MenuButtonWebApp
@@ -75,6 +75,16 @@ async def add_server_timing(request: Request, call_next):
     elapsed_ms = (time.perf_counter() - started_at) * 1000
     response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.2f}"
     return response
+
+
+@app.exception_handler(psycopg2.OperationalError)
+@app.exception_handler(psycopg2.InterfaceError)
+async def handle_database_connection_error(request: Request, exc: Exception):
+    logger.exception("Database connection failed while handling %s", request.url.path)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "قاعدة البيانات غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل."},
+    )
 
 
 db_pool: Optional[pool.ThreadedConnectionPool] = None
@@ -143,14 +153,50 @@ class PooledConn:
         self._readonly = readonly
 
     def __enter__(self):
-        self._pool = get_pool()
-        self.conn = self._pool.getconn()
-        if self.conn.closed:
-            self._pool.putconn(self.conn, close=True)
-            self.conn = self._pool.getconn()
-        if self._readonly and not self.conn.autocommit:
-            self.conn.autocommit = True
-        return self.conn
+        try:
+            self._pool = get_pool()
+        except psycopg2.Error as exc:
+            logger.exception("Failed to initialize the database connection pool")
+            raise HTTPException(
+                status_code=503,
+                detail="قاعدة البيانات غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+            ) from exc
+
+        for attempt in range(2):
+            try:
+                self.conn = self._pool.getconn()
+                if self.conn.closed:
+                    self._pool.putconn(self.conn, close=True)
+                    self.conn = None
+                    continue
+
+                previous_autocommit = self.conn.autocommit
+                self.conn.autocommit = True
+                with self.conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                self.conn.autocommit = self._readonly or previous_autocommit
+                return self.conn
+            except pool.PoolError as exc:
+                logger.warning("Database connection pool is exhausted: %s", exc)
+                raise HTTPException(
+                    status_code=503,
+                    detail="الخدمة مشغولة مؤقتًا. حاول مرة أخرى بعد قليل.",
+                ) from exc
+            except psycopg2.Error as exc:
+                if self.conn is not None:
+                    self._pool.putconn(self.conn, close=True)
+                    self.conn = None
+                if attempt == 1:
+                    logger.exception("Database connection validation failed after retry")
+                    raise HTTPException(
+                        status_code=503,
+                        detail="قاعدة البيانات غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+                    ) from exc
+
+        raise HTTPException(
+            status_code=503,
+            detail="قاعدة البيانات غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+        )
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.conn is None:
