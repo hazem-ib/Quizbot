@@ -41,14 +41,14 @@ class WrittenQuestionFormattingTests(unittest.TestCase):
     def test_formats_question_with_three_blank_lines_and_spoiler_answer(self):
         self.assertEqual(
             _format_written_question("What is the function of mitochondria?", "Produces energy"),
-            "What is the function of mitochondria?\n\n\n\nAnswer:\n"
+            "Written Question:\nWhat is the function of mitochondria?\n\n\n\nAnswer:\n"
             "<tg-spoiler>Produces energy</tg-spoiler>",
         )
 
     def test_escapes_html_and_omits_answer_label_when_answer_is_empty(self):
         self.assertEqual(
             _format_written_question("<b>Question</b>", ""),
-            "&lt;b&gt;Question&lt;/b&gt;",
+            "Written Question:\n&lt;b&gt;Question&lt;/b&gt;",
         )
 
 

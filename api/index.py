@@ -2817,9 +2817,10 @@ def _finalize_publish_job(job_id: int, status: str, sent_count: int, failed_coun
 def _format_written_question(question: str, answer: str) -> str:
     question_text = html.escape(question or "")
     answer_text = html.escape(answer or "")
+    question_part = f"Written Question:\n{question_text}"
     if not answer_text:
-        return question_text
-    return f"{question_text}\n\n\n\nAnswer:\n<tg-spoiler>{answer_text}</tg-spoiler>"
+        return question_part
+    return f"{question_part}\n\n\n\nAnswer:\n<tg-spoiler>{answer_text}</tg-spoiler>"
 
 
 async def _execute_publish_job(
