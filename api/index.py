@@ -238,7 +238,8 @@ def init_db():
                         can_edit_others_banks BOOLEAN DEFAULT FALSE,
                         can_delete BOOLEAN DEFAULT FALSE,
                         can_publish BOOLEAN DEFAULT TRUE,
-                        can_manage_admins BOOLEAN DEFAULT FALSE
+                        can_manage_admins BOOLEAN DEFAULT FALSE,
+                        can_view_diagnostics BOOLEAN DEFAULT FALSE
                     )
                 """)
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS tag TEXT DEFAULT 'مشرف'")
@@ -247,6 +248,7 @@ def init_db():
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_delete BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_publish BOOLEAN DEFAULT TRUE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_admins BOOLEAN DEFAULT FALSE")
+                c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_view_diagnostics BOOLEAN DEFAULT FALSE")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS banks (
@@ -458,8 +460,8 @@ def set_owner_id(user_id: int, name: str = "المالك"):
                 (str(user_id),),
             )
             c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins)
-                   VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE)
+                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics)
+                   VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
                    ON CONFLICT (user_id) DO UPDATE SET
                      name = EXCLUDED.name,
                      tag = 'المالك',
@@ -467,7 +469,8 @@ def set_owner_id(user_id: int, name: str = "المالك"):
                      can_edit_others_banks = TRUE,
                      can_delete = TRUE,
                      can_publish = TRUE,
-                     can_manage_admins = TRUE""",
+                     can_manage_admins = TRUE,
+                     can_view_diagnostics = TRUE""",
                 (user_id, name),
             )
         conn.commit()
@@ -505,11 +508,12 @@ def get_actor_profile(
             "can_delete": True,
             "can_publish": True,
             "can_manage_admins": True,
+            "can_view_diagnostics": True,
         }
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -527,6 +531,7 @@ def get_actor_profile(
         "can_delete": bool(row[5]),
         "can_publish": bool(row[6]),
         "can_manage_admins": bool(row[7]),
+        "can_view_diagnostics": bool(row[8]),
     }
 
 
@@ -646,13 +651,14 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     c.execute(
                         """INSERT INTO admins
                            (user_id, name, tag, can_create_bank, can_edit_others_banks,
-                            can_delete, can_publish, can_manage_admins)
-                           VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE)
+                            can_delete, can_publish, can_manage_admins, can_view_diagnostics)
+                           VALUES (%s, %s, 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
                            ON CONFLICT (user_id) DO UPDATE SET
                              name = EXCLUDED.name, tag = 'المالك',
                              can_create_bank = TRUE, can_edit_others_banks = TRUE,
                              can_delete = TRUE, can_publish = TRUE,
-                             can_manage_admins = TRUE""",
+                             can_manage_admins = TRUE,
+                             can_view_diagnostics = TRUE""",
                         (user_id, display_name),
                     )
                     conn.commit()
@@ -669,11 +675,12 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     "can_delete": True,
                     "can_publish": True,
                     "can_manage_admins": True,
+                    "can_view_diagnostics": True,
                 }
 
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks,
-                          can_delete, can_publish, can_manage_admins
+                          can_delete, can_publish, can_manage_admins, can_view_diagnostics
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -693,6 +700,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         "can_delete": bool(profile_row[5]),
         "can_publish": bool(profile_row[6]),
         "can_manage_admins": bool(profile_row[7]),
+        "can_view_diagnostics": bool(profile_row[8]),
     }
 
 
@@ -922,6 +930,7 @@ class AdminUpsertReq(BaseModel):
     can_delete: bool = False
     can_publish: bool = True
     can_manage_admins: bool = False
+    can_view_diagnostics: bool = False
 
 
 class BroadcastButtonItem(BaseModel):
@@ -1450,7 +1459,7 @@ def get_system_diagnostics(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_admins", "مركز التشخيص متاح للمالك والمشرفين المخولين بإدارة المشرفين.")
+    require_perm(actor, "can_view_diagnostics", "مركز الفحوصات متاح للمالك والمشرفين المخولين بهذه الصلاحية.")
     return {
         "system_info": _system_diagnostic_info(request),
         "history": _read_recent_diagnostic_runs(),
@@ -1463,7 +1472,7 @@ async def run_system_diagnostics(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_admins", "مركز التشخيص متاح للمالك والمشرفين المخولين بإدارة المشرفين.")
+    require_perm(actor, "can_view_diagnostics", "مركز الفحوصات متاح للمالك والمشرفين المخولين بهذه الصلاحية.")
 
     base_url = get_base_url(request)
     checks = [
@@ -3636,7 +3645,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics
                    FROM admins ORDER BY user_id ASC"""
             )
             rows = c.fetchall()
@@ -3652,6 +3661,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
             "can_delete": bool(r[5]),
             "can_publish": bool(r[6]),
             "can_manage_admins": bool(r[7]),
+            "can_view_diagnostics": True if r[0] == owner else bool(r[8]),
         }
         for r in rows
     ]
@@ -3672,11 +3682,18 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT 1 FROM admins WHERE user_id = %s", (req.user_id,))
-            existed = c.fetchone() is not None
+            c.execute("SELECT can_view_diagnostics FROM admins WHERE user_id = %s", (req.user_id,))
+            existing_admin = c.fetchone()
+            existed = existing_admin is not None
+            if req.user_id == owner:
+                can_view_diagnostics = True
+            elif actor["role"] == "owner":
+                can_view_diagnostics = bool(req.can_view_diagnostics)
+            else:
+                can_view_diagnostics = bool(existing_admin[0]) if existing_admin else False
             c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (user_id) DO UPDATE SET
                      name = EXCLUDED.name,
                      tag = EXCLUDED.tag,
@@ -3684,7 +3701,8 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                      can_edit_others_banks = EXCLUDED.can_edit_others_banks,
                      can_delete = EXCLUDED.can_delete,
                      can_publish = EXCLUDED.can_publish,
-                     can_manage_admins = EXCLUDED.can_manage_admins""",
+                     can_manage_admins = EXCLUDED.can_manage_admins,
+                     can_view_diagnostics = EXCLUDED.can_view_diagnostics""",
                 (
                     req.user_id,
                     clean_name,
@@ -3694,6 +3712,7 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                     bool(req.can_delete),
                     bool(req.can_publish),
                     can_mgr,
+                    can_view_diagnostics,
                 ),
             )
         conn.commit()

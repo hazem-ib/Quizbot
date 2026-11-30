@@ -841,6 +841,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="switch-row"><span>حذف الأسئلة والبنوك والوجهات</span><input type="checkbox" id="permDelete" /></div>
         <div class="switch-row"><span>إرسال الاختبارات</span><input type="checkbox" id="permPublish" checked /></div>
         <div class="switch-row" id="permManageAdminsRow"><span>إدارة المشرفين (للمالك فقط)</span><input type="checkbox" id="permManageAdmins" /></div>
+        <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات (للمالك فقط)</span><input type="checkbox" id="permViewDiagnostics" /></div>
 
         <button class="btn btn-primary-glass" style="margin-top:8px;" onclick="saveAdmin()">حفظ بيانات المشرف</button>
       </div>
@@ -1602,9 +1603,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
       if (isOwner || actor.can_manage_admins) {
         document.getElementById("navAdmins").style.display = "flex";
-        document.getElementById("navDiagnostics").style.display = "flex";
         document.getElementById("permManageAdminsRow").style.display = isOwner ? "flex" : "none";
       }
+      if (isOwner || actor.can_view_diagnostics) {
+        document.getElementById("navDiagnostics").style.display = "flex";
+      }
+      document.getElementById("permViewDiagnosticsRow").style.display = isOwner ? "flex" : "none";
       if (isOwner) {
         document.getElementById("btnClearLogs").style.display = "inline-flex";
       }
@@ -1744,6 +1748,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function switchTab(tabName, navEl = null) {
+      if (tabName === "diagnostics" && (!currentActor || (currentActor.role !== "owner" && !currentActor.can_view_diagnostics))) {
+        showToast("لا تملك صلاحية الوصول إلى صفحة الفحوصات.");
+        return;
+      }
       document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
       document.getElementById("tab-" + tabName).classList.add("active");
       document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
@@ -3067,6 +3075,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span class="perm-pill ${a.can_edit_others_banks?'active':''}">تعديل بنوك الغير</span>
               <span class="perm-pill ${a.can_delete?'active':''}">حذف</span>
               <span class="perm-pill ${a.can_publish?'active':''}">إرسال</span>
+              <span class="perm-pill ${a.can_view_diagnostics?'active':''}">الفحوصات</span>
             </div>
           </div>`;
       });
@@ -3087,6 +3096,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             can_delete: document.getElementById("permDelete").checked,
             can_publish: document.getElementById("permPublish").checked,
             can_manage_admins: document.getElementById("permManageAdmins").checked,
+            can_view_diagnostics: document.getElementById("permViewDiagnostics").checked,
           })
         });
         showToast("تم حفظ بيانات المشرف.");
