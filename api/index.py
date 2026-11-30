@@ -887,7 +887,9 @@ def require_bank_edit_access(actor: Dict[str, Any], bank: Dict[str, Any]):
     if actor.get("role") == "owner":
         return
     bank_owner_id = bank.get("owner_id")
-    if bank_owner_id is not None and int(bank_owner_id) == int(actor.get("user_id")):
+    if bank_owner_id is None:
+        return
+    if int(bank_owner_id) == int(actor.get("user_id")):
         return
     if not actor.get("can_edit_others_banks", False):
         owner_label = bank.get("owner_name") or "مشرف آخر"
@@ -992,10 +994,26 @@ def _configured_base_url() -> str:
 
 def get_base_url(request: Request) -> str:
     configured_url = _configured_base_url()
-    if configured_url:
-        return configured_url
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
-    return f"https://{host}".rstrip("/")
+    if not configured_url:
+        raise HTTPException(
+            status_code=503,
+            detail="عنوان التطبيق غير مهيأ. اضبط APP_BASE_URL قبل تشغيل ميزات تيليجرام.",
+        )
+    try:
+        parsed_url = urllib.parse.urlsplit(configured_url)
+        _ = parsed_url.port
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="قيمة APP_BASE_URL غير صالحة.") from exc
+    if (
+        parsed_url.scheme != "https"
+        or not parsed_url.hostname
+        or parsed_url.username
+        or parsed_url.password
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
+        raise HTTPException(status_code=503, detail="قيمة APP_BASE_URL غير صالحة.")
+    return configured_url
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1010,7 +1028,7 @@ def serve_home():
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 return f.read()
-    return "<h1>App Ready! Open /api/setup_webhook</h1>"
+    return "<h1>التطبيق جاهز. افتح لوحة الإدارة في تيليجرام لإعداد اتصال البوت.</h1>"
 
 
 class QuestionUpdate(BaseModel):
@@ -1230,7 +1248,7 @@ def _format_live_job_card(
         f"• التقدم: <code>[{bar}]</code> <b>{pct}%</b> ({done_count}/{total_count})\n"
         f"• تم إرسالها: <b>{sent_count}</b> | متعذرة: <b>{failed_count}</b>\n"
         f"• الوقت المنقضي: <code>{int(elapsed_sec)}s</code> | التأخير: <code>{delay_sec}s</code>\n"
-        f"• نوع الكويز: <b>{anon_label}</b> | المؤقت: <b>{timer_label}</b>\n"
+        f"• نوع الاختبار: <b>{anon_label}</b> | المؤقت: <b>{timer_label}</b>\n"
         f"• خلط الأسئلة: <b>{shuffle_q_lbl}</b> | خلط الخيارات: <b>{shuffle_o_lbl}</b>"
     )
 
@@ -1756,7 +1774,7 @@ async def _send_collective_quiz_question(
         try:
             await bot.send_message(
                 chat_id=user_id,
-                text="تعذر إرسال السؤال التالي. تم حفظ المحاولة، ويمكنك إعادة بدء الكويز من الرابط لاحقاً.",
+                text="تعذّر إرسال السؤال التالي. حُفظت المحاولة؛ يمكنك بدء محاولة جديدة من رابط الاختبار.",
             )
         except Exception:
             logger.exception("Failed to notify participant about a collective quiz delivery failure")
@@ -1769,16 +1787,16 @@ async def _finish_collective_quiz(bot, attempt_id: int):
     percentage = round(result["correct"] * 100 / result["total"])
     average_percentage = round(result["average_best_score"] * 100, 1)
     message = (
-        f"🏁 <b>Quiz complete: {html.escape(result['title'])}</b>\n\n"
-        f"📊 <b>Your result: {result['correct']} / {result['total']} ({percentage}%)</b>\n"
-        f"✅ Correct: <b>{result['correct']}</b>\n"
-        f"❌ Incorrect: <b>{result['wrong']}</b>\n"
-        f"⏭ Skipped: <b>{result['skipped']}</b>\n\n"
-        f"👥 Participants: <b>{result['participants']}</b>\n"
-        f"✅ Completed participants: <b>{result['participants_completed']}</b> "
-        f"({result['attempts_completed']} attempts)\n"
-        f"🏆 Perfect scores: <b>{result['perfect_scores']}</b>\n"
-        f"📈 Average best score: <b>{average_percentage}%</b>\n\n"
+        f"🏁 <b>اكتمل الاختبار: {html.escape(result['title'])}</b>\n\n"
+        f"📊 <b>نتيجتك: {result['correct']} من {result['total']} ({percentage}٪)</b>\n"
+        f"✅ الإجابات الصحيحة: <b>{result['correct']}</b>\n"
+        f"❌ الإجابات غير الصحيحة: <b>{result['wrong']}</b>\n"
+        f"⏭ الأسئلة التي لم تُجب عنها: <b>{result['skipped']}</b>\n\n"
+        f"👥 عدد المشاركين: <b>{result['participants']}</b>\n"
+        f"✅ المشاركون الذين أكملوا الاختبار: <b>{result['participants_completed']}</b> "
+        f"({result['attempts_completed']} محاولة)\n"
+        f"🏆 المشاركون الحاصلون على الدرجة الكاملة: <b>{result['perfect_scores']}</b>\n"
+        f"📈 متوسط أفضل نتيجة: <b>{average_percentage}٪</b>\n\n"
         "شكراً لمشاركتك!"
     )
     try:
@@ -1822,21 +1840,21 @@ def build_bot_app(webapp_url: str = ""):
             if not msg:
                 return
             if not quiz_info or not quiz_info["is_active"] or quiz_info["question_count"] < 1:
-                await msg.reply_text("هذا الكويز غير متاح حالياً.")
+                await msg.reply_text("هذا الاختبار غير متاح حالياً.")
                 return
             keyboard = InlineKeyboardMarkup([[
                 InlineKeyboardButton(
-                    "ابدأ الكويز 🚀",
+                    "ابدأ الاختبار 🚀",
                     callback_data=f"cq:start:{quiz_match.group(1)}",
                 )
             ]])
             await msg.reply_text(
-                f"🎯 <b>دعوة كويز جماعي</b>\n\n"
+                f"🎯 <b>دعوة إلى اختبار جماعي</b>\n\n"
                 f"<b>{html.escape(quiz_info['title'])}</b>\n"
                 f"عدد الأسئلة: <b>{quiz_info['question_count']}</b>\n\n"
-                "يظهر السؤال التالي بعد إجابتك. إذا انتهى المؤقت دون إجابة، يُسجل السؤال كتخطي وينتقل الكويز للسؤال التالي. "
-                "بدون مؤقت، يبقى السؤال مفتوحاً حتى تجيب أو ترسل /stop.\n"
-                "أرسل /stop في أي وقت لإنهاء الكويز؛ لن تصلك أسئلة أخرى بعد ذلك.\n\n"
+                "يظهر السؤال التالي بعد إجابتك. إذا انتهى الوقت دون إجابة، يُسجَّل السؤال ضمن الأسئلة التي لم تُجب عنها، ثم ينتقل الاختبار إلى السؤال التالي. "
+                "من دون مؤقت، يظل السؤال متاحاً حتى تجيب أو ترسل /stop.\n"
+                "أرسل /stop في أي وقت لإنهاء الاختبار؛ لن تصلك أسئلة أخرى بعد ذلك.\n\n"
                 "هل أنت مستعد؟",
                 parse_mode=ParseMode.HTML,
                 reply_markup=keyboard,
@@ -1854,17 +1872,18 @@ def build_bot_app(webapp_url: str = ""):
         if not profile:
             if get_owner_id() is None:
                 await update.message.reply_text(
-                    "لوحة البوت غير مهيأة بعد. على مالك النظام ضبط OWNER_ID في إعدادات التشغيل."
+                    "لم يكتمل إعداد البوت بعد. يُرجى من المالك ضبط OWNER_ID في إعدادات التشغيل."
                 )
             else:
-                await update.message.reply_text("عذراً، أنت لست مشرفاً في البوت.")
+                await update.message.reply_text("عذراً، لا تملك صلاحية استخدام لوحة الإدارة.")
             return
 
         url = webapp_url or _configured_base_url()
         keyboard = [[InlineKeyboardButton("فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))]]
         await update.message.reply_text(
-            f"أهلاً بك يا **{display_name}** ({profile['tag']}).\nاضغط على الزر أدناه لفتح لوحة التحكم.",
-            parse_mode="Markdown",
+            f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(profile['tag'])}).\n"
+            "اضغط على الزر أدناه لفتح لوحة الإدارة.",
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(keyboard),
         )
 
@@ -1884,7 +1903,7 @@ def build_bot_app(webapp_url: str = ""):
             if topic_id:
                 lines.append(f"رقم الموضوع (Topic ID): <code>{topic_id}</code>")
             else:
-                lines.append("رقم الموضوع (Topic ID): <i>لا يوجد موضوع (رسالة عامة)</i>")
+                lines.append("رقم الموضوع (Topic ID): <i>لا يوجد؛ هذه رسالة عامة</i>")
         else:
             lines.append(f"معرّف المحادثة (Chat ID): <code>{chat.id}</code>")
 
@@ -1912,34 +1931,34 @@ def build_bot_app(webapp_url: str = ""):
         try:
             job_id = int(parts[2])
         except ValueError:
-            await query.answer("معرّف عملية غير صالح", show_alert=False)
+            await query.answer("معرّف العملية غير صالح.", show_alert=False)
             return
 
         snap = await run_in_threadpool(_read_job_snapshot, job_id)
         if not snap:
-            await query.answer("العملية غير موجودة", show_alert=False)
+            await query.answer("عملية النشر غير موجودة.", show_alert=False)
             return
 
         caller_id = query.from_user.id if query.from_user else 0
         actor = await run_in_threadpool(get_actor_profile, caller_id)
         if not _can_control_publish_job(actor, snap, action):
-            await query.answer("لا تملك صلاحية التحكم في هذه العملية", show_alert=True)
+            await query.answer("لا تملك صلاحية التحكم في عملية النشر هذه.", show_alert=True)
             return
 
         if action == "pause" and snap["status"] in ("running", "queued"):
             _set_job_control(job_id, "paused")
             await run_in_threadpool(lambda: _update_job_status_only(job_id, "paused"))
-            await query.answer("تم إيقاف العملية مؤقتاً ⏸")
+            await query.answer("أُوقفت عملية النشر مؤقتاً. ⏸")
         elif action == "resume" and snap["status"] == "paused":
             _set_job_control(job_id, "running")
             await run_in_threadpool(lambda: _update_job_status_only(job_id, "running"))
-            await query.answer("تم استئناف الإرسال ▶️")
+            await query.answer("استؤنف النشر. ▶️")
         elif action == "cancel" and snap["status"] in ("running", "queued", "paused"):
             _set_job_control(job_id, "cancelled")
             await run_in_threadpool(lambda: _update_job_status_only(job_id, "cancelled"))
-            await query.answer("تم إلغاء العملية ⏹")
+            await query.answer("أُلغيت عملية النشر. ⏹")
         else:
-            await query.answer("تم التحديث 🔄")
+            await query.answer("تم تحديث الحالة. 🔄")
 
         fresh = await run_in_threadpool(_read_job_snapshot, job_id) or snap
         card_text, card_kb = _format_live_job_card(
@@ -1968,16 +1987,16 @@ def build_bot_app(webapp_url: str = ""):
             return
         token = query.data.split(":", 2)[-1]
         if not re.fullmatch(r"[A-Za-z0-9_-]{10,50}", token):
-            await query.answer("رابط الكويز غير صالح.", show_alert=True)
+            await query.answer("رابط الاختبار غير صالح.", show_alert=True)
             return
         if not query.message or query.message.chat.type != "private":
-            await query.answer("افتح رابط الكويز في محادثة خاصة مع البوت.", show_alert=True)
+            await query.answer("افتح رابط الاختبار في محادثة خاصة مع البوت.", show_alert=True)
             return
-        await query.answer("جارٍ تجهيز أول سؤال...")
+        await query.answer("جارٍ تجهيز السؤال الأول...")
         attempt = await run_in_threadpool(_create_collective_quiz_attempt, token, query.from_user)
         if not attempt:
             try:
-                await query.edit_message_text("هذا الكويز غير متاح حالياً أو تم إيقافه.")
+                await query.edit_message_text("هذا الاختبار غير متاح حالياً أو أُوقف استقبال المشاركين فيه.")
             except Exception:
                 logger.exception("Failed to update the quiz start message")
             return
@@ -1991,7 +2010,7 @@ def build_bot_app(webapp_url: str = ""):
                 logger.info("Previous participant poll was already closed")
         try:
             await query.edit_message_text(
-                "🚀 بدأ الكويز! أجب عن كل سؤال لتنتقل إلى التالي.\n"
+                "🚀 بدأ الاختبار! أجب عن كل سؤال للانتقال إلى السؤال التالي.\n"
                 "أرسل /stop في أي وقت لإنهاء المحاولة؛ لن تصلك أسئلة أخرى."
             )
         except Exception:
@@ -2009,12 +2028,12 @@ def build_bot_app(webapp_url: str = ""):
         if not msg or not user or not chat:
             return
         if chat.type != "private":
-            await msg.reply_text("أرسل /stop في محادثتك الخاصة مع البوت لإيقاف الكويز.")
+            await msg.reply_text("أرسل /stop في محادثتك الخاصة مع البوت لإيقاف الاختبار.")
             return
 
         stopped = await run_in_threadpool(_stop_latest_collective_quiz_attempt, user.id)
         if not stopped:
-            await msg.reply_text("لا توجد محاولة كويز جارية لإيقافها.")
+            await msg.reply_text("لا توجد محاولة اختبار جارية لإيقافها.")
             return
         if stopped["message_id"]:
             try:
@@ -2022,9 +2041,9 @@ def build_bot_app(webapp_url: str = ""):
             except Exception:
                 logger.exception("Could not close the current poll after /stop")
         await msg.reply_text(
-            f"تم إيقاف كويز «{stopped['quiz_title']}». لن تُرسل أسئلة أخرى. "
+            f"تم إيقاف اختبار «{stopped['quiz_title']}». لن تُرسل أسئلة أخرى. "
             "إذا ظل الاستطلاع ظاهراً، تجاهله. "
-            "يمكنك بدء محاولة جديدة من رابط الكويز."
+            "يمكنك بدء محاولة جديدة من رابط الاختبار."
         )
 
     async def collective_quiz_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2068,7 +2087,7 @@ def build_bot_app(webapp_url: str = ""):
         })
         actor = get_actor_profile(user.id, display_name)
         if not actor or (actor["role"] != "owner" and not actor["can_create_bank"]):
-            await update.message.reply_text("عذراً، لا تملك صلاحية استيراد بنوك أسئلة من PDF.")
+            await update.message.reply_text("عذراً، لا تملك صلاحية استيراد بنوك الأسئلة من ملفات PDF.")
             return
 
         tg_file = await doc.get_file()
@@ -2081,15 +2100,16 @@ def build_bot_app(webapp_url: str = ""):
             write_audit_log(
                 actor,
                 "import_pdf_bot",
-                f"استورد {parsed['total_extracted']} سؤال MCQ من PDF عبر البوت إلى «{saved['bank_name']}» (مراجعة: {parsed['needs_review_count']}، مقالي معزول: {parsed['essay_count']}).",
+                f"استورد {parsed['total_extracted']} سؤال اختيار من متعدد من ملف PDF عبر البوت إلى «{saved['bank_name']}» (يحتاج إلى مراجعة: {parsed['needs_review_count']}، وأسئلة مقالية معزولة: {parsed['essay_count']}).",
             )
             await update.message.reply_text(
-                f"تم حفظ {parsed['total_extracted']} سؤال MCQ في البنك «{saved['bank_name']}».\n"
-                f"المؤكدة تلقائياً: {parsed['verified_count']} | تحتاج مراجعة: {parsed['needs_review_count']}\n"
-                f"الأسئلة المقالية المعزولة: {parsed['essay_count']}"
+                f"تم حفظ {parsed['total_extracted']} سؤال اختيار من متعدد في بنك «{saved['bank_name']}».\n"
+                f"تم التحقق تلقائياً من: {parsed['verified_count']} | تحتاج إلى مراجعة: {parsed['needs_review_count']}\n"
+                f"الأسئلة المقالية التي عُزلت عن الاستيراد: {parsed['essay_count']}"
             )
-        except Exception as e:
-            await update.message.reply_text(f"تعذر استخراج الأسئلة: {e}")
+        except Exception:
+            logger.exception("Failed to import questions from a PDF sent to the bot")
+            await update.message.reply_text("تعذّر استخراج الأسئلة من الملف. تحقّق من سلامة ملف PDF ثم حاول مجدداً.")
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
@@ -2102,11 +2122,17 @@ def build_bot_app(webapp_url: str = ""):
     return application
 
 
-@app.get("/api/setup_webhook")
-@app.get("/setup_webhook")
-async def setup_webhook(request: Request):
-    init_db()
+@app.post("/api/setup_webhook")
+@app.post("/setup_webhook")
+async def setup_webhook(
+    request: Request,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    if actor.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="إعداد Webhook متاح للمالك فقط.")
     base_url = get_base_url(request)
+    init_db()
     webhook_url = f"{base_url}/api/webhook"
 
     bot_app = build_bot_app(base_url)
@@ -2117,15 +2143,16 @@ async def setup_webhook(request: Request):
             allowed_updates=Update.ALL_TYPES,
         )
         await bot_app.bot.set_my_commands([
-            BotCommand("start", "بدء البوت أو الكويز"),
-            BotCommand("stop", "إيقاف الكويز الجاري"),
+            BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
+            BotCommand("stop", "إيقاف الاختبار الجاري"),
             BotCommand("id", "عرض معرّف المحادثة"),
         ])
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
     return {
-        "status": "Webhook & Menu Button configured successfully.",
+        "status": "ok",
+        "message": "تم إعداد Webhook وقائمة أوامر البوت بنجاح.",
         "app_url": base_url,
         "webhook_url": webhook_url,
     }
@@ -2505,6 +2532,7 @@ async def export_questions_csv(
     bank = get_bank_record(req.bank_id)
     if not bank:
         raise HTTPException(status_code=404, detail="البنك غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
@@ -2596,6 +2624,7 @@ async def export_bank_pdf_pair(
     bank = get_bank_record(req.bank_id)
     if not bank:
         raise HTTPException(status_code=404, detail="البنك غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -3056,7 +3085,7 @@ def upload_pdf(
     write_audit_log(
         actor,
         "import_pdf",
-        f"استورد {parsed['total_extracted']} سؤال MCQ من PDF إلى بنك «{saved['bank_name']}» (مراجعة: {parsed['needs_review_count']}، مقالي معزول: {parsed['essay_count']}).",
+        f"استورد {parsed['total_extracted']} سؤال اختيار من متعدد من ملف PDF إلى بنك «{saved['bank_name']}» (يحتاج إلى مراجعة: {parsed['needs_review_count']}، وأسئلة مقالية معزولة: {parsed['essay_count']}).",
     )
     return {
         "status": "ok",
@@ -3189,13 +3218,13 @@ def upload_csv(
                 if len(raw_opts) < 2:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"خطأ في الصف {idx + 1} (سؤال MCQ: {q_text[:30]}...): أقل من خيارين.",
+                        detail=f"خطأ في الصف {idx + 1} (سؤال اختيار من متعدد: {q_text[:30]}...): يجب توفير خيارين على الأقل.",
                     )
                 c_idx = parse_correct_index(ans_val, raw_opts)
                 if c_idx is None:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"خطأ في الصف {idx + 1} (سؤال MCQ: {q_text[:30]}...): الإجابة الصحيحة «{ans_val}» غير مطابقة لأي خيار.",
+                        detail=f"خطأ في الصف {idx + 1} (سؤال اختيار من متعدد: {q_text[:30]}...): الإجابة الصحيحة «{ans_val}» لا تطابق أياً من الخيارات.",
                     )
                 rows_to_insert.append({
                     "question": q_text,
@@ -3284,7 +3313,7 @@ def upload_csv(
     write_audit_log(
         actor,
         "import_csv",
-        f"استورد {len(rows_to_insert)} عنصر من CSV (MCQ: {mcq_added}، مقالي: {written_added}، عناوين: {titles_added}) إلى بنك «{saved['bank_name']}».",
+        f"استورد {len(rows_to_insert)} عنصر من ملف CSV إلى بنك «{saved['bank_name']}» (اختيار من متعدد: {mcq_added}، مقالي: {written_added}، عناوين: {titles_added}).",
     )
     return {
         "status": "ok",
@@ -3299,7 +3328,11 @@ def upload_csv(
 @app.get("/api/banks/{bank_id}/questions")
 @app.get("/banks/{bank_id}/questions")
 def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
-    verify_actor(x_telegram_init_data)
+    actor = verify_actor(x_telegram_init_data)
+    bank = get_bank_record(bank_id)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+    require_bank_edit_access(actor, bank)
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
@@ -3332,12 +3365,15 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
     return result
 
 
-def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+def _collective_question_snapshots(
+    req: CollectiveQuizSaveReq,
+    actor: Dict[str, Any],
+) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
     title = (req.title or "").strip()
     if not title or len(title) > 120:
-        raise HTTPException(status_code=400, detail="اكتب عنواناً للكويز لا يتجاوز 120 حرفاً.")
+        raise HTTPException(status_code=400, detail="أدخل عنواناً للاختبار لا يتجاوز 120 حرفاً.")
     if not req.question_ids or len(req.question_ids) > 200:
-        raise HTTPException(status_code=400, detail="اختر من سؤال واحد إلى 200 سؤال للكويز.")
+        raise HTTPException(status_code=400, detail="اختر من سؤال واحد إلى 200 سؤال للاختبار.")
     if len(set(req.question_ids)) != len(req.question_ids):
         raise HTTPException(status_code=400, detail="قائمة الأسئلة تحتوي على عناصر مكررة.")
     if req.delay_sec not in (0, 1, 2, 3, 5):
@@ -3348,6 +3384,7 @@ def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str
     bank = get_bank_record(req.bank_id)
     if not bank:
         raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
@@ -3367,7 +3404,7 @@ def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str
         row = row_by_id[question_id]
         question_type = (row[9] or "mcq").strip().lower()
         if question_type not in ("mcq", "written"):
-            raise HTTPException(status_code=400, detail="الكويز الجماعي يقبل أسئلة MCQ ومقالية فقط.")
+            raise HTTPException(status_code=400, detail="يقبل الاختبار الجماعي أسئلة الاختيار من متعدد والأسئلة المقالية فقط.")
         options = unpack_row_options((row[2], row[3], row[4], row[5], row[6])) if question_type == "mcq" else [
             "Yes, I solved it correctly",
             "No, I did not solve it",
@@ -3435,7 +3472,7 @@ async def _telegram_bot_username() -> str:
 @app.get("/api/collective_quizzes")
 def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الاختبارات الجماعية.")
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
@@ -3474,7 +3511,7 @@ def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
 @app.get("/api/collective_quizzes/{quiz_id}")
 def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الاختبارات الجماعية.")
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
@@ -3485,7 +3522,7 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
             )
             quiz = c.fetchone()
             if not quiz:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
             c.execute(
                 "SELECT source_question_id FROM collective_quiz_questions WHERE quiz_id = %s ORDER BY position",
                 (quiz_id,),
@@ -3510,18 +3547,18 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
 @app.get("/api/collective_quizzes/{quiz_id}/participants")
 def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية عرض إحصاءات الكويزات الجماعية.")
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية عرض إحصاءات الاختبارات الجماعية.")
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute("SELECT track_responses FROM collective_quizzes WHERE id = %s", (quiz_id,))
             quiz_row = c.fetchone()
             if not quiz_row:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
             track_responses = bool(quiz_row[0])
             c.execute("SELECT COUNT(*) FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
             question_row = c.fetchone()
             if not question_row or question_row[0] == 0:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
             total_questions = question_row[0]
             c.execute(
                 """WITH ranked AS (
@@ -3653,8 +3690,8 @@ async def create_collective_quiz(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إنشاء كويزات جماعية.")
-    bank, snapshots = _collective_question_snapshots(req)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إنشاء اختبارات جماعية.")
+    bank, snapshots = _collective_question_snapshots(req, actor)
     username = await _telegram_bot_username()
     token = secrets.token_urlsafe(20)
     share_url = f"https://t.me/{username}?start=cq_{token}"
@@ -3674,7 +3711,7 @@ async def create_collective_quiz(
             quiz_id = c.fetchone()[0]
             _insert_collective_quiz_questions(c, quiz_id, snapshots)
         conn.commit()
-    write_audit_log(actor, "create_collective_quiz", f"أنشأ كويزاً جماعياً «{req.title.strip()}» من {len(snapshots)} سؤال.")
+    write_audit_log(actor, "create_collective_quiz", f"أنشأ اختباراً جماعياً «{req.title.strip()}» من {len(snapshots)} سؤال.")
     return {"id": quiz_id, "share_url": share_url}
 
 
@@ -3685,14 +3722,14 @@ def update_collective_quiz(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية تعديل الكويزات الجماعية.")
-    bank, snapshots = _collective_question_snapshots(req)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية تعديل الاختبارات الجماعية.")
+    bank, snapshots = _collective_question_snapshots(req, actor)
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT title FROM collective_quizzes WHERE id = %s FOR UPDATE", (quiz_id,))
             existing = c.fetchone()
             if not existing:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
             c.execute(
                 """UPDATE collective_quizzes SET title = %s, bank_id = %s, bank_name = %s,
                        delay_sec = %s, question_timer = %s, shuffle_questions = %s,
@@ -3706,23 +3743,23 @@ def update_collective_quiz(
             c.execute("DELETE FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
             _insert_collective_quiz_questions(c, quiz_id, snapshots)
         conn.commit()
-    write_audit_log(actor, "update_collective_quiz", f"عدّل الكويز الجماعي «{existing[0]}» إلى «{req.title.strip()}».")
+    write_audit_log(actor, "update_collective_quiz", f"عدّل الاختبار الجماعي «{existing[0]}» إلى «{req.title.strip()}».")
     return {"status": "ok"}
 
 
 @app.delete("/api/collective_quizzes/{quiz_id}")
 def delete_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية حذف الكويزات الجماعية.")
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية حذف الاختبارات الجماعية.")
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT title FROM collective_quizzes WHERE id = %s", (quiz_id,))
             row = c.fetchone()
             if not row:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
             c.execute("DELETE FROM collective_quizzes WHERE id = %s", (quiz_id,))
         conn.commit()
-    write_audit_log(actor, "delete_collective_quiz", f"حذف الكويز الجماعي «{row[0]}» وجميع محاولاته.")
+    write_audit_log(actor, "delete_collective_quiz", f"حذف الاختبار الجماعي «{row[0]}» وجميع محاولاته.")
     return {"status": "ok"}
 
 
@@ -3733,7 +3770,7 @@ def set_collective_quiz_status(
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الاختبارات الجماعية.")
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
@@ -3743,10 +3780,10 @@ def set_collective_quiz_status(
             )
             row = c.fetchone()
             if not row:
-                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+                raise HTTPException(status_code=404, detail="الاختبار الجماعي غير موجود.")
         conn.commit()
     status_text = "فعّل" if req.is_active else "أوقف"
-    write_audit_log(actor, "toggle_collective_quiz", f"{status_text} الكويز الجماعي «{row[0]}».")
+    write_audit_log(actor, "toggle_collective_quiz", f"{status_text} الاختبار الجماعي «{row[0]}».")
     return {"status": "ok"}
 
 
@@ -3826,8 +3863,9 @@ def update_question(q_id: int, req: QuestionUpdate, x_telegram_init_data: str = 
     if not row:
         raise HTTPException(status_code=404, detail="العنصر غير موجود.")
     bank = get_bank_record(row[0])
-    if bank:
-        require_bank_edit_access(actor, bank)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك السؤال غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     q_type = (req.q_type or "mcq").strip().lower()
     if q_type not in ("mcq", "written", "title"):
@@ -3897,11 +3935,12 @@ def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
         raise HTTPException(status_code=404, detail="السؤال غير موجود.")
 
     src_bank = get_bank_record(row[0])
+    if not src_bank:
+        raise HTTPException(status_code=404, detail="بنك السؤال المصدر غير موجود.")
     dst_bank = get_bank_record(req.target_bank_id)
     if not dst_bank:
         raise HTTPException(status_code=404, detail="البنك الهدف غير موجود.")
-    if src_bank:
-        require_bank_edit_access(actor, src_bank)
+    require_bank_edit_access(actor, src_bank)
     require_bank_edit_access(actor, dst_bank)
 
     with PooledConn() as conn:
@@ -3934,9 +3973,12 @@ def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
         raise HTTPException(status_code=404, detail="السؤال غير موجود.")
 
     src_bank = get_bank_record(row[0])
+    if not src_bank:
+        raise HTTPException(status_code=404, detail="بنك السؤال المصدر غير موجود.")
     dst_bank = get_bank_record(req.target_bank_id)
     if not dst_bank:
         raise HTTPException(status_code=404, detail="البنك الهدف غير موجود.")
+    require_bank_edit_access(actor, src_bank)
     require_bank_edit_access(actor, dst_bank)
 
     opts_json_str = json.dumps(unpack_row_options((row[2], row[3], row[4], row[5], row[6])), ensure_ascii=False)
@@ -3970,8 +4012,9 @@ def delete_question(q_id: int, x_telegram_init_data: str = Header(default="")):
     if not row:
         raise HTTPException(status_code=404, detail="السؤال غير موجود.")
     bank = get_bank_record(row[0])
-    if bank:
-        require_bank_edit_access(actor, bank)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك السؤال غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -3985,12 +4028,26 @@ def delete_question(q_id: int, x_telegram_init_data: str = Header(default="")):
 @app.get("/api/communities")
 @app.get("/communities")
 def get_communities(x_telegram_init_data: str = Header(default="")):
-    verify_actor(x_telegram_init_data)
+    actor = verify_actor(x_telegram_init_data)
+    can_manage_destinations = (
+        actor.get("role") == "owner" or actor.get("can_manage_destinations", False)
+    )
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute("SELECT id, title, chat_id, topic_id FROM communities ORDER BY id DESC")
             rows = c.fetchall()
-    return [{"id": r[0], "title": r[1], "chat_id": r[2], "topic_id": r[3]} for r in rows]
+    return [
+        {
+            "id": row[0],
+            "title": row[1],
+            **(
+                {"chat_id": row[2], "topic_id": row[3]}
+                if can_manage_destinations
+                else {}
+            ),
+        }
+        for row in rows
+    ]
 
 
 @app.post("/api/communities")
@@ -4131,11 +4188,11 @@ def list_templates(x_telegram_init_data: str = Header(default="")):
 @app.post("/templates")
 def create_template(req: TemplateUpsertReq, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية حفظ وإدارة التيمبلتس.")
+    require_perm(actor, "can_publish", "لا تملك صلاحية حفظ القوالب وإدارتها.")
 
     name = (req.name or "").strip()
     if not name:
-        raise HTTPException(status_code=400, detail="يرجى إدخال اسم التيمبلت.")
+        raise HTTPException(status_code=400, detail="يرجى إدخال اسم القالب.")
     if not (req.body_html or "").strip() and not req.buttons:
         raise HTTPException(status_code=400, detail="يرجى إدخال نص الرسالة أو إضافة زر رابط واحد على الأقل.")
 
@@ -4161,7 +4218,7 @@ def create_template(req: TemplateUpsertReq, x_telegram_init_data: str = Header(d
             tpl_id = c.fetchone()[0]
         conn.commit()
 
-    write_audit_log(actor, "create_template", f"حفظ تيمبلت النشر «{name}».")
+    write_audit_log(actor, "create_template", f"حفظ قالب النشر «{name}».")
     return {"status": "ok", "id": tpl_id, "name": name}
 
 
@@ -4169,18 +4226,18 @@ def create_template(req: TemplateUpsertReq, x_telegram_init_data: str = Header(d
 @app.put("/templates/{tpl_id}")
 def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية تعديل التيمبلتس.")
+    require_perm(actor, "can_publish", "لا تملك صلاحية تعديل القوالب.")
 
     name = (req.name or "").strip()
     if not name:
-        raise HTTPException(status_code=400, detail="يرجى إدخال اسم التيمبلت.")
+        raise HTTPException(status_code=400, detail="يرجى إدخال اسم القالب.")
     clean_btns = _normalize_buttons_payload(req.buttons)
 
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT id FROM message_templates WHERE id = %s", (tpl_id,))
             if not c.fetchone():
-                raise HTTPException(status_code=404, detail="التيمبلت غير موجود.")
+                raise HTTPException(status_code=404, detail="القالب غير موجود.")
             c.execute(
                 """UPDATE message_templates
                    SET name = %s, category = %s, body_html = %s, buttons_json = %s::jsonb,
@@ -4197,7 +4254,7 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
             )
         conn.commit()
 
-    write_audit_log(actor, "update_template", f"حدّث تيمبلت النشر «{name}».")
+    write_audit_log(actor, "update_template", f"حدّث قالب النشر «{name}».")
     return {"status": "ok", "id": tpl_id}
 
 
@@ -4205,18 +4262,18 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
 @app.delete("/templates/{tpl_id}")
 def delete_template(tpl_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_delete", "لا تملك صلاحية حذف التيمبلتس.")
+    require_perm(actor, "can_delete", "لا تملك صلاحية حذف القوالب.")
 
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT name FROM message_templates WHERE id = %s", (tpl_id,))
             row = c.fetchone()
             if not row:
-                raise HTTPException(status_code=404, detail="التيمبلت غير موجود.")
+                raise HTTPException(status_code=404, detail="القالب غير موجود.")
             c.execute("DELETE FROM message_templates WHERE id = %s", (tpl_id,))
         conn.commit()
 
-    write_audit_log(actor, "delete_template", f"حذف تيمبلت النشر «{row[0]}».")
+    write_audit_log(actor, "delete_template", f"حذف قالب النشر «{row[0]}».")
     return {"status": "ok"}
 
 
@@ -4287,7 +4344,7 @@ async def broadcast_message(req: BroadcastSendReq, x_telegram_init_data: str = H
             except Exception:
                 pinned_ok = False
 
-    tpl_note = f" (عبر تيمبلت: {req.template_name})" if req.template_name else ""
+    tpl_note = f" (باستخدام قالب: {req.template_name})" if req.template_name else ""
     pin_note = " • مثبتة" if pinned_ok else ""
     write_audit_log(
         actor,
@@ -4313,10 +4370,13 @@ def _load_publish_job_rows(job_id: int, q_ids: List[int]):
         with conn.cursor() as c:
             c.execute("UPDATE publish_jobs SET status = 'running' WHERE id = %s", (job_id,))
             c.execute(
-                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
-                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                   FROM questions WHERE id = ANY(%s)""",
-                (q_ids,),
+                """SELECT q.id, q.question, q.opt1, q.opt2, q.opt3, q.opt4, q.options_json,
+                          q.correct_idx, q.explanation, COALESCE(q.q_type, 'mcq'),
+                          COALESCE(q.category, ''), COALESCE(q.written_answer, '')
+                   FROM questions q
+                   WHERE q.id = ANY(%s)
+                     AND q.bank_id = (SELECT bank_id FROM publish_jobs WHERE id = %s)""",
+                (q_ids, job_id),
             )
             q_map = {r[0]: r for r in c.fetchall()}
         conn.commit()
@@ -4685,6 +4745,14 @@ async def publish_batch(
     q_ids = list(req.question_ids or [])
     if not q_ids:
         raise HTTPException(status_code=400, detail="لم يتم تحديد أي سؤال للإرسال.")
+    if req.bank_id is None:
+        raise HTTPException(status_code=400, detail="اختر بنك الأسئلة المرتبط بالأسئلة المحددة.")
+    if len(set(q_ids)) != len(q_ids):
+        raise HTTPException(status_code=400, detail="قائمة الأسئلة المحددة تحتوي على عناصر مكررة.")
+    bank = get_bank_record(req.bank_id)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+    require_bank_edit_access(actor, bank)
 
     if req.track_responses and req.target_type == "saved_comm":
         if not req.comm_id:
@@ -4712,8 +4780,17 @@ async def publish_batch(
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT id, COALESCE(q_type, 'mcq') FROM questions WHERE id = ANY(%s)", (q_ids,))
+            c.execute(
+                """SELECT id, COALESCE(q_type, 'mcq')
+                   FROM questions WHERE bank_id = %s AND id = ANY(%s)""",
+                (req.bank_id, q_ids),
+            )
             type_map = {r[0]: (r[1] or "mcq").lower() for r in c.fetchall()}
+            if len(type_map) != len(q_ids):
+                raise HTTPException(
+                    status_code=400,
+                    detail="بعض الأسئلة المحددة غير موجودة في البنك المختار.",
+                )
             if req.target_type == "saved_comm":
                 if not req.comm_id:
                     raise HTTPException(status_code=400, detail="يرجى اختيار وجهة محفوظة.")
@@ -4985,7 +5062,10 @@ async def retry_failed_questions(
                 target_chat = actor["user_id"]
                 target_label = "المحادثة الخاصة"
 
-            c.execute("SELECT id FROM questions WHERE id = ANY(%s)", (failed_ids,))
+            c.execute(
+                "SELECT id FROM questions WHERE bank_id = %s AND id = ANY(%s)",
+                (row[2], failed_ids),
+            )
             existing_set = {x[0] for x in c.fetchall()}
             valid_failed_ids = [qid for qid in failed_ids if qid in existing_set]
             if not valid_failed_ids:
@@ -5243,8 +5323,6 @@ def clear_logs(x_telegram_init_data: str = Header(default="")):
 
 @app.api_route("/{full_path:path}", methods=["GET", "POST"])
 async def catch_all(full_path: str, request: Request):
-    if "setup_webhook" in full_path:
-        return await setup_webhook(request)
     if "webhook" in full_path and request.method == "POST":
         return await telegram_webhook(request)
     raise HTTPException(status_code=404, detail=f"المسار غير موجود: /{full_path}")

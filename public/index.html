@@ -536,10 +536,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:4px;">
         <select id="filterQType" onchange="renderQuestions()" style="margin-bottom:8px;">
-          <option value="all">كل الأنواع (MCQ + Written + عناوين)</option>
-          <option value="mcq">MCQ فقط</option>
-          <option value="written">Written (مقالي) فقط</option>
-          <option value="title">العناوين (Titles) فقط</option>
+          <option value="all">جميع الأنواع</option>
+          <option value="mcq">أسئلة الاختيار من متعدد</option>
+          <option value="written">الأسئلة المقالية</option>
+          <option value="title">العناوين والفواصل</option>
         </select>
         <select id="filterQCategory" onchange="renderQuestions()" style="margin-bottom:8px;">
           <option value="all">كل التصنيفات</option>
@@ -578,13 +578,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div class="card">
         <h3><svg class="ico"><use href="#i-upload"/></svg> استيراد بنك أسئلة من CSV</h3>
         <div class="hint-box">
-          يدعم تلقائياً ملفات الـ CSV المنظمة التي تحتوي على <b>الأسئلة الـ MCQ</b> و<b>الأسئلة المقالية (Written)</b> و<b>صفوف العناوين (Title)</b> و<b>التصنيفات (Med65 / Final / GD...)</b>.
+          يدعم ملفات CSV المنظمة التي تحتوي على <b>أسئلة الاختيار من متعدد</b> و<b>الأسئلة المقالية</b> و<b>العناوين</b> و<b>التصنيفات</b>.
         </div>
         <label>اسم البنك الجديد:</label>
         <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" />
         <label>بنية الأعمدة في الملف (Structure):</label>
         <select id="csvStructure">
-          <option value="auto">تلقائي (يدعم MCQ + Written + Title + التصنيف)</option>
+          <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
           <option value="q_opts_expl_ans">السؤال + الخيارات + الشرح + الإجابة</option>
           <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
         </select>
@@ -618,12 +618,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     <div id="tab-broadcast" class="tab">
       <div class="card">
-        <h3><svg class="ico"><use href="#i-layers"/></svg> مكتبة التيمبلتس الجاهزة</h3>
+        <h3><svg class="ico"><use href="#i-layers"/></svg> مكتبة القوالب</h3>
         <div style="display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; margin-bottom:10px;">
           <div>
-            <label>اختيار تيمبلت محفوظ:</label>
+            <label>اختيار قالب محفوظ:</label>
             <select id="tplSelect" onchange="onTemplateSelected()">
-              <option value="">-- رسالة حرة (بدون تيمبلت) --</option>
+              <option value="">رسالة جديدة (من دون قالب)</option>
             </select>
           </div>
           <button type="button" class="btn btn-sm btn-outline" style="margin-bottom:11px;" onclick="clearBroadcastDraft()">
@@ -633,7 +633,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:8px;">
           <div>
-            <label>اسم التيمبلت:</label>
+            <label>اسم القالب:</label>
             <input type="text" id="tplNameInput" placeholder="مثال: إعلان محاضرة / روابط المراجعة" />
           </div>
           <div>
@@ -644,7 +644,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         <div class="row-actions" style="margin-top:4px;">
           <button type="button" class="btn btn-sm btn-success" onclick="saveAsNewTemplate()">
-            <svg class="ico ico-sm"><use href="#i-save"/></svg> حفظ كتيمبلت جديد
+            <svg class="ico ico-sm"><use href="#i-save"/></svg> حفظ كقالب جديد
           </button>
           <button type="button" class="btn btn-sm btn-primary-glass" id="btnUpdateTemplate" disabled onclick="updateSelectedTemplate()">
             <svg class="ico ico-sm"><use href="#i-edit"/></svg> حفظ التعديل
@@ -682,7 +682,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       </div>
 
       <div class="card">
-        <h3><svg class="ico"><use href="#i-eye"/></svg> المعاينة المباشرة (Live Preview)</h3>
+        <h3><svg class="ico"><use href="#i-eye"/></svg> معاينة مباشرة</h3>
         <div class="tg-preview-frame">
           <div class="tg-preview-label">
             <span>معاينة شكل الرسالة والأزرار في تيليجرام</span>
@@ -844,13 +844,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     <div id="tab-collective-quizzes" class="tab">
       <div class="card">
-        <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي</h3>
+        <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي</h3>
         <div class="hint-box">
-          أنشئ رابطاً خاصاً بالكويز وشاركه؛ كل مشارك يبدأه في محادثته الخاصة مع البوت. يظهر السؤال التالي بعد الإجابة. أرسل /stop لإنهاء الكويز، ولن تصلك أسئلة أخرى.
+          أنشئ رابطاً خاصاً بالاختبار وشاركه؛ يبدأ كل مشارك المحاولة في محادثته الخاصة مع البوت. يظهر السؤال التالي بعد الإجابة. أرسل /stop لإنهاء الاختبار، ولن تصلك أسئلة أخرى.
           بدون مؤقت، يظل السؤال مفتوحاً حتى الإجابة أو إرسال /stop.
         </div>
         <input type="hidden" id="cqEditId" />
-        <label>اسم الكويز:</label>
+        <label>عنوان الاختبار:</label>
         <input type="text" id="cqTitle" maxlength="120" placeholder="مثال: مراجعة الجهاز التنفسي" />
         <label>بنك الأسئلة:</label>
         <select id="cqBankSelect" onchange="loadCollectiveQuestionOptions()"></select>
@@ -865,14 +865,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <div id="cqQuestionsList" class="select-list"></div>
         <div class="hint-box">
-          في الأسئلة المقالية، تقييم «صحيح / خطأ» ذاتي. عند ضبط مؤقت، عدم الإجابة حتى انتهائه تُسجل كتخطي وينتقل الكويز للسؤال التالي.
+          في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
           بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
         </div>
         <div class="switch-row">
           <div>
             <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
             <small style="display:block; color:var(--hint); font-size:0.75rem;">
-              الكويز يُحل في محادثة خاصة منفصلة لكل مشارك؛ لا تظهر إجاباته للمشاركين الآخرين. عند التعطيل، تبقى الإحصاءات الإجمالية فقط.
+              يخوض كل مشارك الاختبار في محادثة خاصة منفصلة؛ لا تظهر إجاباته للمشاركين الآخرين. عند تعطيل هذا الخيار، تُعرض الإحصاءات الإجمالية فقط.
             </small>
           </div>
           <input type="checkbox" id="cqTrackResponses" />
@@ -900,13 +900,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="switch-row"><span>خلط خيارات الإجابة لكل مشارك</span><input type="checkbox" id="cqShuffleOptions" /></div>
         <div class="switch-row"><span>السماح بمشاركات جديدة عبر الرابط</span><input type="checkbox" id="cqIsActive" checked /></div>
         <div style="display:flex; gap:8px; margin-top:10px;">
-          <button class="btn btn-primary-glass" id="cqSaveBtn" onclick="saveCollectiveQuiz()">إنشاء الكويز والرابط</button>
+          <button class="btn btn-primary-glass" id="cqSaveBtn" onclick="saveCollectiveQuiz()">إنشاء الاختبار والرابط</button>
           <button class="btn btn-outline" id="cqCancelEditBtn" style="display:none;" onclick="resetCollectiveQuizForm()">إلغاء التعديل</button>
         </div>
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <h3 style="margin:0;"><svg class="ico"><use href="#i-link"/></svg> الكويزات وروابط المشاركة</h3>
+          <h3 style="margin:0;"><svg class="ico"><use href="#i-link"/></svg> الاختبارات وروابط المشاركة</h3>
           <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizzes()">تحديث</button>
         </div>
       </div>
@@ -934,7 +934,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div class="switch-row" id="permManageAdminsRow"><span>إدارة المشرفين</span><input type="checkbox" id="permManageAdmins" /></div>
           <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات</span><input type="checkbox" id="permViewDiagnostics" /></div>
           <div class="switch-row" id="permManageDestinationsRow"><span>إدارة الوجهات المحفوظة</span><input type="checkbox" id="permManageDestinations" /></div>
-          <div class="switch-row" id="permManageCollectiveQuizzesRow"><span>إدارة الكويزات الجماعية ونتائجها</span><input type="checkbox" id="permManageCollectiveQuizzes" /></div>
+          <div class="switch-row" id="permManageCollectiveQuizzesRow"><span>إدارة الاختبارات الجماعية ونتائجها</span><input type="checkbox" id="permManageCollectiveQuizzes" /></div>
         </div>
         <div id="adminPermissionsOwnerHint" class="hint-box" style="display:none;">
           تعديل الصلاحيات متاح للمالك فقط. يمكن للمشرف المخوّل تعديل الاسم والوسم.
@@ -955,6 +955,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           </div>
           <button class="btn btn-primary-glass" id="runDiagnosticsBtn" onclick="loadSystemDiagnostics(true)">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص
+          </button>
+          <button class="btn btn-outline" id="setupWebhookBtn" style="display:none;" onclick="setupTelegramWebhook()">
+            إعداد اتصال تيليجرام
           </button>
         </div>
         <div id="diagnosticSystemInfo" style="margin-top:14px;"></div>
@@ -1004,7 +1007,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
       </div>
       <div class="nav-item" data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
-        <svg class="ico"><use href="#i-layers"/></svg><span>كويز جماعي</span>
+        <svg class="ico"><use href="#i-layers"/></svg><span>اختبار جماعي</span>
       </div>
       <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
@@ -1025,9 +1028,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       <label>نوع العنصر:</label>
       <select id="qTypeInput" onchange="toggleQuestionModalFields()">
-        <option value="mcq">سؤال اختيار من متعدد (MCQ)</option>
-        <option value="written">سؤال مقالي (Written)</option>
-        <option value="title">عنوان محاضرة / فاصل (Title)</option>
+        <option value="mcq">سؤال اختيار من متعدد</option>
+        <option value="written">سؤال مقالي</option>
+        <option value="title">عنوان محاضرة أو فاصل</option>
       </select>
 
       <div id="qCategoryBox">
@@ -1099,7 +1102,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <h3 id="appendCsvModalTitle" style="margin-top:0;">دمج ملف CSV داخل البنك</h3>
       <label>بنية الأعمدة في الملف:</label>
       <select id="appendCsvStructure">
-        <option value="auto">تلقائي (يدعم MCQ + Written + Title + التصنيف)</option>
+        <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
         <option value="q_opts_expl_ans">السؤال + الخيارات + الشرح + الإجابة</option>
         <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
       </select>
@@ -1183,7 +1186,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <div id="pdfIndexBody">
           <label>عنوان الفهرس:</label>
-          <input type="text" id="pdfIndexTitle" value="فهرس المحاضرات (Index)" style="margin-bottom:4px;" />
+          <input type="text" id="pdfIndexTitle" value="فهرس المحاضرات" style="margin-bottom:4px;" />
           <small style="color:var(--hint); font-size:0.75rem; display:block;">يُولّد تلقائياً بروابط داخلية (Hyperlinks) تنتقل مباشرة لصفحة كل محاضرة.</small>
         </div>
       </div>
@@ -1194,9 +1197,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         <label>نوع الأسئلة المراد تصديرها:</label>
         <select id="pdfQuestionTypeFilter" onchange="applyPdfStudioFilters()">
-          <option value="all" selected>الكل (MCQ + Written)</option>
-          <option value="mcq">أسئلة الاختيار من متعدد (MCQ) فقط</option>
-          <option value="written">الأسئلة المقالية (Written) فقط</option>
+          <option value="all" selected>جميع الأسئلة</option>
+          <option value="mcq">أسئلة الاختيار من متعدد فقط</option>
+          <option value="written">الأسئلة المقالية فقط</option>
         </select>
 
         <div id="pdfCategoryFilterSection" style="display:none; margin-bottom:8px;">
@@ -1215,7 +1218,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <input type="checkbox" id="pdfShowCategory" checked />
         </div>
         <div class="switch-row">
-          <span>إظهار فواصل وعناوين المحاضرات (Titles)</span>
+          <span>إظهار فواصل وعناوين المحاضرات</span>
           <input type="checkbox" id="pdfIncludeTitles" checked onchange="applyPdfStudioFilters(); document.getElementById('pdfSecStyleBox').style.display = this.checked ? 'block' : 'none';" />
         </div>
         <div class="switch-row">
@@ -1234,7 +1237,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
       <!-- Section 4: Lecture Title (Section Divider) Styling -->
       <div class="card" id="pdfSecStyleBox" style="padding:12px; margin-bottom:10px;">
-        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">4. تنسيق عناوين المحاضرات (Titles)</strong>
+        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">4. تنسيق عناوين المحاضرات</strong>
         <div class="color-grid" style="margin-bottom:8px;">
           <div class="color-chip"><span>خلفية العنوان</span><input type="color" id="colSecBg" value="#eaf2fe" /></div>
           <div class="color-chip"><span>لون خط العنوان</span><input type="color" id="colSecText" value="#1e3a8a" /></div>
@@ -1589,7 +1592,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     function questionTypeBadgeHtml(type) {
       const normalizedType = (type || "mcq").toLowerCase();
-      const label = normalizedType === "written" ? "Written" : normalizedType === "title" ? "Title" : "MCQ";
+      const label = normalizedType === "written" ? "مقالي" : normalizedType === "title" ? "عنوان" : "اختيار من متعدد";
       const badgeType = normalizedType === "written" || normalizedType === "title" ? normalizedType : "mcq";
       return `<span class="question-type-badge question-type-${badgeType}">${label}</span>`;
     }
@@ -1730,6 +1733,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("permManageCollectiveQuizzesRow").style.display = isOwner ? "flex" : "none";
       if (isOwner) {
         document.getElementById("btnClearLogs").style.display = "inline-flex";
+        document.getElementById("setupWebhookBtn").style.display = "inline-flex";
       }
     }
 
@@ -1896,7 +1900,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
       if (tabName === "collective-quizzes" &&
           (!currentActor || (currentActor.role !== "owner" && !currentActor.can_manage_collective_quizzes))) {
-        showToast("لا تملك صلاحية إدارة الكويزات الجماعية.");
+        showToast("لا تملك صلاحية إدارة الاختبارات الجماعية.");
         return;
       }
       document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
@@ -1937,8 +1941,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const selFrag = [];
       banksCache.forEach(b => {
         const subMeta = [];
-        if (b.mcq_count) subMeta.push(`MCQ: ${b.mcq_count}`);
-        if (b.written_count) subMeta.push(`Written: ${b.written_count}`);
+        if (b.mcq_count) subMeta.push(`اختيار من متعدد: ${b.mcq_count}`);
+        if (b.written_count) subMeta.push(`مقالي: ${b.written_count}`);
         if (b.title_count) subMeta.push(`عناوين: ${b.title_count}`);
         const subLine = subMeta.length ? ` • ${subMeta.join(" | ")}` : "";
 
@@ -2049,7 +2053,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         return `
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-              <span class="badge-written">Written • سؤال مقالي</span>
+              <span class="badge-written">سؤال مقالي</span>
               ${catBadge}
             </div>
             <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
@@ -2329,7 +2333,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       btn.disabled = true; btn.textContent = "جاري الدمج...";
       try {
         const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم دمج ${res.added} عنصر (MCQ: ${res.mcq_added || 0}، مقالي: ${res.written_added || 0}، عناوين: ${res.titles_added || 0}).`);
+        showToast(`تم دمج ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
         closeModal("appendCsvModal");
         await loadBanks();
         if (currentBankId === appendTargetBankId && document.getElementById("tab-questions").classList.contains("active")) {
@@ -2679,7 +2683,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         show_category: document.getElementById("pdfShowCategory").checked,
         include_titles: document.getElementById("pdfIncludeTitles").checked,
         show_index: document.getElementById("pdfShowIndex").checked,
-        index_title: document.getElementById("pdfIndexTitle").value.trim() || "فهرس المحاضرات (Index)",
+        index_title: document.getElementById("pdfIndexTitle").value.trim() || "فهرس المحاضرات",
         cover_enabled: document.getElementById("pdfCoverEnabled").checked,
         cover_title: document.getElementById("pdfCoverTitle").value.trim() || pdfStudioBankName,
         cover_subtitle: document.getElementById("pdfCoverSubtitle").value.trim(),
@@ -2770,7 +2774,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       btn.disabled = true; btn.textContent = "جاري الاستيراد...";
       try {
         const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر (MCQ: ${res.mcq_added || 0}، مقالي: ${res.written_added || 0}، عناوين: ${res.titles_added || 0}).`);
+        showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
         document.getElementById("csvBankName").value = "";
         fileInput.value = "";
         await loadBanks();
@@ -2795,7 +2799,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div>
                 <strong>${escHtml(c.title)}</strong>
-                <div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${c.topic_id}` : ""}</div>
+                ${canManageDestinations ? `<div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${c.topic_id}` : ""}</div>` : ""}
               </div>
             </div>
             <div class="row-actions">
@@ -2959,7 +2963,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       templatesCache = await api("/api/templates");
       const sel = document.getElementById("tplSelect");
       const curVal = sel.value;
-      sel.innerHTML = `<option value="">-- رسالة حرة (بدون تيمبلت) --</option>`;
+      sel.innerHTML = `<option value="">رسالة جديدة (من دون قالب)</option>`;
       templatesCache.forEach(t => {
         sel.innerHTML += `<option value="${t.id}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`;
       });
@@ -2997,7 +3001,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function saveAsNewTemplate() {
       const name = document.getElementById("tplNameInput").value.trim();
-      if (!name) return showToast("يرجى إدخال اسم التيمبلت.");
+      if (!name) return showToast("يرجى إدخال اسم القالب.");
       try {
         const res = await api("/api/templates", {
           method: "POST",
@@ -3012,7 +3016,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         await loadTemplates();
         document.getElementById("tplSelect").value = res.id;
         onTemplateSelected();
-        showToast("تم حفظ التيمبلت بنجاح.");
+        showToast("تم حفظ القالب بنجاح.");
       } catch (e) { showToast(e.message); }
     }
 
@@ -3031,13 +3035,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           })
         });
         await loadTemplates();
-        showToast("تم تحديث التيمبلت.");
+        showToast("تم تحديث القالب.");
       } catch (e) { showToast(e.message); }
     }
 
     async function deleteSelectedTemplate() {
       const id = parseInt(document.getElementById("tplSelect").value);
-      if (!id || !confirm("حذف هذا التيمبلت؟")) return;
+      if (!id || !confirm("هل تريد حذف هذا القالب؟")) return;
       try {
         await api(`/api/templates/${id}`, { method: "DELETE" });
         clearBroadcastDraft();
@@ -3273,7 +3277,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         }
         container.innerHTML = data.questions.length ? data.questions.map(question => `
           <div class="log-item">
-            <div class="log-meta"><strong>${question.q_type === "written" ? "Written" : "MCQ"} • ${escHtml(question.question)}</strong>
+            <div class="log-meta"><strong>${question.q_type === "written" ? "مقالي" : "اختيار من متعدد"} • ${escHtml(question.question)}</strong>
               <span>${question.responses.length} إجابة</span></div>
             ${question.responses.length ? question.responses.map(response => `
               <div class="log-desc">${escHtml(response.name)}${response.username ? ` (@${escHtml(response.username)})` : ""}
@@ -3325,7 +3329,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqSelectedCount").textContent =
         `المحدد: ${selectedCollectiveQuestionIds.size}`;
       if (!filtered.length) {
-        list.innerHTML = `<div style="padding:12px; color:var(--hint);">لا توجد أسئلة MCQ أو مقالية في هذا البنك.</div>`;
+        list.innerHTML = `<div style="padding:12px; color:var(--hint);">لا توجد أسئلة اختيار من متعدد أو أسئلة مقالية في هذا البنك.</div>`;
         return;
       }
       list.innerHTML = filtered.map(question => `
@@ -3367,8 +3371,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqTrackResponses").checked = false;
       document.getElementById("cqIsActive").checked = true;
       document.getElementById("collectiveQuizFormTitle").innerHTML =
-        `<svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي`;
-      document.getElementById("cqSaveBtn").textContent = "إنشاء الكويز والرابط";
+        `<svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي`;
+      document.getElementById("cqSaveBtn").textContent = "إنشاء الاختبار والرابط";
       document.getElementById("cqCancelEditBtn").style.display = "none";
       selectedCollectiveQuestionIds = new Set();
       loadCollectiveQuestionOptions();
@@ -3380,7 +3384,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const questionIds = collectiveQuestionsCache
         .filter(question => selectedCollectiveQuestionIds.has(question.id))
         .map(question => question.id);
-      if (!title) return showToast("اكتب اسماً للكويز.");
+      if (!title) return showToast("يرجى إدخال عنوان للاختبار.");
       if (!bankId || !questionIds.length) return showToast("اختر البنك وحدد سؤالاً واحداً على الأقل.");
       const editId = document.getElementById("cqEditId").value;
       const btn = document.getElementById("cqSaveBtn");
@@ -3402,14 +3406,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             method: "PUT",
             body: JSON.stringify(payload),
           });
-          showToast("تم حفظ تعديلات الكويز.");
+          showToast("تم حفظ تعديلات الاختبار.");
         } else {
           const created = await api("/api/collective_quizzes", {
             method: "POST",
             body: JSON.stringify(payload),
           });
           const copied = await copyCollectiveLink(created.share_url, true);
-          showToast(copied ? "تم إنشاء الكويز ونسخ الرابط." : "تم إنشاء الكويز؛ الرابط متاح في القائمة لنسخه.");
+          showToast(copied ? "تم إنشاء الاختبار ونسخ رابطه." : "تم إنشاء الاختبار؛ يمكنك نسخ رابطه من القائمة.");
         }
         resetCollectiveQuizForm();
         await loadCollectiveQuizzes();
@@ -3434,11 +3438,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         try { copied = document.execCommand("copy"); } catch (_) {}
         field.remove();
         if (!copied) {
-          if (!quiet) prompt("انسخ رابط الكويز:", url);
+          if (!quiet) prompt("انسخ رابط الاختبار:", url);
           return false;
         }
       }
-      if (!quiet) showToast("تم نسخ رابط الكويز.");
+      if (!quiet) showToast("تم نسخ رابط الاختبار.");
       return true;
     }
 
@@ -3448,7 +3452,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       try {
         const quizzes = await api("/api/collective_quizzes");
         if (!quizzes.length) {
-          list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد كويزات جماعية بعد.</div>`;
+          list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات جماعية حتى الآن.</div>`;
           return;
         }
         list.innerHTML = quizzes.map(quiz => `
@@ -3468,7 +3472,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               بدأوا: <b>${quiz.participants_started}</b> • أكملوا: <b>${quiz.participants_completed}</b> •
               محاولات مكتملة: <b>${quiz.attempts_completed}</b> • جارية: <b>${quiz.attempts_active}</b>
             </div>
-            <input aria-label="رابط الكويز" readonly value="${escHtml(quiz.share_url)}"
+            <input aria-label="رابط الاختبار" readonly value="${escHtml(quiz.share_url)}"
               onclick="this.select()" style="font-size:.78rem; direction:ltr; text-align:left;" />
             <div class="row-actions">
               <button class="btn btn-sm btn-success" onclick="copyCollectiveLink(${inlineJsString(quiz.share_url)})">نسخ الرابط</button>
@@ -3500,8 +3504,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("cqTrackResponses").checked = quiz.track_responses;
         document.getElementById("cqIsActive").checked = quiz.is_active;
         document.getElementById("collectiveQuizFormTitle").innerHTML =
-          `<svg class="ico"><use href="#i-edit"/></svg> تعديل الكويز الجماعي`;
-        document.getElementById("cqSaveBtn").textContent = "حفظ تعديلات الكويز";
+          `<svg class="ico"><use href="#i-edit"/></svg> تعديل الاختبار الجماعي`;
+        document.getElementById("cqSaveBtn").textContent = "حفظ تعديلات الاختبار";
         document.getElementById("cqCancelEditBtn").style.display = "inline-flex";
         await loadCollectiveQuestionOptions(quiz.question_ids);
         document.getElementById("tab-collective-quizzes").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3514,7 +3518,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           method: "PATCH",
           body: JSON.stringify({ is_active: isActive }),
         });
-        showToast(isActive ? "تم تفعيل رابط الكويز." : "تم إيقاف استقبال مشاركين جدد.");
+        showToast(isActive ? "تم تفعيل رابط الاختبار." : "تم إيقاف استقبال مشاركين جدد.");
         await loadCollectiveQuizzes();
       } catch (e) { showToast(e.message); }
     }
@@ -3531,7 +3535,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         if (!data.track_responses) {
           container.innerHTML = `
             <div class="hint-box">
-              الإحصاءات الإجمالية فقط — عرض أسماء المشاركين وإجاباتهم غير مفعّل لهذا الكويز.
+              الإحصاءات الإجمالية فقط؛ عرض أسماء المشاركين وإجاباتهم غير مفعّل لهذا الاختبار.
               أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •
               الدرجة الكاملة: <b>${stats.perfect_scores}</b> • متوسط أفضل نتيجة: <b>${average}%</b>
             </div>`;
@@ -3569,17 +3573,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                     ${answer.is_correct === null ? "" : (answer.is_correct ? " • صحيحة" : " • غير صحيحة")}
                   </div>`).join("")}
               </details>
-            </div>`).join("") : `<div style="color:var(--hint);">لم يبدأ أحد هذا الكويز بعد.</div>`}`;
+            </div>`).join("") : `<div style="color:var(--hint);">لم يبدأ أي مشارك هذا الاختبار بعد.</div>`}`;
       } catch (e) {
         container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
       }
     }
 
     async function deleteCollectiveQuiz(quizId) {
-      if (!confirm("حذف الكويز ورابطه وجميع محاولات ونتائج المشاركين؟")) return;
+      if (!confirm("هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟")) return;
       try {
         await api(`/api/collective_quizzes/${quizId}`, { method: "DELETE" });
-        showToast("تم حذف الكويز ونتائجه.");
+        showToast("تم حذف الاختبار ونتائجه.");
         await loadCollectiveQuizzes();
       } catch (e) { showToast(e.message); }
     }
@@ -3608,7 +3612,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span class="perm-pill ${a.can_publish?'active':''}">إرسال</span>
               <span class="perm-pill ${a.can_view_diagnostics?'active':''}">الفحوصات</span>
               <span class="perm-pill ${a.can_manage_destinations?'active':''}">الوجهات</span>
-              <span class="perm-pill ${a.can_manage_collective_quizzes?'active':''}">الكويزات الجماعية</span>
+              <span class="perm-pill ${a.can_manage_collective_quizzes?'active':''}">الاختبارات الجماعية</span>
             </div>
           </div>`;
       });
@@ -3768,6 +3772,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           button.disabled = false;
           button.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص`;
         }
+      }
+    }
+
+    async function setupTelegramWebhook() {
+      const button = document.getElementById("setupWebhookBtn");
+      button.disabled = true;
+      try {
+        await api("/api/setup_webhook", { method: "POST", body: JSON.stringify({}) });
+        showToast("تم إعداد اتصال البوت وتحديث رابط لوحة الإدارة.");
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        button.disabled = false;
       }
     }
 

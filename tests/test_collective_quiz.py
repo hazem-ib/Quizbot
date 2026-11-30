@@ -84,7 +84,7 @@ class CollectiveQuizTests(unittest.TestCase):
             patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
             patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
         ):
-            _, questions = _collective_question_snapshots(req)
+            _, questions = _collective_question_snapshots(req, {"role": "owner"})
 
         self.assertEqual(questions[0]["q_type"], "written")
         self.assertEqual(
@@ -156,7 +156,7 @@ class CollectiveQuizTests(unittest.TestCase):
             question_timer=601,
         )
         with self.assertRaises(HTTPException) as raised:
-            _collective_question_snapshots(req)
+            _collective_question_snapshots(req, {"role": "owner"})
 
         self.assertEqual(raised.exception.status_code, 400)
 
@@ -172,7 +172,7 @@ class CollectiveQuizTests(unittest.TestCase):
             patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
             patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
         ):
-            _, questions = _collective_question_snapshots(req)
+            _, questions = _collective_question_snapshots(req, {"role": "owner"})
 
         self.assertEqual(questions[0]["question"], "MCQ prompt")
 
@@ -212,7 +212,7 @@ class CollectiveQuizTests(unittest.TestCase):
             patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
             patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
         ):
-            _, questions = _collective_question_snapshots(req)
+            _, questions = _collective_question_snapshots(req, {"role": "owner"})
 
         self.assertEqual(questions[0]["question"], long_question)
 
@@ -222,7 +222,7 @@ class CollectiveQuizTests(unittest.TestCase):
             patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
             patch("api.index.PooledConn", return_value=_Connection(_Cursor(written_rows))),
         ):
-            _, written_questions = _collective_question_snapshots(written_req)
+            _, written_questions =             _collective_question_snapshots(written_req, {"role": "owner"})
 
         self.assertEqual(written_questions[0]["question"], long_question)
 
@@ -233,7 +233,7 @@ class CollectiveQuizTests(unittest.TestCase):
             patch("api.index.PooledConn", return_value=_Connection(_Cursor(too_long_rows))),
         ):
             with self.assertRaises(HTTPException) as raised:
-                _collective_question_snapshots(too_long_req)
+                _collective_question_snapshots(too_long_req, {"role": "owner"})
 
         self.assertIn("4096", raised.exception.detail)
 

@@ -2,6 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from starlette.requests import Request
 
 from api.health import _resolve_target_url
@@ -43,6 +44,24 @@ class AzureDeploymentUrlTests(unittest.TestCase):
                 _resolve_target_url(make_request()),
                 "https://quizbot.azurewebsites.net/health",
             )
+
+    def test_base_url_does_not_trust_request_host_without_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(HTTPException) as raised:
+                get_base_url(make_request("attacker.example"))
+
+        self.assertEqual(raised.exception.status_code, 503)
+
+    def test_base_url_rejects_non_https_configuration(self):
+        with patch.dict(os.environ, {"APP_BASE_URL": "http://quizbot.example.com"}, clear=True):
+            with self.assertRaises(HTTPException) as raised:
+                get_base_url(make_request())
+
+        self.assertEqual(raised.exception.status_code, 503)
+
+    def test_health_url_does_not_trust_request_host_without_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_resolve_target_url(make_request("attacker.example")), "")
 
 
 if __name__ == "__main__":
