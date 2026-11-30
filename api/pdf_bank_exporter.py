@@ -2,7 +2,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-import fitz  # PyMuPDF
+import pymupdf as fitz
 import arabic_reshaper
 from bidi.algorithm import get_display
 
@@ -340,10 +340,14 @@ def build_bank_pdf_bytes(
 
         return y_start + box_h + 14.0
 
-    def _draw_custom_heading_box(pg: fitz.Page, y_start: float, ch: Dict[str, Any]) -> float:
+    def _draw_custom_heading_box(
+        pg: fitz.Page,
+        y_start: float,
+        ch: Dict[str, Any],
+    ) -> Tuple[fitz.Page, float]:
         h_txt = _sanitize_glyphs(str(ch.get("text") or "")).strip()
         if not h_txt:
-            return y_start
+            return pg, y_start
         h_sub = _sanitize_glyphs(str(ch.get("subtitle") or "")).strip()
         h_sz = max(11.0, min(26.0, float(ch.get("font_size") or 14.5)))
         h_col = _hex_to_rgb(ch.get("color"), col_sec_text)
@@ -400,7 +404,7 @@ def build_bank_pdf_bytes(
                 cy += slh
             stw.write_text(pg, color=(0.35, 0.42, 0.50))
 
-        return y_start + bh + 10.0
+        return pg, y_start + bh + 10.0
 
     # --- STEP 1: Render questions & section titles into content_doc to capture exact page numbers & Y positions ---
     content_doc = fitz.open()
@@ -475,7 +479,7 @@ def build_bank_pdf_bytes(
 
         if q_num in headings_before_q:
             for ch in headings_before_q[q_num]:
-                cur_y = _draw_custom_heading_box(page, cur_y, ch)
+                page, cur_y = _draw_custom_heading_box(page, cur_y, ch)
 
         q_raw = _clean_question_text(item.get("question", ""))
         cat_raw = _sanitize_glyphs(str(item.get("category") or "")).strip()
