@@ -148,6 +148,8 @@ input[type="checkbox"]:checked::before {
 .user-primary-name { font-size: 1.08rem; font-weight: 750; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-sub-handle { font-size: .78rem; color: #a1a1aa; margin-top: 4px; direction: ltr; text-align: right; }
 .header-meta { flex-direction: column; display: flex; align-items: flex-start; justify-content: center; gap: 6px; flex-shrink: 0; }
+.startup-load-error { border: 1px solid rgba(255,214,10,.2); background: rgba(255,214,10,.07); }
+.startup-load-error[hidden] { display: none; }
 .badge {
   background: rgba(255,255,255,.07); color: #e4e4e7;
   padding: 5px 10px; border: 1px solid rgba(255,255,255,.06); border-radius: 999px; font-size: .69rem; font-weight: 650;
@@ -354,19 +356,18 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .pdf-progress-subtitle { color: var(--hint); font-size: .79rem; margin-top: 4px; line-height: 1.5; }
 .pdf-progress-track { height: 7px; overflow: hidden; border-radius: 999px; background: #343840; margin: 21px 0 13px; }
 .pdf-progress-track span {
-  display: block; width: 38%; height: 100%; border-radius: inherit;
+  display: block; width: 0%; height: 100%; border-radius: inherit;
   background: linear-gradient(90deg, #0a84ff, #61b5ff, #30d158);
-  box-shadow: 0 0 15px rgba(10,132,255,.4); animation: progressSweep 1.35s ease-in-out infinite;
+  box-shadow: 0 0 15px rgba(10,132,255,.4); transition: width .45s cubic-bezier(.2,.8,.2,1);
 }
 .pdf-progress-foot { display: flex; align-items: center; gap: 8px; color: #a7a7b0; font-size: .76rem; }
 .pdf-progress-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 11px rgba(48,209,88,.75); animation: progressPulse 1s ease-in-out infinite; }
-@keyframes progressSweep { 0% { transform: translateX(260%); } 100% { transform: translateX(-280%); } }
 @keyframes progressPulse { 50% { opacity: .35; transform: scale(.75); } }
 @keyframes progressFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progressCardIn { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .auth-loader-orbit::before, .auth-loader-orbit::after, .loading-dots span,
-  .pdf-progress-track span, .pdf-progress-pulse { animation-duration: 3s; }
+  .pdf-progress-pulse { animation-duration: 3s; }
 }
 
 .perm-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
@@ -467,9 +468,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
       </div>
       <div class="header-meta">
-        <span id="roleBadge" class="badge">...</span>
         <span id="tagBadge" class="badge-tag">...</span>
       </div>
+    </div>
+    <div id="startupLoadError" class="card startup-load-error" hidden role="alert">
+      <div id="startupLoadErrorText" style="font-size:.84rem; line-height:1.55; margin-bottom:10px;"></div>
+      <button class="btn btn-sm btn-outline" id="retryStartupLoadBtn" onclick="loadInitialData()">إعادة تحميل البيانات</button>
     </div>
 
     <div id="tab-banks" class="tab active">
@@ -1207,11 +1211,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="pdf-progress-icon"><svg class="ico"><use href="#i-download"/></svg></div>
         <div>
           <div class="pdf-progress-title">بنجهّز ملفاتك</div>
-          <div class="pdf-progress-subtitle">جارٍ إنشاء النسختين المحلولة وغير المحلولة وإرسالهما إلى محادثتك.</div>
+          <div class="pdf-progress-subtitle" id="pdfExportStageMessage">جارٍ بدء عملية التصدير...</div>
         </div>
       </div>
-      <div class="pdf-progress-track" aria-hidden="true"><span></span></div>
-      <div class="pdf-progress-foot"><span class="pdf-progress-pulse"></span><span>قد يستغرق الأمر لحظات حسب حجم البنك</span></div>
+      <div class="pdf-progress-track" role="progressbar" aria-label="تقدم تصدير ملفات PDF" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="pdfExportProgressBar"></span>
+      </div>
+      <div class="pdf-progress-foot">
+        <span class="pdf-progress-pulse"></span>
+        <span>تقدم التصدير الفعلي</span>
+        <strong id="pdfExportPercent" style="margin-inline-start:auto; color:#dcecff;">0%</strong>
+      </div>
     </div>
   </div>
 
@@ -1553,10 +1563,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         avatarBox.textContent = initials;
       }
 
-      const roleBadge = document.getElementById("roleBadge");
-      roleBadge.textContent = actor.role === "owner" ? "المالك" : "مشرف";
-      if (actor.role === "owner") roleBadge.classList.add("badge-owner");
-      document.getElementById("tagBadge").textContent = actor.tag || (actor.role === "owner" ? "المالك" : "مشرف");
+      const tagBadge = document.getElementById("tagBadge");
+      tagBadge.textContent = actor.tag || "";
+      tagBadge.hidden = !actor.tag;
     }
 
     function applyPermissionsToUI(actor) {
@@ -1580,23 +1589,43 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
     }
 
+    async function loadInitialData() {
+      const errorBox = document.getElementById("startupLoadError");
+      const errorText = document.getElementById("startupLoadErrorText");
+      const retryButton = document.getElementById("retryStartupLoadBtn");
+      retryButton.disabled = true;
+      retryButton.textContent = "جاري تحميل البيانات...";
+      try {
+        await Promise.all([loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()]);
+        initBroadcastComposer();
+        errorBox.hidden = true;
+      } catch (err) {
+        errorBox.hidden = false;
+        errorText.textContent = `تم التحقق من هويتك، لكن تعذر تحميل بيانات لوحة التحكم: ${err.message}`;
+      } finally {
+        retryButton.disabled = false;
+        retryButton.textContent = "إعادة تحميل البيانات";
+      }
+    }
+
     async function initApp() {
       try {
         currentActor = await api("/api/me");
-        renderUserHeader(currentActor);
-        applyPermissionsToUI(currentActor);
-        document.getElementById("authScreen").style.display = "none";
-        document.getElementById("appContainer").style.display = "block";
-        document.getElementById("navDockWrap").style.display = "block";
-        requestAnimationFrame(() => updateNavLens(document.querySelector(".nav-item.active"), false));
-        await Promise.all([loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()]);
-        initBroadcastComposer();
       } catch (err) {
         document.getElementById("authScreen").classList.add("auth-failed");
         document.getElementById("authRing").style.color = "var(--danger)";
-        document.getElementById("authTitle").textContent = "تعذر الدخول";
+        document.getElementById("authTitle").textContent = "تعذر التحقق من الهوية";
         document.getElementById("authMsg").textContent = err.message;
+        return;
       }
+
+      renderUserHeader(currentActor);
+      applyPermissionsToUI(currentActor);
+      document.getElementById("authScreen").style.display = "none";
+      document.getElementById("appContainer").style.display = "block";
+      document.getElementById("navDockWrap").style.display = "block";
+      requestAnimationFrame(() => updateNavLens(document.querySelector(".nav-item.active"), false));
+      await loadInitialData();
     }
 
     function updateNavLens(targetEl, animate = true) {
@@ -2420,6 +2449,42 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       updatePdfStudioCounter();
     }
 
+    function updatePdfExportProgress(job) {
+      const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
+      const bar = document.getElementById("pdfExportProgressBar");
+      const track = bar.parentElement;
+      bar.style.width = `${progress}%`;
+      track.setAttribute("aria-valuenow", String(progress));
+      document.getElementById("pdfExportPercent").textContent = `${progress}%`;
+      document.getElementById("pdfExportStageMessage").textContent = job.message || "جارٍ تنفيذ التصدير...";
+    }
+
+    async function waitForPdfExport(jobId) {
+      const startedAt = Date.now();
+      let consecutiveErrors = 0;
+      while (Date.now() - startedAt < 30 * 60 * 1000) {
+        let job;
+        try {
+          job = await api(`/api/export_pdf_pair/jobs/${jobId}`);
+          consecutiveErrors = 0;
+        } catch (err) {
+          consecutiveErrors += 1;
+          if (consecutiveErrors >= 3) throw err;
+          document.getElementById("pdfExportStageMessage").textContent = "انقطع الاتصال مؤقتًا؛ جارٍ استعادة متابعة التصدير...";
+          await new Promise(resolve => setTimeout(resolve, 1200));
+          continue;
+        }
+
+        updatePdfExportProgress(job);
+        if (job.status === "completed") return job;
+        if (job.status === "failed") {
+          throw new Error(job.error_message || "تعذر إكمال تصدير ملفات PDF.");
+        }
+        await new Promise(resolve => setTimeout(resolve, 900));
+      }
+      throw new Error("استغرق التصدير وقتًا أطول من المتوقع؛ تحقق من وصول الملفات إلى محادثتك.");
+    }
+
     async function submitExportPdfPair() {
       const selectedIds = pdfStudioItems.filter(q => pdfSelectedIdsSet.has(q.id)).map(q => q.id);
       if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
@@ -2462,8 +2527,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       btn.disabled = true;
       btn.textContent = "جاري تجهيز الملفات...";
       progress.hidden = false;
+      updatePdfExportProgress({ progress: 0, message: "جارٍ بدء عملية التصدير..." });
       try {
-        const res = await api("/api/export_pdf_pair", {
+        const job = await api("/api/export_pdf_pair", {
           method: "POST",
           body: JSON.stringify({
             bank_id: pdfStudioBankId,
@@ -2473,7 +2539,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             settings,
           })
         });
-        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${res.exported_count} سؤال إلى محادثتك الخاصة.`);
+        const result = await waitForPdfExport(job.job_id);
+        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${result.exported_count} سؤال إلى محادثتك الخاصة.`);
         closeModal("pdfStudioModal");
       } catch (e) { showToast(e.message); } finally {
         progress.hidden = true;

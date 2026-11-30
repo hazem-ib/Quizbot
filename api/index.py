@@ -352,6 +352,21 @@ def init_db():
                         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     )
                 """)
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS pdf_export_jobs (
+                        id BIGSERIAL PRIMARY KEY,
+                        actor_id BIGINT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'queued',
+                        stage TEXT NOT NULL DEFAULT 'queued',
+                        progress INTEGER NOT NULL DEFAULT 0,
+                        message TEXT NOT NULL DEFAULT '',
+                        exported_count INTEGER NOT NULL DEFAULT 0,
+                        error_message TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+                        completed_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
+                    )
+                """)
                 c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
@@ -359,6 +374,7 @@ def init_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_created_at ON publish_jobs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_templates_id ON message_templates(id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_system_diagnostics_created_at ON system_diagnostic_runs(created_at DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_pdf_export_jobs_actor ON pdf_export_jobs(actor_id, id DESC)")
             conn.commit()
         _db_initialized = True
 
@@ -1737,6 +1753,7 @@ async def export_questions_csv(
 @app.post("/export_pdf_pair")
 async def export_bank_pdf_pair(
     req: ExportPdfReq,
+    background_tasks: BackgroundTasks,
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
@@ -1744,151 +1761,316 @@ async def export_bank_pdf_pair(
     if not bank:
         raise HTTPException(status_code=404, detail="البنك غير موجود.")
 
-    with PooledConn(readonly=True) as conn:
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("DELETE FROM pdf_export_jobs WHERE created_at < NOW() - INTERVAL '30 days'")
+            c.execute(
+                """INSERT INTO pdf_export_jobs (actor_id, status, stage, progress, message)
+                   VALUES (%s, 'queued', 'queued', 0, %s)
+                   RETURNING id""",
+                (actor["user_id"], "تم بدء طلب التصدير."),
+            )
+            job_id = c.fetchone()[0]
+        conn.commit()
+
+    background_tasks.add_task(_execute_pdf_export_job, job_id, req, actor, bank)
+    return {"job_id": job_id, "status": "queued"}
+
+
+def _update_pdf_export_job(
+    job_id: int,
+    status: str,
+    stage: str,
+    progress: int,
+    message: str,
+    exported_count: int = 0,
+    error_message: str = "",
+):
+    with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
-                          COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
-                   FROM questions WHERE bank_id = %s ORDER BY id ASC""",
-                (req.bank_id,),
+                """UPDATE pdf_export_jobs
+                   SET status = %s, stage = %s, progress = %s, message = %s,
+                       exported_count = %s, error_message = %s, updated_at = NOW(),
+                       completed_at = CASE WHEN %s IN ('completed', 'failed') THEN NOW() ELSE completed_at END
+                   WHERE id = %s""",
+                (
+                    status,
+                    stage,
+                    progress,
+                    message,
+                    exported_count,
+                    error_message,
+                    status,
+                    job_id,
+                ),
             )
-            all_rows = c.fetchall()
+        conn.commit()
 
-    if not all_rows:
-        raise HTTPException(status_code=400, detail="البنك لا يحتوي على عناصر.")
 
-    q_dict: Dict[int, Dict[str, Any]] = {}
-    default_order: List[int] = []
-    for r in all_rows:
-        qid = r[0]
-        default_order.append(qid)
-        q_type = (r[9] or "mcq").strip().lower()
-        opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6])) if q_type == "mcq" else []
-        c_idx = r[7] if isinstance(r[7], int) and 0 <= r[7] < len(opts) else 0
-        q_dict[qid] = {
-            "id": qid,
-            "question": r[1],
-            "options": opts,
-            "opt1": opts[0] if len(opts) > 0 else "-",
-            "opt2": opts[1] if len(opts) > 1 else "-",
-            "opt3": opts[2] if len(opts) > 2 else "-",
-            "opt4": opts[3] if len(opts) > 3 else "-",
-            "correct_idx": c_idx,
-            "explanation": r[8] or "",
-            "q_type": q_type,
-            "category": (r[10] or "").strip(),
-            "written_answer": (r[11] or "").strip(),
-        }
-
-    selected_set = set(req.question_ids) if req.question_ids is not None else set(default_order)
-    order_seq = req.ordered_question_ids if req.ordered_question_ids else default_order
-
-    seen = set()
-    final_ids: List[int] = []
-    for qid in order_seq:
-        if qid in q_dict and qid in selected_set and qid not in seen:
-            seen.add(qid)
-            final_ids.append(qid)
-    for qid in default_order:
-        if qid in selected_set and qid not in seen:
-            seen.add(qid)
-            final_ids.append(qid)
-
-    cfg = req.settings or {}
-    type_filter = str(cfg.get("question_type_filter") or "all").strip().lower()  # all | mcq | written
-    selected_categories = cfg.get("selected_categories")
-    cat_filter_set = set(str(c).strip() for c in selected_categories) if isinstance(selected_categories, list) and len(selected_categories) > 0 else None
-    include_titles = bool(cfg.get("include_titles", True))
-
-    filtered_items: List[Dict[str, Any]] = []
-    for qid in final_ids:
-        item = q_dict[qid]
-        qt = item["q_type"]
-        if qt == "title":
-            if include_titles:
-                filtered_items.append(item)
-            continue
-        if type_filter in ("mcq", "written") and qt != type_filter:
-            continue
-        if cat_filter_set is not None and item["category"] not in cat_filter_set:
-            continue
-        filtered_items.append(item)
-
-    # Remove trailing or consecutive empty title headers when filtered
-    cleaned_items: List[Dict[str, Any]] = []
-    for idx, it in enumerate(filtered_items):
-        if it["q_type"] == "title":
-            has_q_after = False
-            for nxt in filtered_items[idx + 1:]:
-                if nxt["q_type"] == "title":
-                    break
-                has_q_after = True
-                break
-            if has_q_after:
-                cleaned_items.append(it)
-        else:
-            cleaned_items.append(it)
-
-    actual_q_count = sum(1 for x in cleaned_items if x["q_type"] != "title")
-    if actual_q_count == 0:
-        raise HTTPException(status_code=400, detail="لا توجد أسئلة مطابقة للفلاتر المختارة لتصدير PDF.")
-
-    if req.shuffle_questions:
-        only_qs = [x for x in cleaned_items if x["q_type"] != "title"]
-        random.shuffle(only_qs)
-        cleaned_items = only_qs
-
+async def _execute_pdf_export_job(
+    job_id: int,
+    req: ExportPdfReq,
+    actor: Dict[str, Any],
+    bank: Dict[str, Any],
+):
+    progress = 0
+    exported_count = 0
     try:
-        unsolved_bytes = build_bank_pdf_bytes(
+        progress = 5
+        _update_pdf_export_job(
+            job_id, "running", "loading", progress, "جارٍ تحميل أسئلة البنك..."
+        )
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute(
+                    """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
+                              COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
+                       FROM questions WHERE bank_id = %s ORDER BY id ASC""",
+                    (req.bank_id,),
+                )
+                all_rows = c.fetchall()
+
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="البنك لا يحتوي على عناصر.")
+
+        q_dict: Dict[int, Dict[str, Any]] = {}
+        default_order: List[int] = []
+        for r in all_rows:
+            qid = r[0]
+            default_order.append(qid)
+            q_type = (r[9] or "mcq").strip().lower()
+            opts = unpack_row_options((r[2], r[3], r[4], r[5], r[6])) if q_type == "mcq" else []
+            c_idx = r[7] if isinstance(r[7], int) and 0 <= r[7] < len(opts) else 0
+            q_dict[qid] = {
+                "id": qid,
+                "question": r[1],
+                "options": opts,
+                "opt1": opts[0] if len(opts) > 0 else "-",
+                "opt2": opts[1] if len(opts) > 1 else "-",
+                "opt3": opts[2] if len(opts) > 2 else "-",
+                "opt4": opts[3] if len(opts) > 3 else "-",
+                "correct_idx": c_idx,
+                "explanation": r[8] or "",
+                "q_type": q_type,
+                "category": (r[10] or "").strip(),
+                "written_answer": (r[11] or "").strip(),
+            }
+
+        selected_set = set(req.question_ids) if req.question_ids is not None else set(default_order)
+        order_seq = req.ordered_question_ids if req.ordered_question_ids else default_order
+        seen = set()
+        final_ids: List[int] = []
+        for qid in order_seq:
+            if qid in q_dict and qid in selected_set and qid not in seen:
+                seen.add(qid)
+                final_ids.append(qid)
+        for qid in default_order:
+            if qid in selected_set and qid not in seen:
+                seen.add(qid)
+                final_ids.append(qid)
+
+        cfg = req.settings or {}
+        type_filter = str(cfg.get("question_type_filter") or "all").strip().lower()
+        selected_categories = cfg.get("selected_categories")
+        cat_filter_set = (
+            set(str(c).strip() for c in selected_categories)
+            if isinstance(selected_categories, list) and len(selected_categories) > 0
+            else None
+        )
+        include_titles = bool(cfg.get("include_titles", True))
+
+        filtered_items: List[Dict[str, Any]] = []
+        for qid in final_ids:
+            item = q_dict[qid]
+            q_type = item["q_type"]
+            if q_type == "title":
+                if include_titles:
+                    filtered_items.append(item)
+                continue
+            if type_filter in ("mcq", "written") and q_type != type_filter:
+                continue
+            if cat_filter_set is not None and item["category"] not in cat_filter_set:
+                continue
+            filtered_items.append(item)
+
+        cleaned_items: List[Dict[str, Any]] = []
+        for idx, item in enumerate(filtered_items):
+            if item["q_type"] == "title":
+                has_question_after = any(
+                    next_item["q_type"] != "title"
+                    for next_item in filtered_items[idx + 1:idx + 2]
+                )
+                if has_question_after:
+                    cleaned_items.append(item)
+            else:
+                cleaned_items.append(item)
+
+        exported_count = sum(1 for item in cleaned_items if item["q_type"] != "title")
+        if exported_count == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="لا توجد أسئلة مطابقة للفلاتر المختارة لتصدير PDF.",
+            )
+
+        if req.shuffle_questions:
+            shuffled_questions = [item for item in cleaned_items if item["q_type"] != "title"]
+            random.shuffle(shuffled_questions)
+            cleaned_items = shuffled_questions
+
+        progress = 18
+        _update_pdf_export_job(
+            job_id,
+            "running",
+            "building_unsolved",
+            progress,
+            "جارٍ إنشاء النسخة غير المحلولة...",
+            exported_count,
+        )
+        unsolved_bytes = await run_in_threadpool(
+            build_bank_pdf_bytes,
             bank_name=bank["name"],
             questions=cleaned_items,
             solved=False,
             settings=cfg,
         )
-        solved_bytes = build_bank_pdf_bytes(
+
+        progress = 48
+        _update_pdf_export_job(
+            job_id,
+            "running",
+            "building_solved",
+            progress,
+            "اكتملت النسخة غير المحلولة؛ جارٍ إنشاء النسخة المحلولة...",
+            exported_count,
+        )
+        solved_bytes = await run_in_threadpool(
+            build_bank_pdf_bytes,
             bank_name=bank["name"],
             questions=cleaned_items,
             solved=True,
             settings=cfg,
         )
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"تعذر توليد ملفات PDF: {str(e)}")
 
-    safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
-    unsolved_name = f"{safe_slug}_Unsolved.pdf"
-    solved_name = f"{safe_slug}_Solved.pdf"
+        safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
+        unsolved_name = f"{safe_slug}_Unsolved.pdf"
+        solved_name = f"{safe_slug}_Solved.pdf"
+        bot_app = build_bot_app()
+        async with bot_app:
+            progress = 72
+            _update_pdf_export_job(
+                job_id,
+                "running",
+                "sending_solved",
+                progress,
+                "اكتمل إنشاء الملفين؛ جارٍ إرسال النسخة المحلولة...",
+                exported_count,
+            )
+            try:
+                await bot_app.bot.send_document(
+                    chat_id=actor["user_id"],
+                    document=io.BytesIO(solved_bytes),
+                    filename=solved_name,
+                    caption=f"النسخة المحلولة (Solved) — {bank['name']} ({exported_count} سؤال).",
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
+                ) from exc
 
-    bot_app = build_bot_app()
-    async with bot_app:
-        try:
-            await bot_app.bot.send_document(
-                chat_id=actor["user_id"],
-                document=io.BytesIO(solved_bytes),
-                filename=solved_name,
-                caption=f"النسخة المحلولة (Solved) — {bank['name']} ({actual_q_count} سؤال).",
+            progress = 86
+            _update_pdf_export_job(
+                job_id,
+                "running",
+                "sending_unsolved",
+                progress,
+                "تم إرسال النسخة المحلولة؛ جارٍ إرسال النسخة غير المحلولة...",
+                exported_count,
             )
-            await bot_app.bot.send_document(
-                chat_id=actor["user_id"],
-                document=io.BytesIO(unsolved_bytes),
-                filename=unsolved_name,
-                caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({actual_q_count} سؤال).",
-            )
-        except Exception as e:
-            raise HTTPException(
-                status_code=400,
-                detail=f"تعذر إرسال ملفي PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({e})",
-            )
+            try:
+                await bot_app.bot.send_document(
+                    chat_id=actor["user_id"],
+                    document=io.BytesIO(unsolved_bytes),
+                    filename=unsolved_name,
+                    caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({exported_count} سؤال).",
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
+                ) from exc
 
-    write_audit_log(
-        actor,
-        "export_pdf_pair",
-        f"صدّر نسختي PDF (محلولة وغير محلولة) لـ {actual_q_count} سؤال من بنك «{bank['name']}» إلى الخاص.",
-    )
+        progress = 96
+        _update_pdf_export_job(
+            job_id,
+            "running",
+            "saving",
+            progress,
+            "تم إرسال الملفين؛ جارٍ تسجيل العملية...",
+            exported_count,
+        )
+        write_audit_log(
+            actor,
+            "export_pdf_pair",
+            f"صدّر نسختي PDF (محلولة وغير محلولة) لـ {exported_count} سؤال من بنك «{bank['name']}» إلى الخاص.",
+        )
+        progress = 100
+        _update_pdf_export_job(
+            job_id,
+            "completed",
+            "completed",
+            progress,
+            "اكتمل التصدير وإرسال الملفين بنجاح.",
+            exported_count,
+        )
+    except HTTPException as exc:
+        _update_pdf_export_job(
+            job_id,
+            "failed",
+            "failed",
+            progress,
+            "تعذر إكمال تصدير ملفات PDF.",
+            exported_count,
+            str(exc.detail),
+        )
+    except Exception:
+        logger.exception("PDF export job %s failed", job_id)
+        _update_pdf_export_job(
+            job_id,
+            "failed",
+            "failed",
+            progress,
+            "تعذر إكمال تصدير ملفات PDF.",
+            exported_count,
+            "حدث خطأ أثناء تصدير الملفات. راجع سجل الخادم.",
+        )
+
+
+@app.get("/api/export_pdf_pair/jobs/{job_id}")
+def get_pdf_export_job(
+    job_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, status, stage, progress, message, exported_count, error_message
+                   FROM pdf_export_jobs WHERE id = %s AND actor_id = %s""",
+                (job_id, actor["user_id"]),
+            )
+            row = c.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="عملية تصدير PDF غير موجودة.")
     return {
-        "status": "ok",
-        "exported_count": actual_q_count,
-        "solved_file": solved_name,
-        "unsolved_file": unsolved_name,
+        "job_id": row[0],
+        "status": row[1],
+        "stage": row[2],
+        "progress": row[3],
+        "message": row[4],
+        "exported_count": row[5],
+        "error_message": row[6],
     }
 
 
