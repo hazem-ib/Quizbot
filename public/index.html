@@ -220,6 +220,16 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .nav-item .ico { width: 22px; height: 22px; }
 .nav-item.active { color: var(--accent); font-weight: 700; }
 
+.diagnostic-check {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: 12px; margin-top: 8px; border-radius: 14px; background: var(--surface-2);
+}
+.diagnostic-check p { margin: 4px 0 0; color: var(--hint); font-size: .82rem; line-height: 1.5; }
+.diagnostic-status { flex-shrink: 0; font-size: .75rem; font-weight: 700; }
+.diagnostic-status.passed { color: var(--success); }
+.diagnostic-status.warning { color: var(--warn); }
+.diagnostic-status.failed { color: var(--danger); }
+
 .tab { display: none; }
 .tab.active { display: block; }
 .row-actions { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
@@ -736,6 +746,29 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div id="adminsList"></div>
     </div>
 
+    <div id="tab-diagnostics" class="tab">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <h3 style="margin:0;">مركز التشخيص</h3>
+            <small style="display:block; color:var(--hint); margin-top:5px;">فحوصات جاهزية البوت وخدماته الأساسية</small>
+          </div>
+          <button class="btn btn-primary-glass" id="runDiagnosticsBtn" onclick="loadSystemDiagnostics(true)">
+            <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص
+          </button>
+        </div>
+        <div id="diagnosticSystemInfo" style="margin-top:14px;"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">آخر نتيجة</h3>
+        <div id="diagnosticLatestRun" style="color:var(--hint);">لم يتم تشغيل الفحوصات بعد.</div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">سجل الفحوصات</h3>
+        <div id="diagnosticHistory" style="color:var(--hint);">لا توجد نتائج محفوظة.</div>
+      </div>
+    </div>
+
     <div id="tab-logs" class="tab">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -769,6 +802,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       </div>
       <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>الإرسال</span>
+      </div>
+      <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
+        <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
       </div>
       <div class="nav-item" data-tab="admins" id="navAdmins" style="display:none;" onclick="switchTab('admins', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>المشرفون</span>
@@ -1446,6 +1482,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
       if (isOwner || actor.can_manage_admins) {
         document.getElementById("navAdmins").style.display = "flex";
+        document.getElementById("navDiagnostics").style.display = "flex";
         document.getElementById("permManageAdminsRow").style.display = isOwner ? "flex" : "none";
       }
       if (isOwner) {
@@ -1579,6 +1616,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tabName === "logs") loadLogs();
       if (tabName === "publish") loadPublishJobs(true);
       if (tabName === "broadcast") { loadTemplates(); renderBroadcastPreview(); }
+      if (tabName === "diagnostics") loadSystemDiagnostics();
     }
 
     function openModal(id) { document.getElementById(id).classList.add("open"); }
@@ -2905,6 +2943,59 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         showToast(`تمت استعادة البنك (${res.restored_questions} عنصر).`);
         await Promise.all([loadLogs(), loadBanks()]);
       } catch (e) { showToast(e.message); }
+    }
+
+    function renderDiagnosticRun(run) {
+      if (!run) return `<div style="text-align:center;">لم يتم تشغيل الفحوصات بعد.</div>`;
+      const statusLabels = { passed: "سليم", warning: "تحذير", failed: "فشل" };
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+          <strong>نتيجة الفحص #${escHtml(run.id)}</strong>
+          <span class="diagnostic-status ${escHtml(run.status)}">${statusLabels[run.status] || "غير معروف"}</span>
+        </div>
+        <small style="color:var(--hint);">${run.created_at ? new Date(run.created_at).toLocaleString("ar-EG") : ""}</small>
+        ${(run.checks || []).map(check => `
+          <div class="diagnostic-check">
+            <div><strong>${escHtml(check.name)}</strong><p>${escHtml(check.message)}</p></div>
+            <span class="diagnostic-status ${escHtml(check.status)}">${statusLabels[check.status] || "غير معروف"}</span>
+          </div>`).join("")}`;
+    }
+
+    async function loadSystemDiagnostics(runNow = false) {
+      const button = document.getElementById("runDiagnosticsBtn");
+      if (runNow) {
+        button.disabled = true;
+        button.textContent = "جاري الفحص...";
+      }
+      try {
+        const data = runNow
+          ? await api("/api/system/diagnostics/run", { method: "POST", body: JSON.stringify({}) })
+          : await api("/api/system/diagnostics");
+        const info = data.system_info || {};
+        const uptime = Math.max(0, Number(info.uptime_seconds) || 0);
+        const uptimeLabel = `${Math.floor(uptime / 86400)} يوم • ${Math.floor((uptime % 86400) / 3600)} ساعة • ${Math.floor((uptime % 3600) / 60)} دقيقة`;
+        document.getElementById("diagnosticSystemInfo").innerHTML = `
+          <div class="diagnostic-check"><div><strong>عنوان التطبيق</strong><p>${escHtml(info.app_url)}</p></div></div>
+          <div class="diagnostic-check"><div><strong>بيئة التشغيل</strong><p>${escHtml(info.environment)} • Python ${escHtml(info.python_version)}</p></div></div>
+          <div class="diagnostic-check"><div><strong>مدة تشغيل النسخة الحالية</strong><p>${uptimeLabel}</p></div></div>`;
+        const latestRun = data.run || (data.history || [])[0];
+        document.getElementById("diagnosticLatestRun").innerHTML = renderDiagnosticRun(latestRun);
+        const history = data.history || [];
+        document.getElementById("diagnosticHistory").innerHTML = history.length
+          ? history.map(run => `
+            <div class="diagnostic-check">
+              <strong>فحص #${escHtml(run.id)} — ${new Date(run.created_at).toLocaleString("ar-EG")}</strong>
+              <span class="diagnostic-status ${escHtml(run.status)}">${run.status === "passed" ? "سليم" : run.status === "warning" ? "تحذير" : "فشل"}</span>
+            </div>`).join("")
+          : "لا توجد نتائج محفوظة.";
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        if (runNow) {
+          button.disabled = false;
+          button.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص`;
+        }
+      }
     }
 
     async function clearAllLogs() {

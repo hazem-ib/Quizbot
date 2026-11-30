@@ -7,6 +7,7 @@ import html
 import hmac
 import hashlib
 import logging
+import platform
 import urllib.parse
 import asyncio
 import random
@@ -57,6 +58,7 @@ TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quiz Management & Governance System")
+_APP_STARTED_AT = time.monotonic()
 
 try:
     from api.health import router as health_router
@@ -295,12 +297,22 @@ def init_db():
                         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     )
                 """)
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS system_diagnostic_runs (
+                        id BIGSERIAL PRIMARY KEY,
+                        actor_id BIGINT,
+                        status TEXT NOT NULL,
+                        results JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+                    )
+                """)
                 c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_actor ON publish_jobs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_created_at ON publish_jobs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_templates_id ON message_templates(id DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_system_diagnostics_created_at ON system_diagnostic_runs(created_at DESC)")
             conn.commit()
         _db_initialized = True
 
@@ -1240,6 +1252,201 @@ async def telegram_webhook(request: Request):
 @app.get("/me")
 def get_me(x_telegram_init_data: str = Header(default="")):
     return verify_actor(x_telegram_init_data)
+
+
+def _system_diagnostic_info(request: Request) -> Dict[str, Any]:
+    if os.environ.get("WEBSITE_SITE_NAME"):
+        environment = "Azure App Service"
+    elif os.environ.get("RENDER_EXTERNAL_URL"):
+        environment = "Render"
+    else:
+        environment = "غير محدد"
+    return {
+        "app_url": get_base_url(request),
+        "environment": environment,
+        "python_version": platform.python_version(),
+        "uptime_seconds": int(time.monotonic() - _APP_STARTED_AT),
+    }
+
+
+def _run_database_diagnostic() -> Dict[str, str]:
+    try:
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute("SELECT current_database(), current_setting('server_version')")
+                database_name, server_version = c.fetchone()
+        return {
+            "name": "اتصال قاعدة البيانات",
+            "status": "passed",
+            "message": f"الاتصال يعمل ({database_name} • PostgreSQL {server_version}).",
+        }
+    except Exception:
+        logger.exception("System diagnostic database check failed")
+        return {
+            "name": "اتصال قاعدة البيانات",
+            "status": "failed",
+            "message": "تعذر الاتصال بقاعدة البيانات أو تنفيذ الاستعلام.",
+        }
+
+
+async def _run_telegram_diagnostics(webhook_url: str) -> List[Dict[str, str]]:
+    checks: List[Dict[str, str]] = []
+    if not BOT_TOKEN:
+        return [
+            {"name": "اتصال Telegram", "status": "failed", "message": "BOT_TOKEN غير مضبوط."},
+            {"name": "Webhook", "status": "warning", "message": "تم تخطي الفحص لعدم ضبط BOT_TOKEN."},
+        ]
+
+    try:
+        bot_app = build_bot_app()
+        async with bot_app:
+            bot_info = await bot_app.bot.get_me()
+            username = f" (@{bot_info.username})" if bot_info.username else ""
+            checks.append({
+                "name": "اتصال Telegram",
+                "status": "passed",
+                "message": f"الاتصال يعمل{username}.",
+            })
+            try:
+                webhook_info = await bot_app.bot.get_webhook_info()
+                webhook_matches = webhook_info.url.rstrip("/") == webhook_url.rstrip("/")
+                has_delivery_error = bool(webhook_info.last_error_message)
+                if webhook_matches and not has_delivery_error:
+                    webhook_status = "passed"
+                    webhook_message = "Webhook مضبوط ويطابق عنوان التطبيق."
+                else:
+                    webhook_status = "warning"
+                    if not webhook_info.url:
+                        webhook_message = "لا يوجد Webhook مسجل؛ شغّل إعداد Webhook."
+                    elif not webhook_matches:
+                        webhook_message = "عنوان Webhook المسجل لا يطابق عنوان التطبيق."
+                    else:
+                        webhook_message = "Telegram أبلغ عن مشكلة في آخر عملية تسليم."
+                webhook_message += f" التحديثات المعلقة: {webhook_info.pending_update_count}."
+                checks.append({
+                    "name": "إعداد Webhook",
+                    "status": webhook_status,
+                    "message": webhook_message,
+                })
+            except Exception:
+                logger.exception("System diagnostic webhook check failed")
+                checks.append({
+                    "name": "إعداد Webhook",
+                    "status": "failed",
+                    "message": "تعذر قراءة حالة Webhook من Telegram.",
+                })
+    except Exception:
+        logger.exception("System diagnostic Telegram connection check failed")
+        checks.extend([
+            {
+                "name": "اتصال Telegram",
+                "status": "failed",
+                "message": "تعذر الاتصال بواجهة Telegram؛ تحقق من BOT_TOKEN واتصال الشبكة.",
+            },
+            {
+                "name": "إعداد Webhook",
+                "status": "warning",
+                "message": "تم تخطي فحص Webhook لتعذر الاتصال بواجهة Telegram.",
+            },
+        ])
+    return checks
+
+
+def _diagnostic_status(checks: List[Dict[str, str]]) -> str:
+    if any(check["status"] == "failed" for check in checks):
+        return "failed"
+    if any(check["status"] == "warning" for check in checks):
+        return "warning"
+    return "passed"
+
+
+def _read_recent_diagnostic_runs(limit: int = 10) -> List[Dict[str, Any]]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, status, results, created_at
+                   FROM system_diagnostic_runs
+                   ORDER BY id DESC LIMIT %s""",
+                (limit,),
+            )
+            rows = c.fetchall()
+    return [
+        {
+            "id": row[0],
+            "status": row[1],
+            "checks": row[2] if isinstance(row[2], list) else json.loads(row[2] or "[]"),
+            "created_at": row[3].isoformat() if row[3] else None,
+        }
+        for row in rows
+    ]
+
+
+@app.get("/api/system/diagnostics")
+def get_system_diagnostics(
+    request: Request,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_admins", "مركز التشخيص متاح للمالك والمشرفين المخولين بإدارة المشرفين.")
+    return {
+        "system_info": _system_diagnostic_info(request),
+        "history": _read_recent_diagnostic_runs(),
+    }
+
+
+@app.post("/api/system/diagnostics/run")
+async def run_system_diagnostics(
+    request: Request,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_admins", "مركز التشخيص متاح للمالك والمشرفين المخولين بإدارة المشرفين.")
+
+    base_url = get_base_url(request)
+    checks = [
+        {
+            "name": "إعدادات التشغيل",
+            "status": "passed" if BOT_TOKEN and DATABASE_URL else "failed",
+            "message": (
+                "BOT_TOKEN و DATABASE_URL مضبوطين."
+                if BOT_TOKEN and DATABASE_URL
+                else "تأكد من ضبط BOT_TOKEN و DATABASE_URL في بيئة التشغيل."
+            ),
+        },
+        _run_database_diagnostic(),
+    ]
+    checks.extend(await _run_telegram_diagnostics(f"{base_url}/api/webhook"))
+    checks.append({
+        "name": "عنوان التطبيق",
+        "status": "passed" if base_url.startswith("https://") and urllib.parse.urlparse(base_url).netloc else "warning",
+        "message": f"العنوان الحالي: {base_url}",
+    })
+    overall_status = _diagnostic_status(checks)
+
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """INSERT INTO system_diagnostic_runs (actor_id, status, results)
+                   VALUES (%s, %s, %s::jsonb) RETURNING id, created_at""",
+                (actor["user_id"], overall_status, json.dumps(checks, ensure_ascii=False)),
+            )
+            run_id, created_at = c.fetchone()
+            c.execute(
+                "DELETE FROM system_diagnostic_runs WHERE created_at < NOW() - INTERVAL '90 days'"
+            )
+        conn.commit()
+
+    run = {
+        "id": run_id,
+        "status": overall_status,
+        "checks": checks,
+        "created_at": created_at.isoformat() if created_at else None,
+    }
+    return {
+        "system_info": _system_diagnostic_info(request),
+        "run": run,
+        "history": _read_recent_diagnostic_runs(),
+    }
 
 
 @app.get("/api/banks")
