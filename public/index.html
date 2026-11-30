@@ -832,7 +832,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div class="card">
         <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي</h3>
         <div class="hint-box">
-          أنشئ رابطاً خاصاً بالكويز وشاركه؛ كل مشارك يبدأه في محادثته الخاصة مع البوت. الأسئلة المقالية تعرض الإجابة مخفية ثم تسأل المشارك إن كان حلها بشكل صحيح.
+          أنشئ رابطاً خاصاً بالكويز وشاركه؛ كل مشارك يبدأه في محادثته الخاصة مع البوت. يظهر السؤال التالي بعد الإجابة. أرسل /stop لإنهاء الكويز، ولن تصلك أسئلة أخرى.
+          بدون مؤقت، يظل السؤال مفتوحاً حتى الإجابة أو إرسال /stop.
         </div>
         <input type="hidden" id="cqEditId" />
         <label>اسم الكويز:</label>
@@ -850,7 +851,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <div id="cqQuestionsList" class="select-list"></div>
         <div class="hint-box">
-          في الأسئلة المقالية، احتساب «صحيح / خطأ» ذاتي من المشارك. عدم الإجابة قبل انتهاء المؤقت يُسجل كتخطي.
+          في الأسئلة المقالية، تقييم «صحيح / خطأ» ذاتي. عند ضبط مؤقت، عدم الإجابة حتى انتهائه تُسجل كتخطي وينتقل الكويز للسؤال التالي.
+          بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
         </div>
         <label>الفاصل بعد كل إجابة:</label>
         <select id="cqDelay">
@@ -862,6 +864,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </select>
         <label>مدة الإجابة لكل سؤال:</label>
         <select id="cqTimer">
+          <option value="0">بدون مؤقت</option>
           <option value="15">15 ثانية</option>
           <option value="30">30 ثانية</option>
           <option value="45">45 ثانية</option>
@@ -3459,7 +3462,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         const data = await api(`/api/collective_quizzes/${quizId}/participants`);
         const stats = data.stats;
         const average = Math.round(stats.average_best_score * 100);
-        const statusLabels = { started: "جارٍ الحل", completed: "أكمل", failed: "تعذرت المحاولة" };
+        const statusLabels = {
+          started: "جارٍ الحل",
+          completed: "أكمل",
+          failed: "تعذرت المحاولة",
+          stopped: "أوقفه المشارك",
+        };
         container.innerHTML = `
           <div class="hint-box">
             أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •

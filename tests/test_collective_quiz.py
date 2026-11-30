@@ -8,11 +8,13 @@ from fastapi import HTTPException
 
 from api.index import (
     CollectiveQuizSaveReq,
+    _create_collective_quiz_attempt,
     _collective_question_snapshots,
     _collective_quiz_completion,
     _format_written_question,
     _prepare_collective_attempt_questions,
     _send_collective_quiz_question,
+    _stop_latest_collective_quiz_attempt,
     create_collective_quiz,
     get_collective_quiz_participants,
     list_collective_quizzes,
@@ -49,12 +51,16 @@ class _Connection:
     def cursor(self):
         return self._cursor
 
+    def commit(self):
+        pass
+
 
 class _ScriptedCursor(_Cursor):
     def __init__(self, one_rows, all_rows=()):
         super().__init__(all_rows)
         self.one_rows = list(one_rows)
         self.queries = []
+        self.rowcount = 1
 
     def execute(self, query, params=None):
         self.queries.append((query, params))
@@ -154,6 +160,50 @@ class CollectiveQuizTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 400)
 
+    def test_quiz_can_be_created_without_a_timer(self):
+        req = CollectiveQuizSaveReq(
+            title="Revision",
+            bank_id=4,
+            question_ids=[8],
+            question_timer=0,
+        )
+        rows = [(8, "MCQ prompt", "A", "B", "-", "-", None, 0, "", "mcq", "")]
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
+        ):
+            _, questions = _collective_question_snapshots(req)
+
+        self.assertEqual(questions[0]["question"], "MCQ prompt")
+
+    def test_collective_attempt_questions_are_inserted_in_one_batch(self):
+        cursor = _ScriptedCursor(
+            [(4, "Revision", 60, 0, False, False, True), None, (50,)],
+            [("Question", ["A", "B"], 1, "", "mcq", "")],
+        )
+        user = SimpleNamespace(id=42, first_name="Test", last_name="", username="tester")
+        with (
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+            patch("api.index.execute_values") as execute_values_mock,
+        ):
+            attempt = _create_collective_quiz_attempt("quiz-token", user)
+
+        self.assertEqual(attempt["attempt_id"], 50)
+        execute_values_mock.assert_called_once()
+        self.assertEqual(len(execute_values_mock.call_args.args[2]), 1)
+
+    def test_stop_marks_latest_active_attempt_stopped(self):
+        cursor = _ScriptedCursor([(11, "Revision", 123)])
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            stopped = _stop_latest_collective_quiz_attempt(42)
+
+        self.assertEqual(stopped, {
+            "attempt_id": 11,
+            "quiz_title": "Revision",
+            "message_id": 123,
+        })
+        self.assertIn("status = 'stopped'", cursor.queries[1][0])
+
     def test_long_questions_use_telegram_message_limit_not_poll_limit(self):
         long_question = "Q" * 301
         rows = [(7, long_question, "A", "B", "-", "-", None, 0, "", "mcq", "")]
@@ -219,6 +269,35 @@ class CollectiveQuizTests(unittest.TestCase):
         poll_question = bot.send_poll.await_args.kwargs["question"]
         self.assertLessEqual(len(poll_question), 300)
         self.assertIn("Question 7", poll_question)
+
+    def test_poll_has_no_open_period_when_timer_is_disabled(self):
+        bot = SimpleNamespace(
+            send_message=AsyncMock(),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        question_row = (
+            42,
+            "Revision",
+            0,
+            0,
+            "Question",
+            ["A", "B"],
+            0,
+            "",
+            "mcq",
+            "",
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        self.assertNotIn("open_period", bot.send_poll.await_args.kwargs)
 
     def test_completion_summary_uses_best_attempt_percentage(self):
         cursor = _ScriptedCursor(

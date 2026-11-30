@@ -18,12 +18,21 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 import psycopg2
 from psycopg2 import pool
+from psycopg2.extras import execute_values
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Request, BackgroundTasks
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, Poll, MenuButtonWebApp
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    MenuButtonWebApp,
+    Poll,
+    Update,
+    WebAppInfo,
+)
 from telegram.constants import ParseMode
 from telegram.error import RetryAfter
 from telegram.ext import (
@@ -1343,6 +1352,8 @@ def _create_collective_quiz_attempt(token: str, user: Any) -> Optional[Dict[str,
                     "q_type": row[4] or "mcq",
                     "written_answer": row[5] or "",
                 })
+            if not questions:
+                return None
             questions = _prepare_collective_attempt_questions(questions, quiz[4], quiz[5])
 
             c.execute(
@@ -1353,19 +1364,29 @@ def _create_collective_quiz_attempt(token: str, user: Any) -> Optional[Dict[str,
                 (quiz[0], user_id, user_name, username, quiz[1], len(questions), quiz[2], quiz[3]),
             )
             attempt_id = c.fetchone()[0]
-            for position, question in enumerate(questions):
-                c.execute(
-                    """INSERT INTO collective_quiz_attempt_questions
-                       (attempt_id, position, question, options, correct_idx, explanation,
-                        q_type, written_answer)
-                       VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s)""",
-                    (
-                        attempt_id, position, question["question"],
-                        json.dumps(question["options"], ensure_ascii=False),
-                        question["correct_idx"], question["explanation"], question["q_type"],
-                        question["written_answer"],
-                    ),
+            attempt_questions = [
+                (
+                    attempt_id,
+                    position,
+                    question["question"],
+                    json.dumps(question["options"], ensure_ascii=False),
+                    question["correct_idx"],
+                    question["explanation"],
+                    question["q_type"],
+                    question["written_answer"],
                 )
+                for position, question in enumerate(questions)
+            ]
+            execute_values(
+                c,
+                """INSERT INTO collective_quiz_attempt_questions
+                   (attempt_id, position, question, options, correct_idx, explanation,
+                    q_type, written_answer)
+                   VALUES %s""",
+                attempt_questions,
+                template="(%s, %s, %s, %s::jsonb, %s, %s, %s, %s)",
+                page_size=200,
+            )
         conn.commit()
     return {
         "attempt_id": attempt_id,
@@ -1456,6 +1477,36 @@ def _mark_collective_quiz_attempt_failed(attempt_id: int):
                 (attempt_id,),
             )
         conn.commit()
+
+
+def _stop_latest_collective_quiz_attempt(user_id: int) -> Optional[Dict[str, Any]]:
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, quiz_title, current_message_id
+                   FROM collective_quiz_attempts
+                   WHERE telegram_user_id = %s AND status = 'started'
+                   ORDER BY started_at DESC, id DESC
+                   LIMIT 1 FOR UPDATE""",
+                (user_id,),
+            )
+            attempt = c.fetchone()
+            if not attempt:
+                return None
+            c.execute(
+                """UPDATE collective_quiz_attempts
+                   SET status = 'stopped', current_poll_id = NULL, current_message_id = NULL
+                   WHERE id = %s AND status = 'started'""",
+                (attempt[0],),
+            )
+            if c.rowcount != 1:
+                return None
+        conn.commit()
+    return {
+        "attempt_id": attempt[0],
+        "quiz_title": attempt[1],
+        "message_id": attempt[2],
+    }
 
 
 def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Optional[tuple]:
@@ -1593,8 +1644,9 @@ async def _send_collective_quiz_question(
             "type": Poll.QUIZ,
             "correct_option_id": answer_index,
             "is_anonymous": False,
-            "open_period": timer,
         }
+        if timer:
+            poll_kwargs["open_period"] = timer
         if q_type != "written" and explanation:
             poll_kwargs["explanation"] = explanation[:200]
         poll_message = await _telegram_call_with_retry(bot.send_poll, **poll_kwargs)
@@ -1694,7 +1746,9 @@ def build_bot_app(webapp_url: str = ""):
                 f"🎯 <b>دعوة كويز جماعي</b>\n\n"
                 f"<b>{html.escape(quiz_info['title'])}</b>\n"
                 f"عدد الأسئلة: <b>{quiz_info['question_count']}</b>\n\n"
-                "كل سؤال سيظهر هنا في محادثتك الخاصة. أجب قبل انتهاء الوقت لتنتقل للسؤال التالي.\n"
+                "يظهر السؤال التالي بعد إجابتك. إذا انتهى المؤقت دون إجابة، يُسجل السؤال كتخطي وينتقل الكويز للسؤال التالي. "
+                "بدون مؤقت، يبقى السؤال مفتوحاً حتى تجيب أو ترسل /stop.\n"
+                "أرسل /stop في أي وقت لإنهاء الكويز؛ لن تصلك أسئلة أخرى بعد ذلك.\n\n"
                 "هل أنت مستعد؟",
                 parse_mode=ParseMode.HTML,
                 reply_markup=keyboard,
@@ -1831,15 +1885,14 @@ def build_bot_app(webapp_url: str = ""):
         if not query.message or query.message.chat.type != "private":
             await query.answer("افتح رابط الكويز في محادثة خاصة مع البوت.", show_alert=True)
             return
-        quiz_info = await run_in_threadpool(_collective_quiz_start_info, token)
-        if not quiz_info or not quiz_info["is_active"] or quiz_info["question_count"] < 1:
-            await query.answer("هذا الكويز غير متاح حالياً.", show_alert=True)
-            return
+        await query.answer("جارٍ تجهيز أول سؤال...")
         attempt = await run_in_threadpool(_create_collective_quiz_attempt, token, query.from_user)
         if not attempt:
-            await query.answer("تعذر بدء الكويز؛ ربما تم إيقافه.", show_alert=True)
+            try:
+                await query.edit_message_text("هذا الكويز غير متاح حالياً أو تم إيقافه.")
+            except Exception:
+                logger.exception("Failed to update the quiz start message")
             return
-        await query.answer("بالتوفيق! يبدأ الكويز الآن.")
         if attempt["previous_poll_id"] and attempt["previous_message_id"]:
             try:
                 await context.bot.stop_poll(
@@ -1849,13 +1902,41 @@ def build_bot_app(webapp_url: str = ""):
             except Exception:
                 logger.info("Previous participant poll was already closed")
         try:
-            await query.edit_message_text("🚀 بدأ الكويز! أجب عن الأسئلة التي تصلك بالترتيب.")
+            await query.edit_message_text(
+                "🚀 بدأ الكويز! أجب عن كل سؤال لتنتقل إلى التالي.\n"
+                "أرسل /stop في أي وقت لإنهاء المحاولة؛ لن تصلك أسئلة أخرى."
+            )
         except Exception:
             pass
         await _send_collective_quiz_question(
             context.bot,
             attempt["attempt_id"],
             attempt["position"],
+        )
+
+    async def stop_collective_quiz_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        msg = update.effective_message
+        user = update.effective_user
+        chat = update.effective_chat
+        if not msg or not user or not chat:
+            return
+        if chat.type != "private":
+            await msg.reply_text("أرسل /stop في محادثتك الخاصة مع البوت لإيقاف الكويز.")
+            return
+
+        stopped = await run_in_threadpool(_stop_latest_collective_quiz_attempt, user.id)
+        if not stopped:
+            await msg.reply_text("لا توجد محاولة كويز جارية لإيقافها.")
+            return
+        if stopped["message_id"]:
+            try:
+                await context.bot.stop_poll(chat_id=user.id, message_id=stopped["message_id"])
+            except Exception:
+                logger.exception("Could not close the current poll after /stop")
+        await msg.reply_text(
+            f"تم إيقاف كويز «{stopped['quiz_title']}». لن تُرسل أسئلة أخرى. "
+            "إذا ظل الاستطلاع ظاهراً، تجاهله. "
+            "يمكنك بدء محاولة جديدة من رابط الكويز."
         )
 
     async def collective_quiz_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1915,6 +1996,7 @@ def build_bot_app(webapp_url: str = ""):
             await update.message.reply_text(f"تعذر استخراج الأسئلة: {e}")
 
     application.add_handler(CommandHandler("start", start_cmd))
+    application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
     application.add_handler(CommandHandler("id", id_cmd))
     application.add_handler(CallbackQueryHandler(job_callback, pattern=r"^job:(pause|resume|cancel|refresh):\d+$"))
     application.add_handler(CallbackQueryHandler(collective_quiz_start_callback, pattern=r"^cq:start:[A-Za-z0-9_-]{10,50}$"))
@@ -1938,6 +2020,11 @@ async def setup_webhook(request: Request):
             secret_token=_telegram_webhook_secret(BOT_TOKEN),
             allowed_updates=Update.ALL_TYPES,
         )
+        await bot_app.bot.set_my_commands([
+            BotCommand("start", "بدء البوت أو الكويز"),
+            BotCommand("stop", "إيقاف الكويز الجاري"),
+            BotCommand("id", "عرض معرّف المحادثة"),
+        ])
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
@@ -3159,7 +3246,7 @@ def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str
         raise HTTPException(status_code=400, detail="قائمة الأسئلة تحتوي على عناصر مكررة.")
     if req.delay_sec not in (0, 1, 2, 3, 5):
         raise HTTPException(status_code=400, detail="الفاصل بين الأسئلة غير صالح.")
-    if not 5 <= req.question_timer <= 600:
+    if req.question_timer != 0 and not 5 <= req.question_timer <= 600:
         raise HTTPException(status_code=400, detail="مدة الإجابة يجب أن تكون بين 5 و600 ثانية.")
 
     bank = get_bank_record(req.bank_id)
