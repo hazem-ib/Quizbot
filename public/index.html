@@ -355,8 +355,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .question-order-copy small { display: block; color: var(--hint); font-size: .68rem; margin-bottom: 3px; }
 .question-order-copy span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
 .bank-order-item { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 6px; margin-bottom: 10px; }
-.bank-order-item.is-dragging { opacity: .48; }
-.bank-order-grip { position: sticky; top: 72px; display: grid; place-items: center; width: 34px; min-height: 52px; padding: 8px 0; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; color: var(--hint); background: var(--surface-2); cursor: grab; touch-action: none; }
+.bank-order-item.is-dragging { opacity: .2; transform: scale(.985); }
+.bank-order-floating { position: fixed !important; top: 0; left: 0; z-index: 10001; margin: 0; pointer-events: none; opacity: .97; background: var(--surface-2); border-radius: 14px; box-shadow: 0 16px 32px rgba(0,0,0,.42); transform: translate3d(var(--drag-x), var(--drag-y), 0) scale(1.025) rotate(-.2deg); transform-origin: center; will-change: transform; }
+.bank-order-grip { display: grid; place-items: center; width: 34px; min-height: 52px; padding: 8px 0; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; color: var(--hint); background: var(--surface-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .bank-order-grip:active { color: var(--accent); cursor: grabbing; }
 .bank-order-grip svg { width: 19px; height: 19px; }
 .bank-order-card .row-actions { display: none; }
@@ -2342,14 +2343,84 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const item = handle.closest(".bank-order-item");
       if (!item) return;
       event.preventDefault();
-      activeBankOrderDrag = { item, list: item.parentElement, pointerId: event.pointerId };
+      const bounds = item.getBoundingClientRect();
+      const floating = item.cloneNode(true);
+      floating.classList.add("bank-order-floating");
+      floating.setAttribute("aria-hidden", "true");
+      floating.style.width = `${bounds.width}px`;
+      floating.style.setProperty("--drag-x", `${bounds.left}px`);
+      floating.style.setProperty("--drag-y", `${bounds.top}px`);
+      document.body.appendChild(floating);
+      activeBankOrderDrag = {
+        item,
+        list: item.parentElement,
+        pointerId: event.pointerId,
+        floating,
+        offsetX: event.clientX - bounds.left,
+        offsetY: event.clientY - bounds.top,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        originalNext: item.nextElementSibling,
+        frameId: 0,
+      };
       item.classList.add("is-dragging");
+      handle.setPointerCapture(event.pointerId);
+      activeBankOrderDrag.frameId = requestAnimationFrame(updateBankQuestionDrag);
     }
 
     function syncBankQuestionOrderFromList() {
       questionOrderDraftIds = Array.from(document.querySelectorAll("#questionsList .bank-order-item"))
         .map(item => Number(item.dataset.questionId))
         .filter(id => Number.isInteger(id));
+    }
+
+    function moveBankQuestionPlaceholder(drag) {
+      const rows = Array.from(drag.list.children).filter(item => item !== drag.item);
+      let low = 0;
+      let high = rows.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        const bounds = rows[middle].getBoundingClientRect();
+        if (drag.clientY < bounds.top + bounds.height / 2) high = middle;
+        else low = middle + 1;
+      }
+
+      const reference = rows[low] || null;
+      if (drag.item.nextElementSibling === reference || (!reference && drag.item === drag.list.lastElementChild)) return;
+      const oldRows = Array.from(drag.list.children);
+      const fromIndex = oldRows.indexOf(drag.item);
+      const toIndex = reference ? oldRows.indexOf(reference) : oldRows.length;
+      const firstIndex = Math.min(fromIndex, toIndex);
+      const lastIndex = Math.max(fromIndex, toIndex);
+      const affectedRows = oldRows.slice(firstIndex, lastIndex + 1).filter(item => item !== drag.item);
+      const oldTops = new Map(affectedRows.map(item => [item, item.getBoundingClientRect().top]));
+
+      drag.list.insertBefore(drag.item, reference);
+      affectedRows.forEach(item => {
+        const offset = oldTops.get(item) - item.getBoundingClientRect().top;
+        if (Math.abs(offset) < 1 || typeof item.animate !== "function") return;
+        item.getAnimations().forEach(animation => animation.cancel());
+        item.animate(
+          [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0)" }],
+          { duration: 150, easing: "cubic-bezier(.2,.8,.2,1)" }
+        );
+      });
+    }
+
+    function updateBankQuestionDrag() {
+      const drag = activeBankOrderDrag;
+      if (!drag) return;
+      drag.floating.style.setProperty("--drag-x", `${drag.clientX - drag.offsetX}px`);
+      drag.floating.style.setProperty("--drag-y", `${drag.clientY - drag.offsetY}px`);
+
+      const edgeSize = 90;
+      if (drag.clientY < edgeSize) {
+        window.scrollBy(0, -Math.max(3, ((edgeSize - drag.clientY) / edgeSize) * 15));
+      } else if (drag.clientY > window.innerHeight - edgeSize) {
+        window.scrollBy(0, Math.max(3, ((drag.clientY - (window.innerHeight - edgeSize)) / edgeSize) * 15));
+      }
+      moveBankQuestionPlaceholder(drag);
+      drag.frameId = requestAnimationFrame(updateBankQuestionDrag);
     }
 
     function moveBankQuestionWithKeyboard(event, handle) {
@@ -2370,22 +2441,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const drag = activeBankOrderDrag;
       if (!drag || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
-      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".bank-order-item");
-      if (target && target.parentElement === drag.list && target !== drag.item) {
-        const bounds = target.getBoundingClientRect();
-        drag.list.insertBefore(drag.item, event.clientY < bounds.top + bounds.height / 2 ? target : target.nextSibling);
-      }
-      const edgeSize = 84;
-      if (event.clientY < edgeSize) window.scrollBy(0, -Math.max(5, (edgeSize - event.clientY) / 5));
-      else if (event.clientY > window.innerHeight - edgeSize) {
-        window.scrollBy(0, Math.max(5, (event.clientY - (window.innerHeight - edgeSize)) / 5));
-      }
+      drag.clientX = event.clientX;
+      drag.clientY = event.clientY;
     }, { passive: false });
 
     function finishBankQuestionDrag(event) {
       const drag = activeBankOrderDrag;
       if (!drag || event.pointerId !== drag.pointerId) return;
+      cancelAnimationFrame(drag.frameId);
+      if (event.type === "pointercancel") {
+        if (drag.originalNext?.parentElement === drag.list) drag.list.insertBefore(drag.item, drag.originalNext);
+        else drag.list.appendChild(drag.item);
+      }
       drag.item.classList.remove("is-dragging");
+      drag.floating.remove();
       activeBankOrderDrag = null;
       syncBankQuestionOrderFromList();
       renderQuestions();
