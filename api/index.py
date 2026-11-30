@@ -5,6 +5,7 @@ import csv
 import json
 import hmac
 import hashlib
+import logging
 import urllib.parse
 import asyncio
 import random
@@ -50,6 +51,9 @@ def build_bank_pdf_bytes(
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
+TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quiz Management & Governance System")
 
@@ -92,8 +96,24 @@ def _get_job_control(job_id: int) -> str:
         return _job_controls.get(job_id, "running")
 
 
+def _clear_job_control(job_id: int):
+    with _job_controls_lock:
+        _job_controls.pop(job_id, None)
+
+
 def _clean_db_url(url: str) -> str:
     return url.replace("&channel_binding=require", "").replace("?channel_binding=require", "")
+
+
+def _telegram_webhook_secret(bot_token: str) -> str:
+    return hmac.new(bot_token.encode(), b"QuizbotTelegramWebhookSecret", hashlib.sha256).hexdigest()
+
+
+def _is_valid_telegram_webhook_secret(received_secret: str, bot_token: str) -> bool:
+    return bool(received_secret and bot_token) and hmac.compare_digest(
+        _telegram_webhook_secret(bot_token),
+        received_secret,
+    )
 
 
 def get_pool() -> pool.ThreadedConnectionPool:
@@ -290,7 +310,7 @@ def on_startup():
         init_db()
         cleanup_old_logs()
     except Exception:
-        pass
+        logger.exception("Application startup initialization failed")
 
 
 def cleanup_old_logs(force: bool = False):
@@ -459,32 +479,76 @@ def write_audit_log(
         conn.commit()
 
 
+def _validate_telegram_init_data(
+    init_data: str,
+    bot_token: str,
+    now: Optional[int] = None,
+) -> Dict[str, str]:
+    if not init_data or not init_data.strip():
+        raise ValueError("غير مصرح: يجب فتح التطبيق من داخل تيليجرام.")
+    if len(init_data) > 8192:
+        raise ValueError("بيانات هوية تيليجرام غير صالحة.")
+
+    try:
+        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+    except ValueError as exc:
+        raise ValueError("بيانات هوية تيليجرام غير صالحة.") from exc
+
+    parsed: Dict[str, str] = {}
+    for key, value in pairs:
+        if key in parsed:
+            raise ValueError("بيانات هوية تيليجرام غير صالحة.")
+        parsed[key] = value
+    hash_val = parsed.pop("hash", None)
+    if not hash_val or not re.fullmatch(r"[0-9a-f]{64}", hash_val):
+        raise ValueError("توقيع تيليجرام مفقود أو غير صالح.")
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+
+    if not hmac.compare_digest(calculated_hash, hash_val):
+        raise ValueError("فشل التحقق الأمني من هوية تيليجرام.")
+
+    try:
+        auth_date = int(parsed["auth_date"])
+    except (KeyError, ValueError) as exc:
+        raise ValueError("بيانات هوية تيليجرام منتهية أو غير صالحة.") from exc
+    current_time = int(time.time()) if now is None else now
+    if (
+        auth_date > current_time + TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS
+        or current_time - auth_date > TELEGRAM_INIT_DATA_MAX_AGE_SECONDS
+    ):
+        raise ValueError("انتهت صلاحية بيانات هوية تيليجرام. أعد فتح التطبيق.")
+    return parsed
+
+
 def verify_actor(init_data: str) -> Dict[str, Any]:
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="متغير BOT_TOKEN غير مضاف في إعدادات البيئة.")
     init_db()
-    if not init_data or not init_data.strip():
-        raise HTTPException(status_code=403, detail="غير مصرح: يجب فتح التطبيق من داخل تيليجرام.")
+    try:
+        parsed = _validate_telegram_init_data(init_data, BOT_TOKEN)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    parsed = dict(urllib.parse.parse_qsl(init_data))
-    hash_val = parsed.pop("hash", None)
-    if not hash_val:
-        raise HTTPException(status_code=403, detail="توقيع تيليجرام مفقود.")
-
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
-    calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
-
-    if calculated_hash != hash_val:
-        raise HTTPException(status_code=403, detail="فشل التحقق الأمني من هوية تيليجرام.")
-
-    user_info = json.loads(parsed.get("user", "{}"))
+    try:
+        user_info = json.loads(parsed.get("user", "{}"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=403, detail="تعذر قراءة بيانات مستخدم تيليجرام.") from exc
+    if not isinstance(user_info, dict):
+        raise HTTPException(status_code=403, detail="تعذر قراءة بيانات مستخدم تيليجرام.")
     user_id = user_info.get("id")
     display_name = format_display_name(user_info)
     if not user_id:
         raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.")
 
-    user_id = int(user_id)
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.") from exc
+    if user_id <= 0:
+        raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.")
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
@@ -668,6 +732,9 @@ def get_base_url(request: Request) -> str:
     render_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
     if render_url:
         return render_url.rstrip("/")
+    vercel_url = os.environ.get("VERCEL_URL", "").strip()
+    if vercel_url:
+        return f"https://{vercel_url.removeprefix('https://').rstrip('/')}"
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
     return f"https://{host}".rstrip("/")
 
@@ -1126,7 +1193,10 @@ async def setup_webhook(request: Request):
 
     bot_app = build_bot_app(base_url)
     async with bot_app:
-        await bot_app.bot.set_webhook(url=webhook_url)
+        await bot_app.bot.set_webhook(
+            url=webhook_url,
+            secret_token=_telegram_webhook_secret(BOT_TOKEN),
+        )
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
@@ -1140,6 +1210,9 @@ async def setup_webhook(request: Request):
 @app.post("/api/webhook")
 @app.post("/webhook")
 async def telegram_webhook(request: Request):
+    provided_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not _is_valid_telegram_webhook_secret(provided_secret, BOT_TOKEN):
+        raise HTTPException(status_code=403, detail="توقيع طلب تيليجرام غير صالح.")
     base_url = get_base_url(request)
     data = await request.json()
     bot_app = build_bot_app(base_url)
@@ -2520,7 +2593,7 @@ def _finalize_publish_job(job_id: int, status: str, sent_count: int, failed_coun
         conn.commit()
 
 
-async def execute_publish_job(
+async def _execute_publish_job(
     job_id: int,
     q_ids: List[int],
     target_chat,
@@ -2536,7 +2609,6 @@ async def execute_publish_job(
     is_retry: bool = False,
     send_titles: bool = False,
 ):
-    _set_job_control(job_id, "running")
     started_mono = time.monotonic()
     q_map = await run_in_threadpool(_load_publish_job_rows, job_id, q_ids)
     ordered_rows = [q_map[qid] for qid in q_ids if qid in q_map]
@@ -2798,6 +2870,13 @@ async def execute_publish_job(
         "publish_quiz",
         finish_msg,
     )
+
+
+async def execute_publish_job(job_id: int, *args: Any, **kwargs: Any):
+    try:
+        await _execute_publish_job(job_id, *args, **kwargs)
+    finally:
+        _clear_job_control(job_id)
 
 
 @app.post("/api/publish_batch")

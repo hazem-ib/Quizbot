@@ -319,6 +319,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .tg-bubble blockquote { margin: 6px 0; padding: 4px 10px; border-right: 3px solid rgba(255,255,255,.5); background: rgba(255,255,255,.08); border-radius: 0 8px 8px 0; }
 .tg-bubble a { color: #8cc8ff; text-decoration: underline; }
 .tg-bubble code { background: rgba(0,0,0,.25); padding: 1px 5px; border-radius: 6px; font-family: monospace; font-size: .84rem; }
+.tg-bubble tg-spoiler { background: rgba(0,0,0,.45); color: transparent; border-radius: 4px; cursor: pointer; }
+.tg-bubble tg-spoiler:hover { color: #fff; }
 .tg-kb-preview { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .tg-kb-row { display: flex; gap: 4px; }
 .tg-kb-pill {
@@ -1322,6 +1324,60 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         .replace(/"/g, "&quot;");
     }
 
+    function inlineJsString(value) {
+      const literal = JSON.stringify(String(value))
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026")
+        .replace(/\u2028/g, "\\u2028")
+        .replace(/\u2029/g, "\\u2029");
+      return escHtml(literal);
+    }
+
+    function sanitizeTelegramHtml(markup) {
+      const allowedTags = new Set([
+        "A", "B", "BLOCKQUOTE", "BR", "CODE", "DEL", "EM", "I", "INS",
+        "PRE", "S", "SPAN", "STRIKE", "STRONG", "TG-SPOILER", "U"
+      ]);
+      const discardedTags = new Set(["IFRAME", "OBJECT", "SCRIPT", "STYLE", "SVG", "MATH"]);
+      const parsed = new DOMParser().parseFromString(String(markup || ""), "text/html");
+      const fragment = document.createDocumentFragment();
+
+      const copySafeNode = (node, parent) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          parent.appendChild(document.createTextNode(node.nodeValue || ""));
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+        const tag = node.tagName;
+        if (discardedTags.has(tag)) return;
+        if (!allowedTags.has(tag)) {
+          node.childNodes.forEach(child => copySafeNode(child, parent));
+          return;
+        }
+
+        const cleanNode = document.createElement(tag.toLowerCase());
+        if (tag === "A") {
+          try {
+            const href = new URL(node.getAttribute("href") || "", window.location.href);
+            if (["http:", "https:", "tg:"].includes(href.protocol)) {
+              cleanNode.setAttribute("href", href.href);
+              cleanNode.setAttribute("target", "_blank");
+              cleanNode.setAttribute("rel", "noopener noreferrer");
+            }
+          } catch (_) {}
+        } else if (tag === "SPAN" && node.classList.contains("tg-spoiler")) {
+          cleanNode.className = "tg-spoiler";
+        }
+        node.childNodes.forEach(child => copySafeNode(child, cleanNode));
+        parent.appendChild(cleanNode);
+      };
+
+      parsed.body.childNodes.forEach(node => copySafeNode(node, fragment));
+      return fragment;
+    }
+
     function showToast(msg, ms = 3200) {
       let stack = document.getElementById("toastStack");
       if (!stack) {
@@ -1559,18 +1615,18 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span class="badge">${b.count} سؤال</span>
             </div>
             <div class="bank-actions-grid">
-              <button class="btn btn-sm btn-primary-glass" onclick="openBankQuestions(${b.id}, '${escHtml(b.name)}', ${b.can_edit}, ${b.can_delete})">
+              <button class="btn btn-sm btn-primary-glass" onclick="openBankQuestions(${b.id}, ${inlineJsString(b.name)}, ${b.can_edit}, ${b.can_delete})">
                 <svg class="ico ico-sm"><use href="#i-folder"/></svg> عرض المحتوى
               </button>
-              <button class="btn btn-sm btn-outline" onclick="openPdfStudioModal(${b.id}, '${escHtml(b.name)}')">
+              <button class="btn btn-sm btn-outline" onclick="openPdfStudioModal(${b.id}, ${inlineJsString(b.name)})">
                 <svg class="ico ico-sm"><use href="#i-download"/></svg> تصدير PDF
               </button>
             </div>
             <div class="bank-secondary-bar">
-              <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(${b.id}, '${escHtml(b.name)}')">
+              <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(${b.id}, ${inlineJsString(b.name)})">
                 <svg class="ico ico-sm"><use href="#i-download"/></svg> CSV
               </button>
-              ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, '${escHtml(b.name)}')"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
+              ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, ${inlineJsString(b.name)})"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
               ${b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${b.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
             </div>
           </div>`);
@@ -2098,7 +2154,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       sec.style.display = "block";
       wrap.innerHTML = pdfAvailableCategories.map(cat => {
         const isSel = pdfSelectedCategories.has(cat);
-        return `<span class="cat-chip ${isSel ? 'selected' : ''}" onclick="togglePdfCategoryChip('${escHtml(cat)}')">${escHtml(cat)}</span>`;
+        return `<span class="cat-chip ${isSel ? 'selected' : ''}" onclick="togglePdfCategoryChip(${inlineJsString(cat)})">${escHtml(cat)}</span>`;
       }).join("");
     }
 
@@ -2462,7 +2518,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const body = document.getElementById("bcBodyInput").value || "";
       document.getElementById("bcCharCounter").textContent = `${body.length} / 4000`;
       const bubble = document.getElementById("bcPreviewBubble");
-      bubble.innerHTML = body.trim() ? body : `<span style="opacity:.5;">ستظهر معاينة الرسالة هنا...</span>`;
+      if (body.trim()) {
+        bubble.replaceChildren(sanitizeTelegramHtml(body));
+      } else {
+        bubble.innerHTML = `<span style="opacity:.5;">ستظهر معاينة الرسالة هنا...</span>`;
+      }
 
       const kbBox = document.getElementById("bcPreviewKeyboard");
       kbBox.innerHTML = "";

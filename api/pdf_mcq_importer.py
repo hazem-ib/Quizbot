@@ -1,7 +1,7 @@
 import hashlib
 import re
 from typing import Any, Dict, List, Optional, Tuple
-import fitz  # PyMuPDF
+import pymupdf as fitz
 
 
 Q_START_RE = re.compile(
@@ -211,6 +211,13 @@ def extract_pdf_lines(pdf_bytes: bytes) -> List[Dict[str, Any]]:
         raise ValueError("حجم ملف PDF يتجاوز الحد المسموح به للأمان والأداء (25 ميجابايت).")
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        return _extract_pdf_lines_from_document(pdf_bytes, doc)
+    finally:
+        doc.close()
+
+
+def _extract_pdf_lines_from_document(pdf_bytes: bytes, doc: fitz.Document) -> List[Dict[str, Any]]:
     if doc.page_count == 0:
         raise ValueError("ملف PDF لا يحتوي على صفحات.")
     _enforce_pdf_limits(pdf_bytes, doc)

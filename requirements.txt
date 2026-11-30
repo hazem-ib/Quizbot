@@ -8,4 +8,3 @@ python-telegram-bot
 pymupdf
 arabic-reshaper
 python-bidi
-PyMuPDF
