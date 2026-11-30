@@ -793,17 +793,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         <div class="switch-row">
           <div>
-            <span>إخفاء هوية المشاركين في التصويت</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند التعطيل، قد تظهر أسماء المشاركين وفق إعدادات تيليجرام.</small>
+            <span>إخفاء هوية المصوّتين عن بقية المجموعة</span>
+            <small style="display:block; color:var(--hint); font-size:0.75rem;">
+              عند التعطيل، يظهر اسم كل مصوّت واختياره لجميع أعضاء المجموعة داخل استطلاع تيليجرام.
+            </small>
           </div>
           <input type="checkbox" id="pubAnonymous" checked />
         </div>
 
         <div class="switch-row">
           <div>
-            <span>تسجيل المشاركين وإجاباتهم</span>
+            <span>عرض المشاركين وإجاباتهم في لوحة الموقع</span>
             <small style="display:block; color:var(--hint); font-size:0.75rem;">
-              تظهر الردود في لوحة الموقع. يتطلب تصويتاً غير مجهول، ولا يعمل مع القنوات. للمقالي يُرسل استطلاع تقييم ذاتي.
+              يتطلب تصويتاً غير مجهول، لذلك ستظهر أسماء المصوّتين واختياراتهم لبقية أعضاء المجموعة أيضاً. لا يعمل مع القنوات.
+              للمقالي يُرسل استطلاع تقييم ذاتي.
               يُسجّل من يصوّت فقط؛ تيليجرام لا يكشف من شاهد الاستطلاع دون إجابة.
             </small>
           </div>
@@ -868,7 +871,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <div class="switch-row">
           <div>
             <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">عند التعطيل، تبقى الإحصاءات الإجمالية فقط دون أسماء أو تفاصيل الإجابات.</small>
+            <small style="display:block; color:var(--hint); font-size:0.75rem;">
+              الكويز يُحل في محادثة خاصة منفصلة لكل مشارك؛ لا تظهر إجاباته للمشاركين الآخرين. عند التعطيل، تبقى الإحصاءات الإجمالية فقط.
+            </small>
           </div>
           <input type="checkbox" id="cqTrackResponses" />
         </div>

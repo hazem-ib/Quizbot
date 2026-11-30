@@ -25,11 +25,14 @@ deploying so Telegram receives poll updates and registers the `/start` and
 `/stop` commands.
 
 Response tracking can be enabled per collective quiz or publishing job. When
-enabled, the dashboard shows named poll answers; polls are non-anonymous, and
-channels are rejected because Telegram does not provide voter identities for
-channel polls. Written questions sent as publishing jobs include a yes/no
-self-assessment poll when tracking is enabled. Telegram does not report who
-opened a poll without voting, so the dashboard lists submitted answers only.
+enabled for a publishing job, the dashboard shows named poll answers and polls
+are non-anonymous, so group members can also see who voted and which option they
+selected. Channels are rejected because Telegram does not provide voter
+identities for channel polls. Written questions sent as publishing jobs include
+a yes/no self-assessment poll when tracking is enabled. Collective quizzes run
+in a separate private chat for each participant, so their answers are visible
+to the owner in the dashboard but not to other participants. Telegram does not
+report who opened a poll without voting, so only submitted answers are listed.
 
 Install dependencies with `pip install -r requirements.txt`. Run the available
 Python tests with `python -m unittest discover -s tests`.
