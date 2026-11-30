@@ -728,13 +728,26 @@ def _insert_questions_into_bank(
             raise HTTPException(status_code=400, detail=f"تعذر حفظ الأسئلة: {str(e)}")
 
 
-def get_base_url(request: Request) -> str:
+def _configured_base_url() -> str:
+    app_url = os.environ.get("APP_BASE_URL", "").strip()
+    if app_url:
+        return app_url.rstrip("/")
     render_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
     if render_url:
         return render_url.rstrip("/")
+    azure_hostname = os.environ.get("WEBSITE_HOSTNAME", "").strip()
+    if azure_hostname:
+        return f"https://{azure_hostname.removeprefix('https://').rstrip('/')}"
     vercel_url = os.environ.get("VERCEL_URL", "").strip()
     if vercel_url:
         return f"https://{vercel_url.removeprefix('https://').rstrip('/')}"
+    return ""
+
+
+def get_base_url(request: Request) -> str:
+    configured_url = _configured_base_url()
+    if configured_url:
+        return configured_url
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
     return f"https://{host}".rstrip("/")
 
@@ -1029,7 +1042,7 @@ def build_bot_app(webapp_url: str = ""):
             await update.message.reply_text("عذراً، أنت لست مشرفاً في البوت.")
             return
 
-        url = webapp_url or os.environ.get("RENDER_EXTERNAL_URL", "")
+        url = webapp_url or _configured_base_url()
         keyboard = [[InlineKeyboardButton("فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))]]
         await update.message.reply_text(
             f"أهلاً بك يا **{display_name}** ({profile['tag']}).\nاضغط على الزر أدناه لفتح لوحة التحكم.",
@@ -1201,7 +1214,7 @@ async def setup_webhook(request: Request):
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
     return {
-        "status": "Webhook & Menu Button configured successfully on Render!",
+        "status": "Webhook & Menu Button configured successfully.",
         "app_url": base_url,
         "webhook_url": webhook_url,
     }

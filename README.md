@@ -11,3 +11,30 @@ Telegram's required webhook secret token.
 
 Install dependencies with `pip install -r requirements.txt`. Run the available
 Python tests with `python -m unittest discover -s tests`.
+
+## Deploy to Azure App Service
+
+Create a **Linux Web App** with the Python 3.12 runtime, and connect its
+Deployment Center to this repository's `main` branch. Set this startup command
+in the Web App's Configuration:
+
+```sh
+python -m uvicorn api.index:app --host 0.0.0.0 --port 8000
+```
+
+In **Configuration > Application settings**, add:
+
+- `BOT_TOKEN`: the Telegram bot token.
+- `DATABASE_URL`: the PostgreSQL connection URL. The app can continue using its
+  existing database; make sure that database accepts connections from Azure
+  before switching the web app, and do not point at a new empty database unless
+  you have migrated the data.
+- `APP_BASE_URL` (optional): the app's public HTTPS URL, such as
+  `https://<app-name>.azurewebsites.net`. Azure's `WEBSITE_HOSTNAME` is used
+  automatically when this setting is omitted. Set this explicitly when using a
+  custom domain.
+
+Save the settings and restart the Web App. After it is running, open
+`https://<app-name>.azurewebsites.net/api/setup_webhook` once to register the
+Telegram webhook and Web App URL. Keep `BOT_TOKEN` and `DATABASE_URL` in Azure
+Application settings; never commit them to the repository.

@@ -9,9 +9,15 @@ _STARTED_AT = time.monotonic()
 
 
 def _resolve_target_url(request: Request) -> str:
+    app_url = os.environ.get("APP_BASE_URL", "").strip()
+    if app_url:
+        return f"{app_url.rstrip('/')}/health"
     env_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
     if env_url:
         return f"{env_url.rstrip('/')}/health"
+    azure_hostname = os.environ.get("WEBSITE_HOSTNAME", "").strip()
+    if azure_hostname:
+        return f"https://{azure_hostname.removeprefix('https://').rstrip('/')}/health"
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
     if host:
         return f"https://{host.rstrip('/')}/health"
@@ -40,5 +46,5 @@ def cron_config(request: Request):
         "url": target_url,
         "host": parsed.netloc,
         "recommended_interval_minutes": 10,
-        "note": "Use an external scheduler (such as cron-job.org or UptimeRobot) on this URL; Render free tier still has a monthly runtime quota.",
+        "note": "Use an external scheduler (such as cron-job.org or UptimeRobot) on this URL if periodic health checks are needed.",
     }
