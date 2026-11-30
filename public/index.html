@@ -328,7 +328,33 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .select-q-item:last-child { border-bottom: none; }
 .select-q-item input[type="checkbox"] { margin-top: 1px; }
 .select-q-item > span { min-width: 0; overflow-wrap: anywhere; }
-.select-q-item.excluded { opacity: .4; text-decoration: line-through; }
+.select-q-item.excluded { opacity: .58; }
+.question-picker { max-height: 340px; padding: 5px; background: #202023; border: 1px solid var(--hairline); }
+.question-picker-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 11px; padding: 12px; margin: 3px 0; border: 1px solid transparent; border-radius: 14px; cursor: pointer; transition: background .15s, border-color .15s, opacity .15s; }
+.question-picker-row:hover { background: rgba(255,255,255,.035); }
+.question-picker-row:has(input:checked) { background: rgba(10,132,255,.09); border-color: rgba(10,132,255,.18); }
+.question-picker-row input { margin: 2px 0 0; }
+.question-picker-content { min-width: 0; }
+.question-picker-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 5px; }
+.question-bank-number { color: #dcecff; font-size: .75rem; font-weight: 750; }
+.question-db-id, .question-category { color: var(--hint); font-size: .69rem; }
+.question-picker-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--text); font-size: .83rem; line-height: 1.5; overflow-wrap: anywhere; }
+.question-order-panel { margin: 12px 0 16px; padding: 13px; border: 1px solid rgba(10,132,255,.2); border-radius: 16px; background: linear-gradient(145deg, rgba(10,132,255,.08), rgba(255,255,255,.015)); }
+.question-order-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 4px; }
+.question-order-heading strong { font-size: .86rem; }
+.question-order-note { display: block; color: var(--hint); font-size: .72rem; line-height: 1.5; margin-bottom: 9px; }
+.question-order-list { display: grid; gap: 6px; max-height: 300px; overflow-y: auto; }
+.question-order-empty { padding: 12px; color: var(--hint); text-align: center; font-size: .78rem; border: 1px dashed rgba(255,255,255,.12); border-radius: 12px; }
+.question-order-item { display: grid; grid-template-columns: 30px 28px minmax(0, 1fr); align-items: center; gap: 8px; padding: 9px; border: 1px solid rgba(255,255,255,.06); border-radius: 12px; background: rgba(0,0,0,.14); }
+.question-order-item.is-dragging { opacity: .45; }
+.question-order-position { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9px; background: var(--accent-soft); color: #9dccff; font-size: .72rem; font-weight: 800; }
+.question-order-grip { display: grid; place-items: center; width: 28px; height: 34px; padding: 0; margin: 0; border: 0; border-radius: 9px; color: var(--hint); background: transparent; cursor: grab; touch-action: none; }
+.question-order-grip:active { color: var(--accent); background: rgba(255,255,255,.07); cursor: grabbing; }
+.question-order-grip svg { width: 18px; height: 18px; }
+.question-order-copy { min-width: 0; }
+.question-order-copy small { display: block; color: var(--hint); font-size: .68rem; margin-bottom: 3px; }
+.question-order-copy span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
+.question-modal-context { margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(10,132,255,.09); border: 1px solid rgba(10,132,255,.16); color: #bcd9ff; font-size: .78rem; line-height: 1.5; }
 .question-type-badge {
   display: inline-flex; align-items: center; padding: 2px 7px; margin-inline-start: 4px;
   border-radius: 999px; font-size: .68rem; font-weight: 700; line-height: 1.4;
@@ -855,7 +881,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>بنك الأسئلة:</label>
         <select id="cqBankSelect" onchange="loadCollectiveQuestionOptions()"></select>
         <label>ابحث عن سؤال:</label>
-        <input type="search" id="cqQuestionSearch" placeholder="اكتب جزءاً من نص السؤال..." oninput="renderCollectiveQuestionOptions()" />
+        <input type="search" id="cqQuestionSearch" placeholder="ابحث برقم السؤال أو نصه أو تصنيفه..." oninput="renderCollectiveQuestionOptions()" />
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0;">
           <strong id="cqSelectedCount" style="color:var(--success); font-size:.82rem;">المحدد: 0</strong>
           <div style="display:flex; gap:6px;">
@@ -863,7 +889,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(false)">إلغاء التحديد</button>
           </div>
         </div>
-        <div id="cqQuestionsList" class="select-list"></div>
+        <div id="cqQuestionsList" class="select-list question-picker"></div>
+        <div class="question-order-panel">
+          <div class="question-order-heading">
+            <strong>ترتيب أسئلة الاختبار</strong>
+            <small id="cqOrderCount" style="color:var(--hint);">0 سؤال</small>
+          </div>
+          <small class="question-order-note">اسحب مقبض السؤال لتغيير مكانه. هذا هو ترتيب الإرسال، إلا إذا فعّلت خلط الأسئلة لكل مشارك.</small>
+          <div id="cqQuestionOrderList" class="question-order-list"></div>
+        </div>
         <div class="hint-box">
           في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
           بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
@@ -1025,6 +1059,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   <div id="qModal" class="modal">
     <div class="modal-content">
       <h3 id="qModalTitle" style="margin-top:0;">إضافة عنصر</h3>
+      <div id="questionModalContext" class="question-modal-context" aria-live="polite"></div>
 
       <label>نوع العنصر:</label>
       <select id="qTypeInput" onchange="toggleQuestionModalFields()">
@@ -1372,6 +1407,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let publishQuestionsCache = [];
     let collectiveQuestionsCache = [];
     let selectedCollectiveQuestionIds = new Set();
+    let collectiveQuestionOrder = [];
+    let activeQuestionOrderDrag = null;
     let currentBankId = null;
     let currentBankName = "";
     let currentBankCanEdit = false;
@@ -1596,6 +1633,97 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const badgeType = normalizedType === "written" || normalizedType === "title" ? normalizedType : "mcq";
       return `<span class="question-type-badge question-type-${badgeType}">${label}</span>`;
     }
+
+    function renderCollectiveQuestionOrder() {
+      const list = document.getElementById("cqQuestionOrderList");
+      if (!list) return;
+      const questionsById = new Map(collectiveQuestionsCache.map(question => [question.id, question]));
+      collectiveQuestionOrder = collectiveQuestionOrder.filter(id =>
+        selectedCollectiveQuestionIds.has(id) && questionsById.has(id)
+      );
+      const orderedQuestions = collectiveQuestionOrder
+        .map(id => questionsById.get(id))
+        .filter(Boolean);
+      document.getElementById("cqOrderCount").textContent =
+        `${orderedQuestions.length} ${orderedQuestions.length === 1 ? "سؤال" : "أسئلة"}`;
+      if (!orderedQuestions.length) {
+        list.innerHTML = `<div class="question-order-empty">حدّد الأسئلة أولاً، وستظهر هنا بالترتيب الذي اخترته.</div>`;
+        return;
+      }
+      list.innerHTML = orderedQuestions.map((question, index) => `
+        <div class="question-order-item" data-question-id="${question.id}">
+          <span class="question-order-position">${index + 1}</span>
+          <button type="button" class="question-order-grip" aria-label="ترتيب سؤال البنك ${question._bankNumber}"
+            title="اسحب لتغيير الترتيب" onpointerdown="startCollectiveQuestionDrag(event, this)"
+            onkeydown="moveCollectiveQuestionWithKeyboard(event, this)">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="8" cy="5" r="1.5"/><circle cx="16" cy="5" r="1.5"/>
+              <circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/>
+              <circle cx="8" cy="19" r="1.5"/><circle cx="16" cy="19" r="1.5"/>
+            </svg>
+          </button>
+          <div class="question-order-copy">
+            <small>سؤال البنك ${question._bankNumber} · ${questionTypeBadgeHtml(question.q_type)}</small>
+            <span title="${escHtml(question.question)}">${escHtml(question.question)}</span>
+          </div>
+        </div>`).join("");
+    }
+
+    function syncCollectiveQuestionOrderFromList() {
+      const list = document.getElementById("cqQuestionOrderList");
+      collectiveQuestionOrder = Array.from(list.querySelectorAll(".question-order-item"))
+        .map(item => Number(item.dataset.questionId))
+        .filter(id => Number.isInteger(id) && selectedCollectiveQuestionIds.has(id));
+      renderCollectiveQuestionOrder();
+    }
+
+    function startCollectiveQuestionDrag(event, handle) {
+      if (event.button !== 0) return;
+      const item = handle.closest(".question-order-item");
+      if (!item) return;
+      event.preventDefault();
+      activeQuestionOrderDrag = {
+        item,
+        list: item.parentElement,
+        pointerId: event.pointerId,
+      };
+      item.classList.add("is-dragging");
+    }
+
+    function moveCollectiveQuestionWithKeyboard(event, handle) {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const item = handle.closest(".question-order-item");
+      const list = document.getElementById("cqQuestionOrderList");
+      const sibling = event.key === "ArrowUp" ? item?.previousElementSibling : item?.nextElementSibling;
+      if (!item || !sibling) return;
+      if (event.key === "ArrowUp") list.insertBefore(item, sibling);
+      else list.insertBefore(sibling, item);
+      const questionId = item.dataset.questionId;
+      syncCollectiveQuestionOrderFromList();
+      document.querySelector(`#cqQuestionOrderList [data-question-id="${questionId}"] .question-order-grip`)?.focus();
+    }
+
+    document.addEventListener("pointermove", event => {
+      const drag = activeQuestionOrderDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".question-order-item");
+      if (!target || target.parentElement !== drag.list || target === drag.item) return;
+      const bounds = target.getBoundingClientRect();
+      drag.list.insertBefore(drag.item, event.clientY < bounds.top + bounds.height / 2 ? target : target.nextSibling);
+    }, { passive: false });
+
+    function finishCollectiveQuestionDrag(event) {
+      const drag = activeQuestionOrderDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      drag.item.classList.remove("is-dragging");
+      activeQuestionOrderDrag = null;
+      syncCollectiveQuestionOrderFromList();
+    }
+
+    document.addEventListener("pointerup", finishCollectiveQuestionDrag);
+    document.addEventListener("pointercancel", finishCollectiveQuestionDrag);
 
     function inlineJsString(value) {
       const literal = JSON.stringify(String(value))
@@ -2151,6 +2279,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("qCategoryBox").style.display = qt === "title" ? "none" : "block";
       document.getElementById("explFieldBox").style.display = qt === "title" ? "none" : "block";
       document.getElementById("qTextLabel").textContent = qt === "title" ? "نص عنوان المحاضرة / الفاصل:" : "نص السؤال:";
+      if (!editingQuestionId) {
+        const questionCount = questionsCache.filter(
+          question => (question.q_type || "mcq").toLowerCase() !== "title"
+        ).length;
+        document.getElementById("questionModalContext").textContent = qt === "title"
+          ? `سيُضاف العنوان في نهاية البنك، بعد ${questionCount} سؤال.`
+          : `سيُضاف السؤال في نهاية البنك بالترتيب رقم ${questionCount + 1}.`;
+      }
     }
 
     function refreshDynamicOptionsUI(selectedIdx = 0) {
@@ -2202,9 +2338,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("qModalTitle").textContent = qId ? "تعديل العنصر" : "إضافة سؤال أو عنوان";
       const box = document.getElementById("dynamicOptionsBox");
       box.innerHTML = "";
+      const questionItems = questionsCache.filter(question => (question.q_type || "mcq").toLowerCase() !== "title");
+      const context = document.getElementById("questionModalContext");
 
       if (qId) {
         const q = questionsCache.find(x => x.id === qId);
+        if (!q) return showToast("تعذر العثور على العنصر المطلوب تعديله.");
+        const bankNumber = questionItems.findIndex(question => question.id === qId) + 1;
+        const itemType = (q.q_type || "mcq").toLowerCase();
+        context.textContent = itemType === "title"
+          ? `عنوان أو فاصل في البنك · المعرّف ${q.id}`
+          : `سؤال البنك ${bankNumber} · المعرّف ${q.id}`;
         const qt = (q.q_type || "mcq").toLowerCase();
         document.getElementById("qTypeInput").value = qt;
         document.getElementById("qCategoryInput").value = q.category || "";
@@ -2220,6 +2364,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           refreshDynamicOptionsUI(0);
         }
       } else {
+        context.textContent = `سيُضاف السؤال في نهاية البنك بالترتيب رقم ${questionItems.length + 1}.`;
         document.getElementById("qTypeInput").value = "mcq";
         document.getElementById("qCategoryInput").value = "";
         document.getElementById("qText").value = "";
@@ -2566,7 +2711,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       pdfStudioItems = rawItems.map(q => {
         const qt = (q.q_type || "mcq").toLowerCase();
         if (qt !== "title") qIdx++;
-        return { ...q, _qIdx: qIdx };
+        return { ...q, _bankNumber: qt === "title" ? null : qIdx };
       });
 
       pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
@@ -2582,22 +2727,22 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           bottomSpacerEl: parts.bot,
           renderItem: (q) => {
             const qt = (q.q_type || "mcq").toLowerCase();
-            let badgeHtml = "";
-            if (qt === "title") {
-              badgeHtml = questionTypeBadgeHtml("title");
-            } else {
-              const typeTag = questionTypeBadgeHtml(qt);
-              const catTag = q.category ? `<span style="color:#64b5ff;">(${escHtml(q.category)})</span> ` : "";
-              badgeHtml = `${q._qIdx}. ${typeTag}${catTag}`;
-            }
             const checked = pdfSelectedIdsSet.has(q.id);
             return `
-              <label class="select-q-item ${checked ? "" : "excluded"}" id="pdf_stu_row_${q.id}" style="cursor:pointer;">
+              <label class="question-picker-row ${checked ? "" : "excluded"}" id="pdf_stu_row_${q.id}" title="${escHtml(q.question)}">
                 <input type="checkbox" class="pdf-stu-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPdfItemToggle(${q.id}, this)" />
-                <span style="line-height:1.4;">${badgeHtml} ${escHtml(q.question)}</span>
+                <span class="question-picker-content">
+                  <span class="question-picker-meta">
+                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${q._bankNumber}</span>` : ""}
+                    <span class="question-db-id">المعرّف ${q.id}</span>
+                    ${questionTypeBadgeHtml(qt)}
+                    ${q.category ? `<span class="question-category">${escHtml(q.category)}</span>` : ""}
+                  </span>
+                  <span class="question-picker-text">${escHtml(q.question)}</span>
+                </span>
               </label>`;
           },
-          estimateHeight: 48,
+          estimateHeight: 78,
           threshold: 250
         });
       }
@@ -3106,10 +3251,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const rawItems = await api(`/api/banks/${bankId}/questions`);
       let qIdx = 0;
       publishQuestionsCache = rawItems.map(q => {
-        const prefix = q.q_type === "title"
-          ? questionTypeBadgeHtml("title")
-          : `${++qIdx}. ${questionTypeBadgeHtml(q.q_type)}`;
-        return { ...q, _prefix: prefix };
+        const bankNumber = q.q_type === "title" ? null : ++qIdx;
+        return { ...q, _bankNumber: bankNumber };
       });
       pubSelectedIdsSet = new Set(publishQuestionsCache.map(q => q.id));
 
@@ -3122,12 +3265,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           renderItem: (q) => {
             const checked = pubSelectedIdsSet.has(q.id);
             return `
-              <label class="select-q-item ${checked ? "" : "excluded"}" id="sel_row_${q.id}" style="cursor:pointer;">
+              <label class="question-picker-row ${checked ? "" : "excluded"}" id="sel_row_${q.id}" title="${escHtml(q.question)}">
                 <input type="checkbox" class="sel-q-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPubItemToggle(${q.id}, this)" />
-                <span style="line-height:1.4;">${q._prefix} ${escHtml(q.question)}</span>
+                <span class="question-picker-content">
+                  <span class="question-picker-meta">
+                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${q._bankNumber}</span>` : ""}
+                    <span class="question-db-id">المعرّف ${q.id}</span>
+                    ${questionTypeBadgeHtml(q.q_type)}
+                    ${q.category ? `<span class="question-category">${escHtml(q.category)}</span>` : ""}
+                  </span>
+                  <span class="question-picker-text">${escHtml(q.question)}</span>
+                </span>
               </label>`;
           },
-          estimateHeight: 46,
+          estimateHeight: 78,
           threshold: 250
         });
       }
@@ -3298,22 +3449,34 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function loadCollectiveQuestionOptions(questionIds = null) {
       const bankId = document.getElementById("cqBankSelect").value;
-      selectedCollectiveQuestionIds = new Set((questionIds || []).map(Number));
+      collectiveQuestionOrder = Array.from(new Set((questionIds || []).map(Number)));
+      selectedCollectiveQuestionIds = new Set(collectiveQuestionOrder);
       collectiveQuestionsCache = [];
       if (!bankId) {
-        renderCollectiveQuestionOptions();
+        document.getElementById("cqQuestionsList").innerHTML =
+          `<div style="padding:12px; color:var(--hint);">اختر بنك الأسئلة لعرض عناصره.</div>`;
+        document.getElementById("cqSelectedCount").textContent = "المحدد: 0 من 0";
+        renderCollectiveQuestionOrder();
         return;
       }
       const list = document.getElementById("cqQuestionsList");
       list.innerHTML = `<div style="padding:12px; color:var(--hint);">جارٍ تحميل الأسئلة...</div>`;
       try {
         const questions = await api(`/api/banks/${bankId}/questions`);
-        collectiveQuestionsCache = questions.filter(question =>
-          question.q_type === "mcq" || question.q_type === "written"
-        );
+        let bankQuestionNumber = 0;
+        collectiveQuestionsCache = questions
+          .filter(question => question.q_type === "mcq" || question.q_type === "written")
+          .map(question => ({ ...question, _bankNumber: ++bankQuestionNumber }));
+        const validQuestionIds = new Set(collectiveQuestionsCache.map(question => question.id));
         selectedCollectiveQuestionIds = new Set(
-          [...selectedCollectiveQuestionIds].filter(id => collectiveQuestionsCache.some(q => q.id === id))
+          [...selectedCollectiveQuestionIds].filter(id => validQuestionIds.has(id))
         );
+        collectiveQuestionOrder = collectiveQuestionOrder.filter(id => selectedCollectiveQuestionIds.has(id));
+        collectiveQuestionsCache.forEach(question => {
+          if (selectedCollectiveQuestionIds.has(question.id) && !collectiveQuestionOrder.includes(question.id)) {
+            collectiveQuestionOrder.push(question.id);
+          }
+        });
         renderCollectiveQuestionOptions();
       } catch (e) {
         list.innerHTML = `<div style="padding:12px; color:var(--danger);">${escHtml(e.message)}</div>`;
@@ -3324,39 +3487,75 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const list = document.getElementById("cqQuestionsList");
       const search = document.getElementById("cqQuestionSearch").value.trim().toLowerCase();
       const filtered = collectiveQuestionsCache.filter(question =>
-        !search || (question.question || "").toLowerCase().includes(search)
+        !search ||
+        (question.question || "").toLowerCase().includes(search) ||
+        (question.category || "").toLowerCase().includes(search) ||
+        String(question._bankNumber).includes(search) ||
+        String(question.id).includes(search)
       );
       document.getElementById("cqSelectedCount").textContent =
-        `المحدد: ${selectedCollectiveQuestionIds.size}`;
+        `المحدد: ${selectedCollectiveQuestionIds.size} من ${collectiveQuestionsCache.length}`;
       if (!filtered.length) {
         list.innerHTML = `<div style="padding:12px; color:var(--hint);">لا توجد أسئلة اختيار من متعدد أو أسئلة مقالية في هذا البنك.</div>`;
+        renderCollectiveQuestionOrder();
         return;
       }
       list.innerHTML = filtered.map(question => `
-        <label class="select-q-item">
-          <input type="checkbox" ${selectedCollectiveQuestionIds.has(question.id) ? "checked" : ""}
+        <label class="question-picker-row ${selectedCollectiveQuestionIds.has(question.id) ? "" : "excluded"}"
+          title="${escHtml(question.question)}">
+          <input id="cq_select_${question.id}" type="checkbox" ${selectedCollectiveQuestionIds.has(question.id) ? "checked" : ""}
             onchange="setCollectiveQuestion(${question.id}, this.checked)" />
-          <span>
-            ${questionTypeBadgeHtml(question.q_type)}
-            ${escHtml(question.question)}
+          <span class="question-picker-content">
+            <span class="question-picker-meta">
+              <span class="question-bank-number">سؤال البنك ${question._bankNumber}</span>
+              <span class="question-db-id">المعرّف ${question.id}</span>
+              ${questionTypeBadgeHtml(question.q_type)}
+              ${question.category ? `<span class="question-category">${escHtml(question.category)}</span>` : ""}
+            </span>
+            <span class="question-picker-text">${escHtml(question.question)}</span>
           </span>
         </label>`).join("");
+      renderCollectiveQuestionOrder();
     }
 
     function setCollectiveQuestion(questionId, isSelected) {
-      if (isSelected) selectedCollectiveQuestionIds.add(questionId);
-      else selectedCollectiveQuestionIds.delete(questionId);
-      renderCollectiveQuestionOptions();
+      const row = document.getElementById(`cq_select_${questionId}`)?.closest(".question-picker-row");
+      if (isSelected) {
+        selectedCollectiveQuestionIds.add(questionId);
+        if (!collectiveQuestionOrder.includes(questionId)) collectiveQuestionOrder.push(questionId);
+        row?.classList.remove("excluded");
+      } else {
+        selectedCollectiveQuestionIds.delete(questionId);
+        collectiveQuestionOrder = collectiveQuestionOrder.filter(id => id !== questionId);
+        row?.classList.add("excluded");
+      }
+      document.getElementById("cqSelectedCount").textContent =
+        `المحدد: ${selectedCollectiveQuestionIds.size} من ${collectiveQuestionsCache.length}`;
+      renderCollectiveQuestionOrder();
     }
 
     function toggleCollectiveQuestions(isSelected) {
       const search = document.getElementById("cqQuestionSearch").value.trim().toLowerCase();
-      collectiveQuestionsCache
-        .filter(question => !search || (question.question || "").toLowerCase().includes(search))
-        .forEach(question => {
-          if (isSelected) selectedCollectiveQuestionIds.add(question.id);
-          else selectedCollectiveQuestionIds.delete(question.id);
+      const visibleQuestions = collectiveQuestionsCache
+        .filter(question =>
+          !search ||
+          (question.question || "").toLowerCase().includes(search) ||
+          (question.category || "").toLowerCase().includes(search) ||
+          String(question._bankNumber).includes(search) ||
+          String(question.id).includes(search)
+        );
+      if (isSelected) {
+        visibleQuestions.forEach(question => {
+          if (!selectedCollectiveQuestionIds.has(question.id)) collectiveQuestionOrder.push(question.id);
+          selectedCollectiveQuestionIds.add(question.id);
         });
+      } else {
+        const removedIds = new Set(visibleQuestions.map(question => question.id));
+        selectedCollectiveQuestionIds = new Set(
+          [...selectedCollectiveQuestionIds].filter(id => !removedIds.has(id))
+        );
+        collectiveQuestionOrder = collectiveQuestionOrder.filter(id => !removedIds.has(id));
+      }
       renderCollectiveQuestionOptions();
     }
 
@@ -3375,15 +3574,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqSaveBtn").textContent = "إنشاء الاختبار والرابط";
       document.getElementById("cqCancelEditBtn").style.display = "none";
       selectedCollectiveQuestionIds = new Set();
+      collectiveQuestionOrder = [];
       loadCollectiveQuestionOptions();
     }
 
     async function saveCollectiveQuiz() {
       const title = document.getElementById("cqTitle").value.trim();
       const bankId = parseInt(document.getElementById("cqBankSelect").value, 10);
-      const questionIds = collectiveQuestionsCache
-        .filter(question => selectedCollectiveQuestionIds.has(question.id))
-        .map(question => question.id);
+      const questionIds = collectiveQuestionOrder
+        .filter(id => selectedCollectiveQuestionIds.has(id));
       if (!title) return showToast("يرجى إدخال عنوان للاختبار.");
       if (!bankId || !questionIds.length) return showToast("اختر البنك وحدد سؤالاً واحداً على الأقل.");
       const editId = document.getElementById("cqEditId").value;
