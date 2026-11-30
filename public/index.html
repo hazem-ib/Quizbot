@@ -816,6 +816,65 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       </div>
     </div>
 
+    <div id="tab-collective-quizzes" class="tab">
+      <div class="card">
+        <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي</h3>
+        <div class="hint-box">
+          أنشئ رابطاً خاصاً بالكويز وشاركه؛ كل مشارك يبدأه في محادثته الخاصة مع البوت. الأسئلة المقالية تعرض الإجابة مخفية ثم تسأل المشارك إن كان حلها بشكل صحيح.
+        </div>
+        <input type="hidden" id="cqEditId" />
+        <label>اسم الكويز:</label>
+        <input type="text" id="cqTitle" maxlength="120" placeholder="مثال: مراجعة الجهاز التنفسي" />
+        <label>بنك الأسئلة:</label>
+        <select id="cqBankSelect" onchange="loadCollectiveQuestionOptions()"></select>
+        <label>ابحث عن سؤال:</label>
+        <input type="search" id="cqQuestionSearch" placeholder="اكتب جزءاً من نص السؤال..." oninput="renderCollectiveQuestionOptions()" />
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0;">
+          <strong id="cqSelectedCount" style="color:var(--success); font-size:.82rem;">المحدد: 0</strong>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(true)">تحديد الظاهر</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(false)">إلغاء التحديد</button>
+          </div>
+        </div>
+        <div id="cqQuestionsList" class="select-list"></div>
+        <div class="hint-box">
+          في الأسئلة المقالية، احتساب «صحيح / خطأ» ذاتي من المشارك. عدم الإجابة قبل انتهاء المؤقت يُسجل كتخطي.
+        </div>
+        <label>الفاصل بعد كل إجابة:</label>
+        <select id="cqDelay">
+          <option value="0">بدون فاصل</option>
+          <option value="1">ثانية واحدة</option>
+          <option value="2">ثانيتان</option>
+          <option value="3">3 ثوانٍ</option>
+          <option value="5">5 ثوانٍ</option>
+        </select>
+        <label>مدة الإجابة لكل سؤال:</label>
+        <select id="cqTimer">
+          <option value="15">15 ثانية</option>
+          <option value="30">30 ثانية</option>
+          <option value="45">45 ثانية</option>
+          <option value="60" selected>دقيقة واحدة</option>
+          <option value="90">دقيقة ونصف</option>
+          <option value="120">دقيقتان</option>
+          <option value="300">5 دقائق</option>
+        </select>
+        <div class="switch-row"><span>خلط ترتيب الأسئلة لكل مشارك</span><input type="checkbox" id="cqShuffleQuestions" /></div>
+        <div class="switch-row"><span>خلط خيارات الإجابة لكل مشارك</span><input type="checkbox" id="cqShuffleOptions" /></div>
+        <div class="switch-row"><span>السماح بمشاركات جديدة عبر الرابط</span><input type="checkbox" id="cqIsActive" checked /></div>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <button class="btn btn-primary-glass" id="cqSaveBtn" onclick="saveCollectiveQuiz()">إنشاء الكويز والرابط</button>
+          <button class="btn btn-outline" id="cqCancelEditBtn" style="display:none;" onclick="resetCollectiveQuizForm()">إلغاء التعديل</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h3 style="margin:0;"><svg class="ico"><use href="#i-link"/></svg> الكويزات وروابط المشاركة</h3>
+          <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizzes()">تحديث</button>
+        </div>
+      </div>
+      <div id="collectiveQuizzesList"></div>
+    </div>
+
     <div id="tab-admins" class="tab">
       <div class="card">
         <h3><svg class="ico"><use href="#i-shield"/></svg> إدارة المشرفين والصلاحيات</h3>
@@ -837,6 +896,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div class="switch-row" id="permManageAdminsRow"><span>إدارة المشرفين</span><input type="checkbox" id="permManageAdmins" /></div>
           <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات</span><input type="checkbox" id="permViewDiagnostics" /></div>
           <div class="switch-row" id="permManageDestinationsRow"><span>إدارة الوجهات المحفوظة</span><input type="checkbox" id="permManageDestinations" /></div>
+          <div class="switch-row" id="permManageCollectiveQuizzesRow"><span>إدارة الكويزات الجماعية ونتائجها</span><input type="checkbox" id="permManageCollectiveQuizzes" /></div>
         </div>
         <div id="adminPermissionsOwnerHint" class="hint-box" style="display:none;">
           تعديل الصلاحيات متاح للمالك فقط. يمكن للمشرف المخوّل تعديل الاسم والوسم.
@@ -904,6 +964,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       </div>
       <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
+      </div>
+      <div class="nav-item" data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
+        <svg class="ico"><use href="#i-layers"/></svg><span>كويز جماعي</span>
       </div>
       <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
@@ -1266,6 +1329,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let adminsCache = [];
     let questionsCache = [];
     let publishQuestionsCache = [];
+    let collectiveQuestionsCache = [];
+    let selectedCollectiveQuestionIds = new Set();
     let currentBankId = null;
     let currentBankName = "";
     let currentBankCanEdit = false;
@@ -1615,6 +1680,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("navDiagnostics").style.display = "flex";
       }
       document.getElementById("permViewDiagnosticsRow").style.display = isOwner ? "flex" : "none";
+      document.getElementById("navCollectiveQuizzes").style.display =
+        isOwner || actor.can_manage_collective_quizzes ? "flex" : "none";
+      document.getElementById("permManageCollectiveQuizzesRow").style.display = isOwner ? "flex" : "none";
       if (isOwner) {
         document.getElementById("btnClearLogs").style.display = "inline-flex";
       }
@@ -1627,7 +1695,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       retryButton.disabled = true;
       retryButton.textContent = "جاري تحميل البيانات...";
       try {
-        await Promise.all([loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()]);
+        const requests = [loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()];
+        if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
+          requests.push(loadCollectiveQuizzes());
+        }
+        await Promise.all(requests);
         initBroadcastComposer();
         errorBox.hidden = true;
       } catch (err) {
@@ -1758,6 +1830,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         showToast("لا تملك صلاحية الوصول إلى صفحة الفحوصات.");
         return;
       }
+      if (tabName === "collective-quizzes" &&
+          (!currentActor || (currentActor.role !== "owner" && !currentActor.can_manage_collective_quizzes))) {
+        showToast("لا تملك صلاحية إدارة الكويزات الجماعية.");
+        return;
+      }
       document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
       document.getElementById("tab-" + tabName).classList.add("active");
       document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
@@ -1772,6 +1849,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tabName === "publish") loadPublishJobs(true);
       if (tabName === "broadcast") { loadTemplates(); renderBroadcastPreview(); }
       if (tabName === "diagnostics") loadSystemDiagnostics();
+      if (tabName === "collective-quizzes") loadCollectiveQuizzes();
     }
 
     function openModal(id) { document.getElementById(id).classList.add("open"); }
@@ -1781,8 +1859,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       banksCache = await api("/api/banks");
       const list = document.getElementById("banksList");
       const pubSelect = document.getElementById("pubBankSelect");
+      const collectiveBankSelect = document.getElementById("cqBankSelect");
       list.innerHTML = "";
       pubSelect.innerHTML = "";
+      collectiveBankSelect.innerHTML = "";
 
       if (banksCache.length === 0) {
         list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد بنوك أسئلة بعد.</div>`;
@@ -1827,6 +1907,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       });
       list.innerHTML = listFrag.join("");
       pubSelect.innerHTML = selFrag.join("");
+      collectiveBankSelect.innerHTML = banksCache
+        .map(bank => `<option value="${bank.id}">${escHtml(bank.name)} (${bank.mcq_count + bank.written_count} سؤال)</option>`)
+        .join("");
     }
 
     function openNewBankModal() { document.getElementById("newBankName").value = ""; openModal("newBankModal"); }
@@ -3102,6 +3185,271 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       } catch (e) { showToast(e.message); }
     }
 
+    async function loadCollectiveQuestionOptions(questionIds = null) {
+      const bankId = document.getElementById("cqBankSelect").value;
+      selectedCollectiveQuestionIds = new Set((questionIds || []).map(Number));
+      collectiveQuestionsCache = [];
+      if (!bankId) {
+        renderCollectiveQuestionOptions();
+        return;
+      }
+      const list = document.getElementById("cqQuestionsList");
+      list.innerHTML = `<div style="padding:12px; color:var(--hint);">جارٍ تحميل الأسئلة...</div>`;
+      try {
+        const questions = await api(`/api/banks/${bankId}/questions`);
+        collectiveQuestionsCache = questions.filter(question =>
+          question.q_type === "mcq" || question.q_type === "written"
+        );
+        selectedCollectiveQuestionIds = new Set(
+          [...selectedCollectiveQuestionIds].filter(id => collectiveQuestionsCache.some(q => q.id === id))
+        );
+        renderCollectiveQuestionOptions();
+      } catch (e) {
+        list.innerHTML = `<div style="padding:12px; color:var(--danger);">${escHtml(e.message)}</div>`;
+      }
+    }
+
+    function renderCollectiveQuestionOptions() {
+      const list = document.getElementById("cqQuestionsList");
+      const search = document.getElementById("cqQuestionSearch").value.trim().toLowerCase();
+      const filtered = collectiveQuestionsCache.filter(question =>
+        !search || (question.question || "").toLowerCase().includes(search)
+      );
+      document.getElementById("cqSelectedCount").textContent =
+        `المحدد: ${selectedCollectiveQuestionIds.size}`;
+      if (!filtered.length) {
+        list.innerHTML = `<div style="padding:12px; color:var(--hint);">لا توجد أسئلة MCQ أو مقالية في هذا البنك.</div>`;
+        return;
+      }
+      list.innerHTML = filtered.map(question => `
+        <label class="select-q-item">
+          <input type="checkbox" ${selectedCollectiveQuestionIds.has(question.id) ? "checked" : ""}
+            onchange="setCollectiveQuestion(${question.id}, this.checked)" />
+          <span>
+            <small style="display:block; color:var(--accent); margin-bottom:3px;">${question.q_type === "written" ? "مقالي" : "اختيار من متعدد"}</small>
+            ${escHtml(question.question)}
+          </span>
+        </label>`).join("");
+    }
+
+    function setCollectiveQuestion(questionId, isSelected) {
+      if (isSelected) selectedCollectiveQuestionIds.add(questionId);
+      else selectedCollectiveQuestionIds.delete(questionId);
+      renderCollectiveQuestionOptions();
+    }
+
+    function toggleCollectiveQuestions(isSelected) {
+      const search = document.getElementById("cqQuestionSearch").value.trim().toLowerCase();
+      collectiveQuestionsCache
+        .filter(question => !search || (question.question || "").toLowerCase().includes(search))
+        .forEach(question => {
+          if (isSelected) selectedCollectiveQuestionIds.add(question.id);
+          else selectedCollectiveQuestionIds.delete(question.id);
+        });
+      renderCollectiveQuestionOptions();
+    }
+
+    function resetCollectiveQuizForm() {
+      document.getElementById("cqEditId").value = "";
+      document.getElementById("cqTitle").value = "";
+      document.getElementById("cqQuestionSearch").value = "";
+      document.getElementById("cqDelay").value = "0";
+      document.getElementById("cqTimer").value = "60";
+      document.getElementById("cqShuffleQuestions").checked = false;
+      document.getElementById("cqShuffleOptions").checked = false;
+      document.getElementById("cqIsActive").checked = true;
+      document.getElementById("collectiveQuizFormTitle").innerHTML =
+        `<svg class="ico"><use href="#i-layers"/></svg> إنشاء كويز جماعي`;
+      document.getElementById("cqSaveBtn").textContent = "إنشاء الكويز والرابط";
+      document.getElementById("cqCancelEditBtn").style.display = "none";
+      selectedCollectiveQuestionIds = new Set();
+      loadCollectiveQuestionOptions();
+    }
+
+    async function saveCollectiveQuiz() {
+      const title = document.getElementById("cqTitle").value.trim();
+      const bankId = parseInt(document.getElementById("cqBankSelect").value, 10);
+      const questionIds = collectiveQuestionsCache
+        .filter(question => selectedCollectiveQuestionIds.has(question.id))
+        .map(question => question.id);
+      if (!title) return showToast("اكتب اسماً للكويز.");
+      if (!bankId || !questionIds.length) return showToast("اختر البنك وحدد سؤالاً واحداً على الأقل.");
+      const editId = document.getElementById("cqEditId").value;
+      const btn = document.getElementById("cqSaveBtn");
+      btn.disabled = true;
+      try {
+        const payload = {
+          title,
+          bank_id: bankId,
+          question_ids: questionIds,
+          delay_sec: Number(document.getElementById("cqDelay").value),
+          question_timer: Number(document.getElementById("cqTimer").value),
+          shuffle_questions: document.getElementById("cqShuffleQuestions").checked,
+          shuffle_options: document.getElementById("cqShuffleOptions").checked,
+          is_active: document.getElementById("cqIsActive").checked,
+        };
+        if (editId) {
+          await api(`/api/collective_quizzes/${editId}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          showToast("تم حفظ تعديلات الكويز.");
+        } else {
+          const created = await api("/api/collective_quizzes", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          const copied = await copyCollectiveLink(created.share_url, true);
+          showToast(copied ? "تم إنشاء الكويز ونسخ الرابط." : "تم إنشاء الكويز؛ الرابط متاح في القائمة لنسخه.");
+        }
+        resetCollectiveQuizForm();
+        await loadCollectiveQuizzes();
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function copyCollectiveLink(url, quiet = false) {
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (_) {
+        const field = document.createElement("textarea");
+        field.value = url;
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        let copied = false;
+        try { copied = document.execCommand("copy"); } catch (_) {}
+        field.remove();
+        if (!copied) {
+          if (!quiet) prompt("انسخ رابط الكويز:", url);
+          return false;
+        }
+      }
+      if (!quiet) showToast("تم نسخ رابط الكويز.");
+      return true;
+    }
+
+    async function loadCollectiveQuizzes() {
+      const list = document.getElementById("collectiveQuizzesList");
+      if (!list) return;
+      try {
+        const quizzes = await api("/api/collective_quizzes");
+        if (!quizzes.length) {
+          list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد كويزات جماعية بعد.</div>`;
+          return;
+        }
+        list.innerHTML = quizzes.map(quiz => `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div>
+                <strong>${escHtml(quiz.title)}</strong>
+                <div style="font-size:.78rem; color:var(--hint); margin-top:4px;">
+                  ${escHtml(quiz.bank_name)} • ${quiz.question_count} سؤال •
+                  ${quiz.is_active ? "الرابط نشط" : "متوقف"}
+                </div>
+              </div>
+              <span class="badge">${quiz.participants_started} مشارك</span>
+            </div>
+            <div class="hint-box" style="margin:10px 0;">
+              بدأوا: <b>${quiz.participants_started}</b> • أكملوا: <b>${quiz.participants_completed}</b> •
+              محاولات مكتملة: <b>${quiz.attempts_completed}</b> • جارية: <b>${quiz.attempts_active}</b>
+            </div>
+            <input aria-label="رابط الكويز" readonly value="${escHtml(quiz.share_url)}"
+              onclick="this.select()" style="font-size:.78rem; direction:ltr; text-align:left;" />
+            <div class="row-actions">
+              <button class="btn btn-sm btn-success" onclick="copyCollectiveLink(${inlineJsString(quiz.share_url)})">نسخ الرابط</button>
+              <button class="btn btn-sm btn-outline" onclick="editCollectiveQuiz(${quiz.id})">تعديل الإعدادات</button>
+              <button class="btn btn-sm btn-outline" onclick="toggleCollectiveQuiz(${quiz.id}, ${!quiz.is_active})">
+                ${quiz.is_active ? "إيقاف الرابط" : "تفعيل الرابط"}
+              </button>
+              <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizParticipants(${quiz.id})">المشاركون والنتائج</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteCollectiveQuiz(${quiz.id})">حذف</button>
+            </div>
+            <div id="cqParticipants-${quiz.id}" style="display:none; margin-top:12px;"></div>
+          </div>`).join("");
+      } catch (e) {
+        list.innerHTML = `<div class="card warn-box">${escHtml(e.message)}</div>`;
+      }
+    }
+
+    async function editCollectiveQuiz(quizId) {
+      try {
+        const quiz = await api(`/api/collective_quizzes/${quizId}`);
+        const bankSelect = document.getElementById("cqBankSelect");
+        document.getElementById("cqEditId").value = quiz.id;
+        document.getElementById("cqTitle").value = quiz.title;
+        bankSelect.value = quiz.bank_id;
+        document.getElementById("cqDelay").value = String(quiz.delay_sec);
+        document.getElementById("cqTimer").value = String(quiz.question_timer);
+        document.getElementById("cqShuffleQuestions").checked = quiz.shuffle_questions;
+        document.getElementById("cqShuffleOptions").checked = quiz.shuffle_options;
+        document.getElementById("cqIsActive").checked = quiz.is_active;
+        document.getElementById("collectiveQuizFormTitle").innerHTML =
+          `<svg class="ico"><use href="#i-edit"/></svg> تعديل الكويز الجماعي`;
+        document.getElementById("cqSaveBtn").textContent = "حفظ تعديلات الكويز";
+        document.getElementById("cqCancelEditBtn").style.display = "inline-flex";
+        await loadCollectiveQuestionOptions(quiz.question_ids);
+        document.getElementById("tab-collective-quizzes").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function toggleCollectiveQuiz(quizId, isActive) {
+      try {
+        await api(`/api/collective_quizzes/${quizId}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ is_active: isActive }),
+        });
+        showToast(isActive ? "تم تفعيل رابط الكويز." : "تم إيقاف استقبال مشاركين جدد.");
+        await loadCollectiveQuizzes();
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function loadCollectiveQuizParticipants(quizId) {
+      const container = document.getElementById(`cqParticipants-${quizId}`);
+      if (!container) return;
+      container.style.display = "block";
+      container.innerHTML = `<div style="color:var(--hint);">جارٍ تحميل المشاركين...</div>`;
+      try {
+        const data = await api(`/api/collective_quizzes/${quizId}/participants`);
+        const stats = data.stats;
+        const average = Math.round(stats.average_best_score * 100);
+        const statusLabels = { started: "جارٍ الحل", completed: "أكمل", failed: "تعذرت المحاولة" };
+        container.innerHTML = `
+          <div class="hint-box">
+            أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •
+            الدرجة الكاملة: <b>${stats.perfect_scores}</b> •
+            متوسط أفضل نتيجة: <b>${average}%</b>
+          </div>
+          ${data.participants.length ? data.participants.map(person => `
+            <div class="log-item">
+              <div class="log-meta">
+                <span>${escHtml(person.name)}${person.username ? ` (@${escHtml(person.username)})` : ""}</span>
+                <span>${statusLabels[person.latest_status] || "غير مكتملة"}</span>
+              </div>
+              <div class="log-desc">
+                المحاولات: ${person.attempts} • المكتملة: ${person.completed_attempts} •
+                أفضل نتيجة: ${person.best_score == null ? "—" : `${person.best_score}/${person.question_count}`}<br />
+                آخر محاولة: صحيح ${person.latest_correct} • خطأ ${person.latest_wrong} • تخطي ${person.latest_skipped}
+              </div>
+            </div>`).join("") : `<div style="color:var(--hint);">لم يبدأ أحد هذا الكويز بعد.</div>`}`;
+      } catch (e) {
+        container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
+      }
+    }
+
+    async function deleteCollectiveQuiz(quizId) {
+      if (!confirm("حذف الكويز ورابطه وجميع محاولات ونتائج المشاركين؟")) return;
+      try {
+        await api(`/api/collective_quizzes/${quizId}`, { method: "DELETE" });
+        showToast("تم حذف الكويز ونتائجه.");
+        await loadCollectiveQuizzes();
+      } catch (e) { showToast(e.message); }
+    }
+
     async function loadAdmins() {
       const admins = await api("/api/admins");
       adminsCache = admins;
@@ -3126,6 +3474,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span class="perm-pill ${a.can_publish?'active':''}">إرسال</span>
               <span class="perm-pill ${a.can_view_diagnostics?'active':''}">الفحوصات</span>
               <span class="perm-pill ${a.can_manage_destinations?'active':''}">الوجهات</span>
+              <span class="perm-pill ${a.can_manage_collective_quizzes?'active':''}">الكويزات الجماعية</span>
             </div>
           </div>`;
       });
@@ -3145,6 +3494,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("permManageAdmins").checked = admin.can_manage_admins;
       document.getElementById("permViewDiagnostics").checked = admin.can_view_diagnostics;
       document.getElementById("permManageDestinations").checked = admin.can_manage_destinations;
+      document.getElementById("permManageCollectiveQuizzes").checked = admin.can_manage_collective_quizzes;
       document.getElementById("btnSaveAdmin").textContent = "حفظ تعديلات المشرف";
       document.getElementById("cancelAdminEditBtn").style.display = "inline-flex";
       document.getElementById("tab-admins").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3162,6 +3512,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("permManageAdmins").checked = false;
       document.getElementById("permViewDiagnostics").checked = false;
       document.getElementById("permManageDestinations").checked = false;
+      document.getElementById("permManageCollectiveQuizzes").checked = false;
       document.getElementById("btnSaveAdmin").textContent = "حفظ بيانات المشرف";
       document.getElementById("cancelAdminEditBtn").style.display = "none";
     }
@@ -3183,6 +3534,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             can_manage_admins: document.getElementById("permManageAdmins").checked,
             can_view_diagnostics: document.getElementById("permViewDiagnostics").checked,
             can_manage_destinations: document.getElementById("permManageDestinations").checked,
+            can_manage_collective_quizzes: document.getElementById("permManageCollectiveQuizzes").checked,
           })
         });
         const wasEditing = document.getElementById("admUserId").disabled;

@@ -41,7 +41,7 @@ class _AdminCursor:
             return None
         if isinstance(self.existing_permission, tuple):
             return self.existing_permission
-        return (self.existing_permission,) * 7
+        return (self.existing_permission,) * 8
 
 
 class _AdminConnection:
@@ -126,7 +126,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-2])
+        self.assertTrue(cursor.insert_params[-3])
 
     def test_admin_cannot_grant_diagnostics_permission_to_another_admin(self):
         cursor = _AdminCursor(existing_permission=None)
@@ -145,7 +145,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertFalse(cursor.insert_params[-2])
+        self.assertFalse(cursor.insert_params[-3])
 
     def test_admin_cannot_revoke_existing_diagnostics_permission(self):
         cursor = _AdminCursor(existing_permission=True)
@@ -164,10 +164,10 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-2])
+        self.assertTrue(cursor.insert_params[-3])
 
     def test_admin_manager_cannot_grant_themselves_publish_permission(self):
-        cursor = _AdminCursor(existing_permission=(False,) * 7)
+        cursor = _AdminCursor(existing_permission=(False,) * 8)
         connection = _AdminConnection(cursor)
         with (
             patch(
@@ -184,6 +184,41 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertFalse(cursor.insert_params[6])
+
+    def test_owner_can_grant_collective_quiz_management_permission(self):
+        cursor = _AdminCursor(existing_permission=None)
+        connection = _AdminConnection(cursor)
+        with (
+            patch("api.index.verify_actor", return_value={"role": "owner", "user_id": 100}),
+            patch("api.index.get_owner_id", return_value=100),
+            patch("api.index.PooledConn", return_value=connection),
+            patch("api.index.write_audit_log"),
+        ):
+            upsert_admin(
+                AdminUpsertReq(user_id=123, can_manage_collective_quizzes=True),
+                "valid-init-data",
+            )
+
+        self.assertTrue(cursor.insert_params[-1])
+
+    def test_admin_manager_cannot_grant_collective_quiz_permission(self):
+        cursor = _AdminCursor(existing_permission=(False,) * 8)
+        connection = _AdminConnection(cursor)
+        with (
+            patch(
+                "api.index.verify_actor",
+                return_value={"role": "admin", "user_id": 200, "can_manage_admins": True},
+            ),
+            patch("api.index.get_owner_id", return_value=100),
+            patch("api.index.PooledConn", return_value=connection),
+            patch("api.index.write_audit_log"),
+        ):
+            upsert_admin(
+                AdminUpsertReq(user_id=200, can_manage_collective_quizzes=True),
+                "valid-init-data",
+            )
+
+        self.assertFalse(cursor.insert_params[-1])
 
     async def test_telegram_diagnostics_report_bot_and_matching_webhook(self):
         with patch("api.index.BOT_TOKEN", "test-token"), patch(

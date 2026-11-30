@@ -11,6 +11,7 @@ import platform
 import urllib.parse
 import asyncio
 import random
+import secrets
 import time
 import threading
 from datetime import datetime, timedelta, timezone
@@ -25,7 +26,16 @@ from pydantic import BaseModel
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, Poll, MenuButtonWebApp
 from telegram.constants import ParseMode
 from telegram.error import RetryAfter
-from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    CallbackQueryHandler,
+    PollAnswerHandler,
+    PollHandler,
+    filters,
+    ContextTypes,
+)
 
 
 def extract_pdf_mcq_rows(pdf_bytes: bytes) -> Dict[str, Any]:
@@ -241,7 +251,8 @@ def init_db():
                         can_publish BOOLEAN DEFAULT TRUE,
                         can_manage_admins BOOLEAN DEFAULT FALSE,
                         can_view_diagnostics BOOLEAN DEFAULT FALSE,
-                        can_manage_destinations BOOLEAN DEFAULT FALSE
+                        can_manage_destinations BOOLEAN DEFAULT FALSE,
+                        can_manage_collective_quizzes BOOLEAN DEFAULT FALSE
                     )
                 """)
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS tag TEXT DEFAULT 'مشرف'")
@@ -252,6 +263,7 @@ def init_db():
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_admins BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_view_diagnostics BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_destinations BOOLEAN DEFAULT FALSE")
+                c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_collective_quizzes BOOLEAN DEFAULT FALSE")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS banks (
@@ -373,6 +385,90 @@ def init_db():
                         completed_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
                     )
                 """)
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quizzes (
+                        id SERIAL PRIMARY KEY,
+                        token TEXT NOT NULL UNIQUE,
+                        share_url TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        bank_id INTEGER NOT NULL,
+                        bank_name TEXT NOT NULL,
+                        delay_sec REAL NOT NULL DEFAULT 0,
+                        question_timer INTEGER NOT NULL DEFAULT 60,
+                        shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
+                        shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
+                        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                        created_by BIGINT NOT NULL,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    )
+                """)
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quiz_questions (
+                        quiz_id INTEGER NOT NULL REFERENCES collective_quizzes(id) ON DELETE CASCADE,
+                        position INTEGER NOT NULL,
+                        source_question_id INTEGER NOT NULL,
+                        question TEXT NOT NULL,
+                        options JSONB NOT NULL,
+                        correct_idx INTEGER NOT NULL,
+                        explanation TEXT NOT NULL DEFAULT '',
+                        q_type TEXT NOT NULL DEFAULT 'mcq',
+                        written_answer TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (quiz_id, position)
+                    )
+                """)
+                c.execute("ALTER TABLE collective_quiz_questions ADD COLUMN IF NOT EXISTS q_type TEXT NOT NULL DEFAULT 'mcq'")
+                c.execute("ALTER TABLE collective_quiz_questions ADD COLUMN IF NOT EXISTS written_answer TEXT NOT NULL DEFAULT ''")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quiz_attempts (
+                        id BIGSERIAL PRIMARY KEY,
+                        quiz_id INTEGER NOT NULL REFERENCES collective_quizzes(id) ON DELETE CASCADE,
+                        telegram_user_id BIGINT NOT NULL,
+                        participant_name TEXT NOT NULL,
+                        username TEXT NOT NULL DEFAULT '',
+                        quiz_title TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'started',
+                        question_count INTEGER NOT NULL,
+                        question_timer INTEGER NOT NULL,
+                        delay_sec REAL NOT NULL,
+                        current_position INTEGER NOT NULL DEFAULT 0,
+                        current_poll_id TEXT,
+                        current_message_id BIGINT,
+                        correct_count INTEGER NOT NULL DEFAULT 0,
+                        wrong_count INTEGER NOT NULL DEFAULT 0,
+                        skipped_count INTEGER NOT NULL DEFAULT 0,
+                        started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        completed_at TIMESTAMP WITH TIME ZONE
+                    )
+                """)
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS quiz_title TEXT NOT NULL DEFAULT ''")
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS question_timer INTEGER NOT NULL DEFAULT 60")
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delay_sec REAL NOT NULL DEFAULT 0")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quiz_attempt_questions (
+                        attempt_id BIGINT NOT NULL REFERENCES collective_quiz_attempts(id) ON DELETE CASCADE,
+                        position INTEGER NOT NULL,
+                        question TEXT NOT NULL,
+                        options JSONB NOT NULL,
+                        correct_idx INTEGER NOT NULL,
+                        explanation TEXT NOT NULL DEFAULT '',
+                        q_type TEXT NOT NULL DEFAULT 'mcq',
+                        written_answer TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (attempt_id, position)
+                    )
+                """)
+                c.execute("ALTER TABLE collective_quiz_attempt_questions ADD COLUMN IF NOT EXISTS q_type TEXT NOT NULL DEFAULT 'mcq'")
+                c.execute("ALTER TABLE collective_quiz_attempt_questions ADD COLUMN IF NOT EXISTS written_answer TEXT NOT NULL DEFAULT ''")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quiz_answers (
+                        attempt_id BIGINT NOT NULL REFERENCES collective_quiz_attempts(id) ON DELETE CASCADE,
+                        question_position INTEGER NOT NULL,
+                        selected_option INTEGER,
+                        is_correct BOOLEAN NOT NULL DEFAULT FALSE,
+                        answered_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (attempt_id, question_position)
+                    )
+                """)
                 c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
@@ -381,6 +477,9 @@ def init_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_templates_id ON message_templates(id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_system_diagnostics_created_at ON system_diagnostic_runs(created_at DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_pdf_export_jobs_actor ON pdf_export_jobs(actor_id, id DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_quiz ON collective_quiz_attempts(quiz_id, status)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_user ON collective_quiz_attempts(quiz_id, telegram_user_id, started_at DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_poll ON collective_quiz_attempts(current_poll_id) WHERE current_poll_id IS NOT NULL")
             conn.commit()
         _db_initialized = True
 
@@ -501,11 +600,12 @@ def get_actor_profile(
             "can_manage_admins": True,
             "can_view_diagnostics": True,
             "can_manage_destinations": True,
+            "can_manage_collective_quizzes": True,
         }
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -525,6 +625,7 @@ def get_actor_profile(
         "can_manage_admins": bool(row[7]),
         "can_view_diagnostics": bool(row[8]),
         "can_manage_destinations": bool(row[9]),
+        "can_manage_collective_quizzes": bool(row[10]),
     }
 
 
@@ -652,13 +753,14 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     """INSERT INTO admins
                        (user_id, name, tag, can_create_bank, can_edit_others_banks,
                         can_delete, can_publish, can_manage_admins, can_view_diagnostics,
-                        can_manage_destinations)
-                       VALUES (%s, 'المالك', 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
+                        can_manage_destinations, can_manage_collective_quizzes)
+                       VALUES (%s, 'المالك', 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
                        ON CONFLICT (user_id) DO UPDATE SET
                          tag = 'المالك', can_create_bank = TRUE,
                          can_edit_others_banks = TRUE, can_delete = TRUE,
                          can_publish = TRUE, can_manage_admins = TRUE,
-                         can_view_diagnostics = TRUE, can_manage_destinations = TRUE""",
+                         can_view_diagnostics = TRUE, can_manage_destinations = TRUE,
+                         can_manage_collective_quizzes = TRUE""",
                     (owner_id,),
                 )
                 conn.commit()
@@ -677,12 +779,13 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     "can_manage_admins": True,
                     "can_view_diagnostics": True,
                     "can_manage_destinations": True,
+                    "can_manage_collective_quizzes": True,
                 }
 
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks,
                           can_delete, can_publish, can_manage_admins, can_view_diagnostics,
-                          can_manage_destinations
+                          can_manage_destinations, can_manage_collective_quizzes
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -704,6 +807,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         "can_manage_admins": bool(profile_row[7]),
         "can_view_diagnostics": bool(profile_row[8]),
         "can_manage_destinations": bool(profile_row[9]),
+        "can_manage_collective_quizzes": bool(profile_row[10]),
     }
 
 
@@ -956,6 +1060,22 @@ class AdminUpsertReq(BaseModel):
     can_manage_admins: bool = False
     can_view_diagnostics: bool = False
     can_manage_destinations: bool = False
+    can_manage_collective_quizzes: bool = False
+
+
+class CollectiveQuizSaveReq(BaseModel):
+    title: str
+    bank_id: int
+    question_ids: List[int]
+    delay_sec: float = 0
+    question_timer: int = 60
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+    is_active: bool = True
+
+
+class CollectiveQuizStatusReq(BaseModel):
+    is_active: bool
 
 
 class BroadcastButtonItem(BaseModel):
@@ -1131,6 +1251,408 @@ def _read_job_snapshot(job_id: int) -> Optional[Dict[str, Any]]:
     }
 
 
+def _collective_quiz_start_info(token: str) -> Optional[Dict[str, Any]]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT q.id, q.title, q.is_active,
+                          (SELECT COUNT(*) FROM collective_quiz_questions WHERE quiz_id = q.id)
+                   FROM collective_quizzes q WHERE q.token = %s""",
+                (token,),
+            )
+            row = c.fetchone()
+    if not row:
+        return None
+    return {"id": row[0], "title": row[1], "is_active": bool(row[2]), "question_count": row[3]}
+
+
+def _prepare_collective_attempt_questions(
+    questions: List[Dict[str, Any]],
+    shuffle_questions: bool,
+    shuffle_options: bool,
+) -> List[Dict[str, Any]]:
+    prepared = [dict(question, options=list(question["options"])) for question in questions]
+    if shuffle_questions:
+        random.shuffle(prepared)
+    if shuffle_options:
+        for question in prepared:
+            if question["q_type"] != "mcq":
+                continue
+            indexed_options = list(enumerate(question["options"]))
+            random.shuffle(indexed_options)
+            question["options"] = [option for _, option in indexed_options]
+            question["correct_idx"] = next(
+                index for index, (original_index, _) in enumerate(indexed_options)
+                if original_index == question["correct_idx"]
+            )
+    return prepared
+
+
+def _create_collective_quiz_attempt(token: str, user: Any) -> Optional[Dict[str, Any]]:
+    user_id = int(user.id)
+    user_name = format_display_name({
+        "first_name": getattr(user, "first_name", ""),
+        "last_name": getattr(user, "last_name", ""),
+        "username": getattr(user, "username", ""),
+    })[:128]
+    username = (getattr(user, "username", "") or "")[:64]
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", (token, str(user_id)))
+            c.execute(
+                """SELECT id, title, question_timer, delay_sec, shuffle_questions,
+                          shuffle_options, is_active
+                   FROM collective_quizzes WHERE token = %s FOR SHARE""",
+                (token,),
+            )
+            quiz = c.fetchone()
+            if not quiz or not quiz[6]:
+                return None
+            c.execute(
+                """SELECT id, current_position, current_poll_id, current_message_id
+                   FROM collective_quiz_attempts
+                   WHERE quiz_id = %s AND telegram_user_id = %s AND status = 'started'
+                   ORDER BY started_at DESC LIMIT 1 FOR UPDATE""",
+                (quiz[0], user_id),
+            )
+            active_attempt = c.fetchone()
+            if active_attempt:
+                conn.commit()
+                return {
+                    "attempt_id": active_attempt[0],
+                    "position": active_attempt[1],
+                    "previous_poll_id": active_attempt[2],
+                    "previous_message_id": active_attempt[3],
+                    "user_id": user_id,
+                    "resumed": True,
+                }
+
+            c.execute(
+                """SELECT question, options, correct_idx, explanation, q_type, written_answer
+                   FROM collective_quiz_questions WHERE quiz_id = %s ORDER BY position""",
+                (quiz[0],),
+            )
+            questions = []
+            for row in c.fetchall():
+                options = row[1] if isinstance(row[1], list) else json.loads(row[1])
+                questions.append({
+                    "question": row[0],
+                    "options": list(options),
+                    "correct_idx": row[2],
+                    "explanation": row[3] or "",
+                    "q_type": row[4] or "mcq",
+                    "written_answer": row[5] or "",
+                })
+            questions = _prepare_collective_attempt_questions(questions, quiz[4], quiz[5])
+
+            c.execute(
+                """INSERT INTO collective_quiz_attempts
+                   (quiz_id, telegram_user_id, participant_name, username, quiz_title,
+                    question_count, question_timer, delay_sec)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                (quiz[0], user_id, user_name, username, quiz[1], len(questions), quiz[2], quiz[3]),
+            )
+            attempt_id = c.fetchone()[0]
+            for position, question in enumerate(questions):
+                c.execute(
+                    """INSERT INTO collective_quiz_attempt_questions
+                       (attempt_id, position, question, options, correct_idx, explanation,
+                        q_type, written_answer)
+                       VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s)""",
+                    (
+                        attempt_id, position, question["question"],
+                        json.dumps(question["options"], ensure_ascii=False),
+                        question["correct_idx"], question["explanation"], question["q_type"],
+                        question["written_answer"],
+                    ),
+                )
+        conn.commit()
+    return {
+        "attempt_id": attempt_id,
+        "position": 0,
+        "previous_poll_id": None,
+        "previous_message_id": None,
+        "user_id": user_id,
+        "resumed": False,
+    }
+
+
+def _advance_collective_quiz_attempt(
+    poll_id: str,
+    selected_option: Optional[int],
+) -> Optional[Dict[str, Any]]:
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
+                          current_message_id
+                   FROM collective_quiz_attempts
+                   WHERE current_poll_id = %s AND status = 'started'
+                   FOR UPDATE""",
+                (str(poll_id),),
+            )
+            attempt = c.fetchone()
+            if not attempt:
+                return None
+            attempt_id, quiz_id, user_id, position, question_count, message_id = attempt
+            c.execute(
+                """SELECT correct_idx, options FROM collective_quiz_attempt_questions
+                   WHERE attempt_id = %s AND position = %s""",
+                (attempt_id, position),
+            )
+            question = c.fetchone()
+            if not question:
+                return None
+            options = question[1] if isinstance(question[1], list) else json.loads(question[1])
+            if selected_option is not None and not 0 <= selected_option < len(options):
+                return None
+            is_skipped = selected_option is None
+            is_correct = not is_skipped and selected_option == question[0]
+            c.execute(
+                """INSERT INTO collective_quiz_answers
+                   (attempt_id, question_position, selected_option, is_correct)
+                   VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                (attempt_id, position, selected_option, is_correct),
+            )
+            if c.rowcount != 1:
+                return None
+            next_position = position + 1
+            is_complete = next_position >= question_count
+            c.execute(
+                """UPDATE collective_quiz_attempts
+                   SET correct_count = correct_count + %s,
+                       wrong_count = wrong_count + %s,
+                       skipped_count = skipped_count + %s,
+                       current_position = %s,
+                       current_poll_id = NULL,
+                       current_message_id = NULL,
+                       status = %s,
+                       completed_at = CASE WHEN %s THEN NOW() ELSE completed_at END
+                   WHERE id = %s""",
+                (
+                    int(is_correct), int(not is_correct and not is_skipped), int(is_skipped),
+                    next_position, "completed" if is_complete else "started", is_complete, attempt_id,
+                ),
+            )
+        conn.commit()
+    return {
+        "attempt_id": attempt_id,
+        "quiz_id": quiz_id,
+        "user_id": user_id,
+        "message_id": message_id,
+        "position": next_position,
+        "is_complete": is_complete,
+        "delay_sec": 0,
+    }
+
+
+def _mark_collective_quiz_attempt_failed(attempt_id: int):
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE collective_quiz_attempts
+                   SET status = 'failed', current_poll_id = NULL, current_message_id = NULL
+                   WHERE id = %s AND status = 'started'""",
+                (attempt_id,),
+            )
+        conn.commit()
+
+
+def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Optional[tuple]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT a.telegram_user_id, a.quiz_title, a.question_timer, a.delay_sec,
+                          aq.question, aq.options, aq.correct_idx, aq.explanation,
+                          aq.q_type, aq.written_answer
+                   FROM collective_quiz_attempts a
+                   JOIN collective_quizzes q ON q.id = a.quiz_id
+                   JOIN collective_quiz_attempt_questions aq ON aq.attempt_id = a.id
+                   WHERE a.id = %s AND a.current_position = %s AND a.status = 'started'
+                     AND aq.position = %s""",
+                (attempt_id, position, position),
+            )
+            return c.fetchone()
+
+
+def _save_collective_quiz_poll(attempt_id: int, position: int, poll_id: str, message_id: int):
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE collective_quiz_attempts
+                   SET current_poll_id = %s, current_message_id = %s
+                   WHERE id = %s AND status = 'started' AND current_position = %s""",
+                (poll_id, message_id, attempt_id, position),
+            )
+        conn.commit()
+
+
+async def _telegram_call_with_retry(method, **kwargs):
+    for attempt in range(3):
+        try:
+            return await method(**kwargs)
+        except RetryAfter as exc:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(float(exc.retry_after) + 0.5)
+
+
+def _collective_quiz_completion(attempt_id: int) -> Optional[Dict[str, Any]]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT a.quiz_id, a.quiz_title, a.correct_count, a.wrong_count, a.skipped_count,
+                          a.question_count, a.telegram_user_id
+                   FROM collective_quiz_attempts a
+                   WHERE a.id = %s AND a.status = 'completed'""",
+                (attempt_id,),
+            )
+            attempt = c.fetchone()
+            if not attempt:
+                return None
+            c.execute(
+                """WITH best AS (
+                       SELECT telegram_user_id, MAX(correct_count) AS best_score
+                       FROM collective_quiz_attempts
+                       WHERE quiz_id = %s AND status = 'completed'
+                       GROUP BY telegram_user_id
+                   )
+                   SELECT
+                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s),
+                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
+                       (SELECT COUNT(*) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
+                       (SELECT COUNT(*) FROM best WHERE best_score = %s),
+                       (SELECT AVG(best_score)::float FROM best)
+                   """,
+                (attempt[0], attempt[0], attempt[0], attempt[0], attempt[5]),
+            )
+            stats = c.fetchone()
+    return {
+        "quiz_id": attempt[0],
+        "title": attempt[1],
+        "correct": attempt[2],
+        "wrong": attempt[3],
+        "skipped": attempt[4],
+        "total": attempt[5],
+        "participants": stats[0],
+        "participants_completed": stats[1],
+        "attempts_completed": stats[2],
+        "perfect_scores": stats[3],
+        "average_best_score": stats[4] or 0,
+        "user_id": attempt[6],
+    }
+
+
+async def _send_collective_quiz_question(
+    bot,
+    attempt_id: int,
+    position: int,
+    delay_before: bool = False,
+):
+    row = await run_in_threadpool(_load_collective_quiz_attempt_question, attempt_id, position)
+    if not row:
+        return
+    user_id, title, timer, delay_sec, question, options, correct_idx, explanation, q_type, written_answer = row
+    options = options if isinstance(options, list) else json.loads(options)
+    if delay_before and delay_sec:
+        await asyncio.sleep(delay_sec)
+    poll_message = None
+    try:
+        if q_type == "written":
+            await _telegram_call_with_retry(
+                bot.send_message,
+                chat_id=user_id,
+                text=_format_written_question(question, written_answer),
+                parse_mode=ParseMode.HTML,
+            )
+            poll_question = "Did you solve this question correctly?"
+            poll_options = ["Yes, I solved it", "No, I did not solve it"]
+            answer_index = 0
+        else:
+            poll_question = question or ""
+            poll_options = [str(option) for option in options[:10]]
+            answer_index = correct_idx
+        poll_kwargs = {
+            "chat_id": user_id,
+            "question": poll_question,
+            "options": poll_options,
+            "type": Poll.QUIZ,
+            "correct_option_id": answer_index,
+            "is_anonymous": False,
+            "open_period": timer,
+        }
+        if q_type != "written" and explanation:
+            poll_kwargs["explanation"] = explanation[:200]
+        poll_message = await _telegram_call_with_retry(bot.send_poll, **poll_kwargs)
+        await run_in_threadpool(
+            _save_collective_quiz_poll,
+            attempt_id,
+            position,
+            poll_message.poll.id,
+            poll_message.message_id,
+        )
+    except Exception:
+        logger.exception("Failed to deliver collective quiz question %s for attempt %s", position, attempt_id)
+        if poll_message:
+            try:
+                await bot.stop_poll(chat_id=user_id, message_id=poll_message.message_id)
+            except Exception:
+                logger.exception("Failed to close an untracked collective quiz poll")
+        await run_in_threadpool(_mark_collective_quiz_attempt_failed, attempt_id)
+        try:
+            await bot.send_message(
+                chat_id=user_id,
+                text="تعذر إرسال السؤال التالي. تم حفظ المحاولة، ويمكنك إعادة بدء الكويز من الرابط لاحقاً.",
+            )
+        except Exception:
+            logger.exception("Failed to notify participant about a collective quiz delivery failure")
+
+
+async def _finish_collective_quiz(bot, attempt_id: int):
+    result = await run_in_threadpool(_collective_quiz_completion, attempt_id)
+    if not result:
+        return
+    percentage = round(result["correct"] * 100 / result["total"])
+    average_percentage = round(result["average_best_score"] * 100 / result["total"], 1)
+    message = (
+        f"🏁 <b>Quiz complete: {html.escape(result['title'])}</b>\n\n"
+        f"📊 <b>Your result: {result['correct']} / {result['total']} ({percentage}%)</b>\n"
+        f"✅ Correct: <b>{result['correct']}</b>\n"
+        f"❌ Incorrect: <b>{result['wrong']}</b>\n"
+        f"⏭ Skipped: <b>{result['skipped']}</b>\n\n"
+        f"👥 Participants: <b>{result['participants']}</b>\n"
+        f"✅ Completed participants: <b>{result['participants_completed']}</b> "
+        f"({result['attempts_completed']} attempts)\n"
+        f"🏆 Perfect scores: <b>{result['perfect_scores']}</b>\n"
+        f"📈 Average best score: <b>{average_percentage}%</b>\n\n"
+        "شكراً لمشاركتك!"
+    )
+    try:
+        await bot.send_message(chat_id=result["user_id"] if "user_id" in result else 0, text=message, parse_mode=ParseMode.HTML)
+    except Exception:
+        logger.exception("Failed to send collective quiz completion summary")
+
+
+async def _handle_collective_quiz_poll(bot, poll_id: str, selected_option: Optional[int]):
+    advanced = await run_in_threadpool(_advance_collective_quiz_attempt, poll_id, selected_option)
+    if not advanced:
+        return
+    if selected_option is not None and advanced["message_id"]:
+        try:
+            await bot.stop_poll(chat_id=advanced["user_id"], message_id=advanced["message_id"])
+        except Exception:
+            logger.info("Collective quiz poll %s was already closed", poll_id)
+    if advanced["is_complete"]:
+        await _finish_collective_quiz(bot, advanced["attempt_id"])
+    else:
+        await _send_collective_quiz_question(
+            bot,
+            advanced["attempt_id"],
+            advanced["position"],
+            delay_before=True,
+        )
+
+
 def build_bot_app(webapp_url: str = ""):
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is not configured.")
@@ -1138,6 +1660,33 @@ def build_bot_app(webapp_url: str = ""):
 
     async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         init_db()
+        start_payload = context.args[0] if context.args else ""
+        quiz_match = re.fullmatch(r"cq_([A-Za-z0-9_-]{10,50})", start_payload)
+        if quiz_match:
+            quiz_info = await run_in_threadpool(_collective_quiz_start_info, quiz_match.group(1))
+            msg = update.effective_message
+            if not msg:
+                return
+            if not quiz_info or not quiz_info["is_active"] or quiz_info["question_count"] < 1:
+                await msg.reply_text("هذا الكويز غير متاح حالياً.")
+                return
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "ابدأ الكويز 🚀",
+                    callback_data=f"cq:start:{quiz_match.group(1)}",
+                )
+            ]])
+            await msg.reply_text(
+                f"🎯 <b>دعوة كويز جماعي</b>\n\n"
+                f"<b>{html.escape(quiz_info['title'])}</b>\n"
+                f"عدد الأسئلة: <b>{quiz_info['question_count']}</b>\n\n"
+                "كل سؤال سيظهر هنا في محادثتك الخاصة. أجب قبل انتهاء الوقت لتنتقل للسؤال التالي.\n"
+                "هل أنت مستعد؟",
+                parse_mode=ParseMode.HTML,
+                reply_markup=keyboard,
+            )
+            return
+
         user = update.effective_user
         display_name = format_display_name({
             "first_name": getattr(user, "first_name", ""),
@@ -1257,6 +1806,59 @@ def build_bot_app(webapp_url: str = ""):
         except Exception:
             pass
 
+    async def collective_quiz_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        query = update.callback_query
+        if not query or not query.data or not query.from_user:
+            return
+        token = query.data.split(":", 2)[-1]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,50}", token):
+            await query.answer("رابط الكويز غير صالح.", show_alert=True)
+            return
+        if not query.message or query.message.chat.type != "private":
+            await query.answer("افتح رابط الكويز في محادثة خاصة مع البوت.", show_alert=True)
+            return
+        quiz_info = await run_in_threadpool(_collective_quiz_start_info, token)
+        if not quiz_info or not quiz_info["is_active"] or quiz_info["question_count"] < 1:
+            await query.answer("هذا الكويز غير متاح حالياً.", show_alert=True)
+            return
+        attempt = await run_in_threadpool(_create_collective_quiz_attempt, token, query.from_user)
+        if not attempt:
+            await query.answer("تعذر بدء الكويز؛ ربما تم إيقافه.", show_alert=True)
+            return
+        await query.answer("بالتوفيق! يبدأ الكويز الآن.")
+        if attempt["previous_poll_id"] and attempt["previous_message_id"]:
+            try:
+                await context.bot.stop_poll(
+                    chat_id=attempt["user_id"],
+                    message_id=attempt["previous_message_id"],
+                )
+            except Exception:
+                logger.info("Previous participant poll was already closed")
+        try:
+            await query.edit_message_text("🚀 بدأ الكويز! أجب عن الأسئلة التي تصلك بالترتيب.")
+        except Exception:
+            pass
+        await _send_collective_quiz_question(
+            context.bot,
+            attempt["attempt_id"],
+            attempt["position"],
+        )
+
+    async def collective_quiz_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        answer = update.poll_answer
+        if not answer or not answer.option_ids:
+            return
+        await _handle_collective_quiz_poll(
+            context.bot,
+            answer.poll_id,
+            answer.option_ids[0],
+        )
+
+    async def collective_quiz_poll_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        poll = update.poll
+        if poll and poll.is_closed:
+            await _handle_collective_quiz_poll(context.bot, poll.id, None)
+
     async def handle_pdf_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         init_db()
         doc = update.message.document if update.message else None
@@ -1301,6 +1903,9 @@ def build_bot_app(webapp_url: str = ""):
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("id", id_cmd))
     application.add_handler(CallbackQueryHandler(job_callback, pattern=r"^job:(pause|resume|cancel|refresh):\d+$"))
+    application.add_handler(CallbackQueryHandler(collective_quiz_start_callback, pattern=r"^cq:start:[A-Za-z0-9_-]{10,50}$"))
+    application.add_handler(PollAnswerHandler(collective_quiz_poll_answer))
+    application.add_handler(PollHandler(collective_quiz_poll_update))
     application.add_handler(MessageHandler(filters.Document.PDF, handle_pdf_doc))
     return application
 
@@ -1317,6 +1922,7 @@ async def setup_webhook(request: Request):
         await bot_app.bot.set_webhook(
             url=webhook_url,
             secret_token=_telegram_webhook_secret(BOT_TOKEN),
+            allowed_updates=Update.ALL_TYPES,
         )
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
@@ -2529,6 +3135,359 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
     return result
 
 
+def _collective_question_snapshots(req: CollectiveQuizSaveReq) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    title = (req.title or "").strip()
+    if not title or len(title) > 120:
+        raise HTTPException(status_code=400, detail="اكتب عنواناً للكويز لا يتجاوز 120 حرفاً.")
+    if not req.question_ids or len(req.question_ids) > 200:
+        raise HTTPException(status_code=400, detail="اختر من سؤال واحد إلى 200 سؤال للكويز.")
+    if len(set(req.question_ids)) != len(req.question_ids):
+        raise HTTPException(status_code=400, detail="قائمة الأسئلة تحتوي على عناصر مكررة.")
+    if req.delay_sec not in (0, 1, 2, 3, 5):
+        raise HTTPException(status_code=400, detail="الفاصل بين الأسئلة غير صالح.")
+    if not 5 <= req.question_timer <= 600:
+        raise HTTPException(status_code=400, detail="مدة الإجابة يجب أن تكون بين 5 و600 ثانية.")
+
+    bank = get_bank_record(req.bank_id)
+    if not bank:
+        raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, question, opt1, opt2, opt3, opt4, options_json, correct_idx,
+                          explanation, COALESCE(q_type, 'mcq'), COALESCE(written_answer, '')
+                   FROM questions WHERE bank_id = %s AND id = ANY(%s)""",
+                (req.bank_id, req.question_ids),
+            )
+            rows = c.fetchall()
+    row_by_id = {row[0]: row for row in rows}
+    if set(row_by_id) != set(req.question_ids):
+        raise HTTPException(status_code=400, detail="بعض الأسئلة المحددة لا تنتمي إلى البنك المختار.")
+
+    snapshots = []
+    for question_id in req.question_ids:
+        row = row_by_id[question_id]
+        question_type = (row[9] or "mcq").strip().lower()
+        if question_type not in ("mcq", "written"):
+            raise HTTPException(status_code=400, detail="الكويز الجماعي يقبل أسئلة MCQ ومقالية فقط.")
+        options = unpack_row_options((row[2], row[3], row[4], row[5], row[6])) if question_type == "mcq" else [
+            "Yes, I solved it correctly",
+            "No, I did not solve it",
+        ]
+        if len(options) < 2:
+            raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على خيارين صالحين على الأقل.")
+        if not (row[1] or "").strip():
+            raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على نص.")
+        if len(row[1]) > 300:
+            raise HTTPException(status_code=400, detail=f"نص السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 300 حرف.")
+        if question_type == "written" and len(row[1]) + len(row[10] or "") > 3900:
+            raise HTTPException(status_code=400, detail=f"السؤال المقالي رقم {question_id} وإجابته يتجاوزان حد الرسالة.")
+        if any(len(option) > 100 for option in options):
+            raise HTTPException(status_code=400, detail=f"أحد خيارات السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 100 حرف.")
+        correct_idx = row[7] if question_type == "mcq" else 0
+        if not isinstance(correct_idx, int) or not 0 <= correct_idx < len(options):
+            raise HTTPException(status_code=400, detail=f"الإجابة الصحيحة للسؤال رقم {question_id} غير صالحة.")
+        snapshots.append({
+            "source_question_id": question_id,
+            "question": row[1].strip(),
+            "options": options,
+            "correct_idx": correct_idx,
+            "explanation": (row[8] or "").strip(),
+            "q_type": question_type,
+            "written_answer": (row[10] or "").strip() if question_type == "written" else "",
+        })
+    return bank, snapshots
+
+
+def _insert_collective_quiz_questions(cursor, quiz_id: int, snapshots: List[Dict[str, Any]]):
+    for position, question in enumerate(snapshots):
+        cursor.execute(
+            """INSERT INTO collective_quiz_questions
+               (quiz_id, position, source_question_id, question, options, correct_idx,
+                explanation, q_type, written_answer)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)""",
+            (
+                quiz_id,
+                position,
+                question["source_question_id"],
+                question["question"],
+                json.dumps(question["options"], ensure_ascii=False),
+                question["correct_idx"],
+                question["explanation"],
+                question["q_type"],
+                question["written_answer"],
+            ),
+        )
+
+
+async def _telegram_bot_username() -> str:
+    bot_app = build_bot_app()
+    async with bot_app:
+        bot_info = await bot_app.bot.get_me()
+    if not bot_info.username:
+        raise HTTPException(status_code=503, detail="تعذر الحصول على اسم مستخدم البوت لإنشاء رابط المشاركة.")
+    return bot_info.username
+
+
+@app.get("/api/collective_quizzes")
+def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT q.id, q.title, q.bank_id, q.bank_name, q.delay_sec, q.question_timer,
+                          q.shuffle_questions, q.shuffle_options, q.is_active, q.share_url, q.created_at,
+                          (SELECT COUNT(*) FROM collective_quiz_questions qq WHERE qq.quiz_id = q.id),
+                          (SELECT COUNT(DISTINCT a.telegram_user_id) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id),
+                          (SELECT COUNT(DISTINCT a.telegram_user_id) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'completed'),
+                          (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'completed'),
+                          (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'started')
+                   FROM collective_quizzes q ORDER BY q.id DESC"""
+            )
+            rows = c.fetchall()
+    return [{
+        "id": row[0],
+        "title": row[1],
+        "bank_id": row[2],
+        "bank_name": row[3],
+        "delay_sec": row[4],
+        "question_timer": row[5],
+        "shuffle_questions": bool(row[6]),
+        "shuffle_options": bool(row[7]),
+        "is_active": bool(row[8]),
+        "share_url": row[9],
+        "created_at": row[10].isoformat() if row[10] else None,
+        "question_count": row[11],
+        "participants_started": row[12],
+        "participants_completed": row[13],
+        "attempts_completed": row[14],
+        "attempts_active": row[15],
+    } for row in rows]
+
+
+@app.get("/api/collective_quizzes/{quiz_id}")
+def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, title, bank_id, bank_name, delay_sec, question_timer,
+                          shuffle_questions, shuffle_options, is_active, share_url
+                   FROM collective_quizzes WHERE id = %s""",
+                (quiz_id,),
+            )
+            quiz = c.fetchone()
+            if not quiz:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+            c.execute(
+                "SELECT source_question_id FROM collective_quiz_questions WHERE quiz_id = %s ORDER BY position",
+                (quiz_id,),
+            )
+            question_ids = [row[0] for row in c.fetchall()]
+    return {
+        "id": quiz[0],
+        "title": quiz[1],
+        "bank_id": quiz[2],
+        "bank_name": quiz[3],
+        "delay_sec": quiz[4],
+        "question_timer": quiz[5],
+        "shuffle_questions": bool(quiz[6]),
+        "shuffle_options": bool(quiz[7]),
+        "is_active": bool(quiz[8]),
+        "share_url": quiz[9],
+        "question_ids": question_ids,
+    }
+
+
+@app.get("/api/collective_quizzes/{quiz_id}/participants")
+def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية عرض إحصاءات الكويزات الجماعية.")
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT COUNT(*) FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
+            question_row = c.fetchone()
+            if not question_row or question_row[0] == 0:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+            total_questions = question_row[0]
+            c.execute(
+                """WITH best AS (
+                       SELECT telegram_user_id, MAX(correct_count) AS best_score
+                       FROM collective_quiz_attempts
+                       WHERE quiz_id = %s AND status = 'completed'
+                       GROUP BY telegram_user_id
+                   )
+                   SELECT
+                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s),
+                       (SELECT COUNT(DISTINCT telegram_user_id) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
+                       (SELECT COUNT(*) FROM collective_quiz_attempts WHERE quiz_id = %s AND status = 'completed'),
+                       (SELECT COUNT(*) FROM best WHERE best_score = %s),
+                       (SELECT AVG(best_score)::float FROM best)""",
+                (quiz_id, quiz_id, quiz_id, quiz_id, total_questions),
+            )
+            stats = c.fetchone()
+            c.execute(
+                """WITH summary AS (
+                       SELECT telegram_user_id, MAX(participant_name) AS participant_name,
+                              MAX(username) AS username, COUNT(*) AS attempts,
+                              MAX(correct_count) FILTER (WHERE status = 'completed') AS best_score,
+                              MAX(question_count) AS question_count,
+                              MAX(started_at) AS last_started,
+                              COUNT(*) FILTER (WHERE status = 'completed') AS completed_attempts
+                       FROM collective_quiz_attempts
+                       WHERE quiz_id = %s
+                       GROUP BY telegram_user_id
+                   ),
+                   latest AS (
+                       SELECT DISTINCT ON (telegram_user_id) telegram_user_id, status,
+                              correct_count, wrong_count, skipped_count, started_at, completed_at
+                       FROM collective_quiz_attempts
+                       WHERE quiz_id = %s
+                       ORDER BY telegram_user_id, started_at DESC, id DESC
+                   )
+                   SELECT s.telegram_user_id, s.participant_name, s.username, s.attempts,
+                          s.best_score, s.question_count, s.last_started, s.completed_attempts,
+                          latest.status, latest.correct_count, latest.wrong_count,
+                          latest.skipped_count, latest.started_at, latest.completed_at
+                   FROM summary s JOIN latest USING (telegram_user_id)
+                   ORDER BY s.last_started DESC LIMIT 500""",
+                (quiz_id, quiz_id),
+            )
+            participants = c.fetchall()
+    return {
+        "total_questions": total_questions,
+        "stats": {
+            "participants_started": stats[0],
+            "participants_completed": stats[1],
+            "attempts_completed": stats[2],
+            "perfect_scores": stats[3],
+            "average_best_score": round((stats[4] or 0) / total_questions, 2),
+        },
+        "participants": [{
+            "user_id": row[0],
+            "name": row[1],
+            "username": row[2],
+            "attempts": row[3],
+            "best_score": row[4],
+            "question_count": row[5],
+            "last_started": row[6].isoformat() if row[6] else None,
+            "completed_attempts": row[7],
+            "latest_status": row[8],
+            "latest_correct": row[9],
+            "latest_wrong": row[10],
+            "latest_skipped": row[11],
+            "latest_started": row[12].isoformat() if row[12] else None,
+            "latest_completed": row[13].isoformat() if row[13] else None,
+        } for row in participants],
+    }
+
+
+@app.post("/api/collective_quizzes")
+async def create_collective_quiz(
+    req: CollectiveQuizSaveReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إنشاء كويزات جماعية.")
+    bank, snapshots = _collective_question_snapshots(req)
+    username = await _telegram_bot_username()
+    token = secrets.token_urlsafe(20)
+    share_url = f"https://t.me/{username}?start=cq_{token}"
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """INSERT INTO collective_quizzes
+                   (token, share_url, title, bank_id, bank_name, delay_sec, question_timer,
+                    shuffle_questions, shuffle_options, is_active, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                (
+                    token, share_url, req.title.strip(), bank["id"], bank["name"], req.delay_sec,
+                    req.question_timer, req.shuffle_questions, req.shuffle_options, req.is_active,
+                    actor["user_id"],
+                ),
+            )
+            quiz_id = c.fetchone()[0]
+            _insert_collective_quiz_questions(c, quiz_id, snapshots)
+        conn.commit()
+    write_audit_log(actor, "create_collective_quiz", f"أنشأ كويزاً جماعياً «{req.title.strip()}» من {len(snapshots)} سؤال.")
+    return {"id": quiz_id, "share_url": share_url}
+
+
+@app.put("/api/collective_quizzes/{quiz_id}")
+def update_collective_quiz(
+    quiz_id: int,
+    req: CollectiveQuizSaveReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية تعديل الكويزات الجماعية.")
+    bank, snapshots = _collective_question_snapshots(req)
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT title FROM collective_quizzes WHERE id = %s FOR UPDATE", (quiz_id,))
+            existing = c.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+            c.execute(
+                """UPDATE collective_quizzes SET title = %s, bank_id = %s, bank_name = %s,
+                       delay_sec = %s, question_timer = %s, shuffle_questions = %s,
+                       shuffle_options = %s, is_active = %s, updated_at = NOW()
+                   WHERE id = %s""",
+                (
+                    req.title.strip(), bank["id"], bank["name"], req.delay_sec, req.question_timer,
+                    req.shuffle_questions, req.shuffle_options, req.is_active, quiz_id,
+                ),
+            )
+            c.execute("DELETE FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
+            _insert_collective_quiz_questions(c, quiz_id, snapshots)
+        conn.commit()
+    write_audit_log(actor, "update_collective_quiz", f"عدّل الكويز الجماعي «{existing[0]}» إلى «{req.title.strip()}».")
+    return {"status": "ok"}
+
+
+@app.delete("/api/collective_quizzes/{quiz_id}")
+def delete_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية حذف الكويزات الجماعية.")
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT title FROM collective_quizzes WHERE id = %s", (quiz_id,))
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+            c.execute("DELETE FROM collective_quizzes WHERE id = %s", (quiz_id,))
+        conn.commit()
+    write_audit_log(actor, "delete_collective_quiz", f"حذف الكويز الجماعي «{row[0]}» وجميع محاولاته.")
+    return {"status": "ok"}
+
+
+@app.patch("/api/collective_quizzes/{quiz_id}/status")
+def set_collective_quiz_status(
+    quiz_id: int,
+    req: CollectiveQuizStatusReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الكويزات الجماعية.")
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE collective_quizzes SET is_active = %s, updated_at = NOW()
+                   WHERE id = %s RETURNING title""",
+                (req.is_active, quiz_id),
+            )
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="الكويز الجماعي غير موجود.")
+        conn.commit()
+    status_text = "فعّل" if req.is_active else "أوقف"
+    write_audit_log(actor, "toggle_collective_quiz", f"{status_text} الكويز الجماعي «{row[0]}».")
+    return {"status": "ok"}
+
+
 @app.post("/api/questions")
 @app.post("/questions")
 def add_question(req: QuestionCreate, x_telegram_init_data: str = Header(default="")):
@@ -3716,7 +4675,8 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
         with conn.cursor() as c:
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete,
-                          can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations
+                          can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations,
+                          can_manage_collective_quizzes
                    FROM admins ORDER BY user_id ASC"""
             )
             rows = c.fetchall()
@@ -3734,6 +4694,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
             "can_manage_admins": bool(r[7]),
             "can_view_diagnostics": True if r[0] == owner else bool(r[8]),
             "can_manage_destinations": True if r[0] == owner else bool(r[9]),
+            "can_manage_collective_quizzes": True if r[0] == owner else bool(r[10]),
         }
         for r in rows
     ]
@@ -3754,14 +4715,15 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
         with conn.cursor() as c:
             c.execute(
                 """SELECT can_create_bank, can_edit_others_banks, can_delete, can_publish,
-                          can_manage_admins, can_view_diagnostics, can_manage_destinations
+                          can_manage_admins, can_view_diagnostics, can_manage_destinations,
+                          can_manage_collective_quizzes
                    FROM admins WHERE user_id = %s""",
                 (req.user_id,),
             )
             existing_admin = c.fetchone()
             existed = existing_admin is not None
             if req.user_id == owner:
-                permissions = (True, True, True, True, True, True, True)
+                permissions = (True, True, True, True, True, True, True, True)
             elif actor["role"] == "owner":
                 permissions = (
                     bool(req.can_create_bank),
@@ -3771,16 +4733,17 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                     bool(req.can_manage_admins),
                     bool(req.can_view_diagnostics),
                     bool(req.can_manage_destinations),
+                    bool(req.can_manage_collective_quizzes),
                 )
             else:
                 permissions = (
                     tuple(bool(permission) for permission in existing_admin)
                     if existing_admin
-                    else (False, False, False, False, False, False, False)
+                    else (False, False, False, False, False, False, False, False)
                 )
             c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (user_id) DO UPDATE SET
                      name = EXCLUDED.name,
                      tag = EXCLUDED.tag,
@@ -3790,7 +4753,8 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                      can_publish = EXCLUDED.can_publish,
                      can_manage_admins = EXCLUDED.can_manage_admins,
                      can_view_diagnostics = EXCLUDED.can_view_diagnostics,
-                     can_manage_destinations = EXCLUDED.can_manage_destinations""",
+                     can_manage_destinations = EXCLUDED.can_manage_destinations,
+                     can_manage_collective_quizzes = EXCLUDED.can_manage_collective_quizzes""",
                 (
                     req.user_id,
                     clean_name,

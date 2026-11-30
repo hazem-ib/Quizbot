@@ -12,6 +12,14 @@ after Telegram issues it; reopen the Web App if a session has expired.
 After deploying webhook changes, call `/api/setup_webhook` once to register
 Telegram's required webhook secret token.
 
+Collective quizzes are created from MCQ and written questions in the web app.
+Their `t.me` deep links let any Telegram user start a private quiz session;
+written questions show the model answer as a spoiler and use self-assessment.
+Participants can retry, while dashboard statistics use each participant's best
+completed score. Grant admins the **Manage collective quizzes** permission to
+create quizzes and view participant results. Run `/api/setup_webhook` after
+deploying so Telegram sends poll-answer and poll-closure updates to the bot.
+
 Install dependencies with `pip install -r requirements.txt`. Run the available
 Python tests with `python -m unittest discover -s tests`.
 
