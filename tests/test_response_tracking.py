@@ -66,23 +66,18 @@ class PublishResponseTrackingTests(unittest.TestCase):
         self.assertIn("DELETE FROM publish_job_responses", delete_sql)
         self.assertEqual(delete_params, ("poll-1", 42))
 
-    def test_tracked_written_publish_uses_combined_message_and_inline_assessment(self):
+    def test_tracked_written_publish_uses_quiz_explanation_for_answer(self):
         question_row = (
             7, "Essay prompt", "-", "-", "-", "-", None, 0, "",
             "written", "", "Model answer",
         )
         question_message = SimpleNamespace(
-            chat=SimpleNamespace(id=-123),
-            chat_id=-123,
+            poll=SimpleNamespace(id="poll-written"),
             message_id=15,
-            message_thread_id=None,
         )
         bot = SimpleNamespace(
-            send_message=AsyncMock(side_effect=[
-                SimpleNamespace(message_id=10),
-                question_message,
-            ]),
-            send_poll=AsyncMock(),
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=10)),
+            send_poll=AsyncMock(return_value=question_message),
             edit_message_text=AsyncMock(),
         )
 
@@ -127,36 +122,28 @@ class PublishResponseTrackingTests(unittest.TestCase):
 
         asyncio.run(run_publish())
 
-        self.assertIn(
-            "<tg-spoiler>Model answer</tg-spoiler>",
-            bot.send_message.await_args_list[1].kwargs["text"],
-        )
-        self.assertEqual(
-            len(bot.send_message.await_args_list[1].kwargs["reply_markup"].inline_keyboard[0]),
-            2,
-        )
-        bot.send_poll.assert_not_awaited()
+        poll_kwargs = bot.send_poll.await_args.kwargs
+        self.assertEqual(poll_kwargs["question"], "Essay prompt")
+        self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
+        self.assertEqual(poll_kwargs["type"], Poll.QUIZ)
+        self.assertEqual(poll_kwargs["correct_option_id"], 0)
+        self.assertEqual(poll_kwargs["explanation"], "Answer: Model answer")
         self.assertEqual(registrations[0][1], 7)
-        self.assertTrue(registrations[0][2].startswith("wqcb_"))
+        self.assertEqual(registrations[0][2], "poll-written")
         self.assertEqual(registrations[0][5], "written")
 
-    def test_written_publish_combines_spoiler_and_participation_buttons(self):
+    def test_written_publish_in_quiz_mode_also_puts_answer_in_explanation(self):
         question_row = (
             7, "Essay prompt", "-", "-", "-", "-", None, 0, "",
             "written", "", "Private reference answer",
         )
-        question_message = SimpleNamespace(
-            chat=SimpleNamespace(id=-123),
-            chat_id=-123,
+        poll_message = SimpleNamespace(
+            poll=SimpleNamespace(id="poll-written"),
             message_id=15,
-            message_thread_id=9,
         )
         bot = SimpleNamespace(
-            send_message=AsyncMock(side_effect=[
-                SimpleNamespace(message_id=10),
-                question_message,
-            ]),
-            send_poll=AsyncMock(),
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=10)),
+            send_poll=AsyncMock(return_value=poll_message),
             edit_message_text=AsyncMock(),
         )
 
@@ -197,26 +184,22 @@ class PublishResponseTrackingTests(unittest.TestCase):
                     "",
                     {"user_id": 42, "name": "Owner", "tag": "Owner"},
                     written_delivery_method="reveal",
+                    track_responses=True,
                 )
 
         asyncio.run(run_publish())
 
-        question_kwargs = bot.send_message.await_args_list[1].kwargs
-        self.assertIn(
-            "<tg-spoiler>Private reference answer</tg-spoiler>",
-            question_kwargs["text"],
-        )
-        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard), 1)
-        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard[0]), 2)
-        bot.send_poll.assert_not_awaited()
+        poll_kwargs = bot.send_poll.await_args.kwargs
+        self.assertEqual(poll_kwargs["question"], "Essay prompt")
+        self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
+        self.assertEqual(poll_kwargs["explanation"], "Answer: Private reference answer")
+        self.assertEqual(poll_kwargs["message_thread_id"], 9)
         registration = registrations[0]
         self.assertEqual(registration[1], 7)
+        self.assertEqual(registration[2], "poll-written")
         self.assertEqual(registration[3], "Essay prompt")
         self.assertEqual(registration[5], "written")
-        self.assertEqual(registration[7], "-123")
-        self.assertEqual(registration[8], 15)
-        self.assertEqual(registration[9], 9)
-        self.assertEqual(len(registration), 10)
+        self.assertEqual(len(registration), 7)
 
     def test_long_answer_fallback_sends_only_to_clicking_user(self):
         answer = "Reference answer " * 20

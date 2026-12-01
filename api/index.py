@@ -15,7 +15,7 @@ import secrets
 import time
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List, Dict, Any, Literal
+from typing import Optional, List, Dict, Any, Literal, Tuple
 import psycopg2
 from psycopg2 import pool
 from psycopg2.extras import execute_values
@@ -2047,6 +2047,9 @@ def _create_collective_quiz_attempt(
             if not questions:
                 return None
             questions = _prepare_collective_attempt_questions(questions, quiz[4], quiz[5])
+            for question in questions:
+                if question["q_type"] == "written":
+                    question["options"] = ["Yes, I solved it", "No, I did not"]
 
             c.execute(
                 """INSERT INTO collective_quiz_attempts
@@ -2060,10 +2063,6 @@ def _create_collective_quiz_attempt(
                 ),
             )
             attempt_id = c.fetchone()[0]
-            if quiz[7] == "reveal":
-                for question in questions:
-                    if question["q_type"] == "written":
-                        question["options"] = ["أيوة حليته", "محلتهوش"]
             attempt_questions = [
                 (
                     attempt_id,
@@ -2449,46 +2448,18 @@ async def _send_collective_quiz_question(
     question_details_message = None
     try:
         if q_type == "written":
-            callback_token = secrets.token_urlsafe(18)
-            keyboard = InlineKeyboardMarkup([[
-                InlineKeyboardButton(
-                    "✅ أيوة حليته",
-                    callback_data=f"wq:c:{callback_token}:solved",
-                ),
-                InlineKeyboardButton(
-                    "❌ محلتوش",
-                    callback_data=f"wq:c:{callback_token}:unsolved",
-                ),
-            ]])
-            timer_text = (
-                f"\n\n⏱️ الوقت المحدد: {timer} ثانية"
-                if timer
-                else "\n\n⏱️ بدون مؤقت"
-            )
-            written_message = await _telegram_call_with_retry(
-                bot.send_message,
-                chat_id=user_id,
-                text=f"{_format_written_question(question, written_answer)}{timer_text}",
-                parse_mode=ParseMode.HTML,
-                reply_markup=keyboard,
-            )
-            poll_id = f"cqcb_{callback_token}"
-            await run_in_threadpool(
-                _save_collective_quiz_poll,
-                attempt_id,
-                position,
-                poll_id,
-                written_message.message_id,
-            )
-            if timer:
-                _schedule_collective_written_question_timeout(
-                    bot,
-                    attempt_id,
-                    position,
-                    poll_id,
-                    timer,
-                )
-            return
+            poll_question = question or ""
+            poll_options = ["Yes, I solved it", "No, I did not"]
+            answer_index = 0
+            poll_explanation, long_answer_message = _written_poll_explanation(written_answer)
+            if len(poll_question) > 300:
+                for chunk in _split_telegram_message(poll_question):
+                    question_details_message = await _telegram_call_with_retry(
+                        bot.send_message,
+                        chat_id=user_id,
+                        text=chunk,
+                    )
+                poll_question = f"Question {position + 1}: written question"
         else:
             poll_question = question or ""
             poll_options = [str(option) for option in options[:10]]
@@ -2528,13 +2499,13 @@ async def _send_collective_quiz_question(
             "correct_option_id": answer_index,
             "is_anonymous": False,
         }
-        if q_type == "written":
-            poll_kwargs["reply_to_message_id"] = written_message.message_id
-        elif question_details_message and getattr(question_details_message, "message_id", None):
+        if question_details_message and getattr(question_details_message, "message_id", None):
             poll_kwargs["reply_to_message_id"] = question_details_message.message_id
         if timer:
             poll_kwargs["open_period"] = timer
-        if q_type != "written" and explanation:
+        if q_type == "written" and poll_explanation:
+            poll_kwargs["explanation"] = poll_explanation
+        elif q_type != "written" and explanation:
             poll_kwargs["explanation"] = explanation[:200]
         poll_message = await _telegram_call_with_retry(bot.send_poll, **poll_kwargs)
         await run_in_threadpool(
@@ -2544,6 +2515,12 @@ async def _send_collective_quiz_question(
             poll_message.poll.id,
             poll_message.message_id,
         )
+        if q_type == "written" and long_answer_message:
+            await _telegram_call_with_retry(
+                bot.send_message,
+                chat_id=user_id,
+                text=long_answer_message,
+            )
     except Exception:
         logger.exception("Failed to deliver collective quiz question %s for attempt %s", position, attempt_id)
         if poll_message:
@@ -4732,8 +4709,8 @@ def _collective_question_snapshots(
         if question_type not in ("mcq", "written"):
             raise HTTPException(status_code=400, detail="يقبل الاختبار الجماعي أسئلة الاختيار من متعدد والأسئلة المقالية فقط.")
         options = unpack_row_options((row[2], row[3], row[4], row[5], row[6])) if question_type == "mcq" else [
-            "Yes, I solved it correctly",
-            "No, I did not solve it",
+            "Yes, I solved it",
+            "No, I did not",
         ]
         if len(options) < 2:
             raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على خيارين صالحين على الأقل.")
@@ -5924,6 +5901,16 @@ def _format_written_question(question: str, answer: str) -> str:
     return f"{question_part}\n\n\n\nAnswer:\n<tg-spoiler>{answer_text}</tg-spoiler>"
 
 
+def _written_poll_explanation(answer: str) -> Tuple[str, Optional[str]]:
+    answer_text = (answer or "").strip()
+    if not answer_text:
+        return "", None
+    full_explanation = f"Answer: {answer_text}"
+    if len(full_explanation) <= 200:
+        return full_explanation, None
+    return "Answer: Full answer is in the following message.", full_explanation
+
+
 async def _execute_publish_job(
     job_id: int,
     q_ids: List[int],
@@ -6081,38 +6068,51 @@ async def _execute_publish_job(
 
             if q_type == "written":
                 try:
-                    callback_token = secrets.token_urlsafe(18)
-                    w_kwargs = {
+                    poll_question = q_text or ""
+                    question_details_message = None
+                    if len(poll_question) > 300:
+                        for chunk in _split_telegram_message(poll_question):
+                            question_details_message = await bot_app.bot.send_message(
+                                chat_id=target_chat,
+                                text=chunk,
+                                **({"message_thread_id": topic_id} if topic_id else {}),
+                            )
+                        poll_question = f"Question {idx + 1}: written question"
+                    poll_explanation, long_answer_message = _written_poll_explanation(written_ans)
+                    written_poll_kwargs = {
                         "chat_id": target_chat,
-                        "text": _format_written_question(q_text, written_ans),
-                        "parse_mode": ParseMode.HTML,
-                        "reply_markup": InlineKeyboardMarkup([[
-                            InlineKeyboardButton(
-                                "✅ أيوة حليته",
-                                callback_data=f"wq:b:{callback_token}:solved",
-                            ),
-                            InlineKeyboardButton(
-                                "❌ محلتوش",
-                                callback_data=f"wq:b:{callback_token}:unsolved",
-                            ),
-                        ]]),
+                        "question": poll_question,
+                        "options": ["Yes, I solved it", "No, I did not"],
+                        "type": Poll.QUIZ,
+                        "correct_option_id": 0,
+                        "is_anonymous": effective_anonymous,
                     }
                     if topic_id:
-                        w_kwargs["message_thread_id"] = topic_id
-                    written_message = await bot_app.bot.send_message(**w_kwargs)
-                    await run_in_threadpool(
-                        _register_publish_job_poll,
-                        job_id,
-                        qid,
-                        f"wqcb_{callback_token}",
-                        q_text,
-                        ["أيوة حليته", "محلتهوش"],
-                        "written",
-                        0,
-                        str(written_message.chat.id),
-                        written_message.message_id,
-                        getattr(written_message, "message_thread_id", topic_id),
-                    )
+                        written_poll_kwargs["message_thread_id"] = topic_id
+                    if open_period and 5 <= open_period <= 600:
+                        written_poll_kwargs["open_period"] = open_period
+                    if poll_explanation:
+                        written_poll_kwargs["explanation"] = poll_explanation
+                    if question_details_message and getattr(question_details_message, "message_id", None):
+                        written_poll_kwargs["reply_to_message_id"] = question_details_message.message_id
+                    poll_message = await bot_app.bot.send_poll(**written_poll_kwargs)
+                    if track_responses:
+                        await run_in_threadpool(
+                            _register_publish_job_poll,
+                            job_id,
+                            qid,
+                            poll_message.poll.id,
+                            q_text,
+                            ["Yes, I solved it", "No, I did not"],
+                            "written",
+                            0,
+                        )
+                    if long_answer_message:
+                        await bot_app.bot.send_message(
+                            chat_id=target_chat,
+                            text=long_answer_message,
+                            **({"message_thread_id": topic_id} if topic_id else {}),
+                        )
                     sent_count += 1
                 except Exception:
                     logger.exception("Failed to publish written question %s for job %s", qid, job_id)

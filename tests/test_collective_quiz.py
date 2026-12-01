@@ -90,7 +90,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(questions[0]["q_type"], "written")
         self.assertEqual(
             questions[0]["options"],
-            ["Yes, I solved it correctly", "No, I did not solve it"],
+            ["Yes, I solved it", "No, I did not"],
         )
         self.assertEqual(questions[0]["written_answer"], "Model answer")
         self.assertEqual(questions[1]["options"], ["A", "B"])
@@ -382,7 +382,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(bot.send_poll.await_args.kwargs["correct_option_id"], 0)
         self.assertEqual(bot.send_poll.await_args.kwargs["reply_to_message_id"], 456)
 
-    def test_classic_written_question_combines_spoiler_and_participation_buttons(self):
+    def test_classic_written_question_uses_quiz_poll_with_answer_explanation(self):
         bot = SimpleNamespace(
             send_message=AsyncMock(return_value=SimpleNamespace(message_id=456)),
             send_poll=AsyncMock(return_value=SimpleNamespace(
@@ -396,7 +396,7 @@ class CollectiveQuizTests(unittest.TestCase):
             60,
             0,
             "Essay prompt",
-            ["Yes, I solved it correctly", "No, I did not solve it"],
+            ["Yes, I solved it", "No, I did not"],
             0,
             "",
             "written",
@@ -410,20 +410,23 @@ class CollectiveQuizTests(unittest.TestCase):
         ):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
-        sent = bot.send_message.await_args.kwargs
-        self.assertIn("<tg-spoiler>Reference answer</tg-spoiler>", sent["text"])
-        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 1)
-        self.assertEqual(len(sent["reply_markup"].inline_keyboard[0]), 2)
-        bot.send_poll.assert_not_awaited()
+        sent = bot.send_poll.await_args.kwargs
+        self.assertEqual(sent["question"], "Essay prompt")
+        self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
+        self.assertEqual(sent["type"], "quiz")
+        self.assertEqual(sent["correct_option_id"], 0)
+        self.assertEqual(sent["explanation"], "Answer: Reference answer")
+        self.assertEqual(sent["open_period"], 60)
+        bot.send_message.assert_not_awaited()
 
-    def test_reveal_written_question_uses_combined_spoiler_and_participation_buttons(self):
+    def test_reveal_written_question_also_uses_answer_explanation_without_spoiler(self):
         question_row = (
             42,
             "Essay prompt",
             60,
             0,
             "Question",
-            ["أيوة حليته", "محلتهوش"],
+            ["Yes, I solved it", "No, I did not"],
             0,
             "",
             "written",
@@ -443,25 +446,51 @@ class CollectiveQuizTests(unittest.TestCase):
 
         with (
             patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
-            patch("api.index._schedule_collective_written_question_timeout") as schedule_timeout,
         ):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
-        sent = bot.send_message.await_args.kwargs
-        self.assertIn("<tg-spoiler>Model answer</tg-spoiler>", sent["text"])
-        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 1)
-        callback_data = [
-            button.callback_data
-            for row in sent["reply_markup"].inline_keyboard
-            for button in row
-        ]
-        self.assertEqual(len(callback_data), 2)
-        self.assertTrue(all(data and len(data) <= 64 for data in callback_data))
-        self.assertTrue(all("Model answer" not in data for data in callback_data))
-        self.assertIn("الوقت المحدد: 60 ثانية", sent["text"])
-        schedule_timeout.assert_called_once_with(bot, 1, 0, calls[0][1][2], 60)
-        bot.send_poll.assert_not_awaited()
+        sent = bot.send_poll.await_args.kwargs
+        self.assertEqual(sent["question"], "Question")
+        self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
+        self.assertEqual(sent["explanation"], "Answer: Model answer")
+        self.assertNotIn("<tg-spoiler>", sent["explanation"])
+        bot.send_message.assert_not_awaited()
         self.assertEqual(calls[0][0], "_save_collective_quiz_poll")
+
+    def test_long_written_answer_is_preserved_when_poll_explanation_limit_is_exceeded(self):
+        long_answer = "Model answer " * 20
+        question_row = (
+            42,
+            "Essay prompt",
+            60,
+            0,
+            "Question",
+            ["Yes, I solved it", "No, I did not"],
+            0,
+            "",
+            "written",
+            long_answer,
+            "classic",
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        self.assertEqual(
+            bot.send_poll.await_args.kwargs["explanation"],
+            "Answer: Full answer is in the following message.",
+        )
+        bot.send_message.assert_awaited_once_with(chat_id=42, text=f"Answer: {long_answer.strip()}")
 
     def test_poll_has_no_open_period_when_timer_is_disabled(self):
         bot = SimpleNamespace(
