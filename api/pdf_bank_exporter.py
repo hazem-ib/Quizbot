@@ -1,3 +1,4 @@
+import colorsys
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,6 +56,23 @@ def _hex_to_rgb(hex_color: Optional[str], default: Tuple[float, float, float]) -
         return (r, g, b)
     except ValueError:
         return default
+
+
+def _category_colors(
+    questions: List[Dict[str, Any]],
+) -> Dict[str, Tuple[Tuple[float, float, float], Tuple[float, float, float]]]:
+    categories = set()
+    for question in questions:
+        category = _sanitize_glyphs(str(question.get("category") or "")).strip().casefold()
+        if category:
+            categories.add(category)
+    colors = {}
+    for index, category in enumerate(sorted(categories)):
+        hue = (0.52 + index * 0.618033988749895) % 1.0
+        background = colorsys.hls_to_rgb(hue, 0.94, 0.20)
+        foreground = colorsys.hls_to_rgb(hue, 0.31, 0.38)
+        colors[category] = (background, foreground)
+    return colors
 
 
 def _clean_question_text(raw: str) -> str:
@@ -184,11 +202,14 @@ def build_bank_pdf_bytes(
     col_page_bg = _hex_to_rgb(cfg.get("col_page_bg"), (0.953, 0.957, 0.949))
     col_card_bg = _hex_to_rgb(cfg.get("col_card_bg"), (0.988, 0.988, 0.980))
     col_card_border = _hex_to_rgb(cfg.get("col_card_border"), (0.855, 0.871, 0.878))
-    col_text = _hex_to_rgb(cfg.get("col_text"), (0.227, 0.247, 0.267))
+    col_text = _hex_to_rgb(cfg.get("col_text"), (40 / 255, 44 / 255, 49 / 255))
     col_q_num = _hex_to_rgb(cfg.get("col_q_num"), (0.376, 0.443, 0.502))
     col_badge = _hex_to_rgb(cfg.get("col_badge"), (0.922, 0.933, 0.937))
     col_badge_text = _hex_to_rgb(cfg.get("col_badge_text"), (0.298, 0.353, 0.396))
-    col_correct = _hex_to_rgb(cfg.get("col_correct"), (0.337, 0.412, 0.463))
+    col_answer = _hex_to_rgb(
+        cfg.get("col_answer") or cfg.get("col_correct"),
+        (46 / 255, 98 / 255, 109 / 255),
+    )
     correct_underline = bool(cfg.get("correct_underline", False))
     show_expl = bool(cfg.get("show_expl", True))
     show_category = bool(cfg.get("show_category", True))
@@ -290,6 +311,7 @@ def build_bank_pdf_bytes(
 
     clean_bank_name = _sanitize_glyphs(str(bank_name or "Question Bank")).strip()
     bank_is_ar = _is_arabic_dominant(clean_bank_name)
+    category_colors = _category_colors(questions)
 
     def _create_blank_page(target_doc: fitz.Document, show_running: bool = True) -> Tuple[fitz.Page, float]:
         pg = target_doc.new_page(width=page_w, height=page_h)
@@ -508,6 +530,9 @@ def build_bank_pdf_bytes(
         if q_type == "written":
             q_is_ar = _is_arabic_dominant(q_raw)
             q_full_str = q_raw
+            category_background, category_foreground = category_colors.get(
+                cat_raw.casefold(), (col_badge, col_badge_text)
+            )
             # Reserve space on top-right/left if category badge is shown
             cat_badge_w = 0.0
             cat_shaped = ""
@@ -557,14 +582,14 @@ def build_bank_pdf_bytes(
                 py = inner_y + 1.0
                 page.draw_rect(
                     fitz.Rect(px, py, px + cat_badge_w, py + pill_h),
-                    color=col_card_border,
-                    fill=col_badge,
+                    color=category_foreground,
+                    fill=category_background,
                     width=0.6,
                     radius=0.4,
                 )
                 ctw = fitz.TextWriter(page.rect)
                 ctw.append((px + 8.0, py + cat_size + 1.5), cat_shaped, font=font_bold, fontsize=cat_size)
-                ctw.write_text(page, color=col_badge_text)
+                ctw.write_text(page, color=category_foreground)
 
             q_tw = fitz.TextWriter(page.rect)
             for line_i, line_str in enumerate(q_shaped_lines):
@@ -599,7 +624,7 @@ def build_bank_pdf_bytes(
                     else:
                         ax = margin_x + card_pad_x + 8.0
                     atw.append((ax, ay), a_str, font=font_reg, fontsize=opt_size)
-                atw.write_text(page, color=col_text)
+                atw.write_text(page, color=col_answer)
                 inner_y += ans_box_h + 2.0
 
             if expl_lines:
@@ -630,6 +655,9 @@ def build_bank_pdf_bytes(
         opts = [_sanitize_glyphs(str(o)).strip() for o in opts if _sanitize_glyphs(str(o)).strip() and str(o).strip() != "-"]
         q_is_ar = _is_arabic_dominant(q_raw) or (not _LATIN_CHAR_RE.search(q_raw) and any(_is_arabic_dominant(o) for o in opts))
         c_idx = int(item.get("correct_idx", 0) or 0)
+        category_background, category_foreground = category_colors.get(
+            cat_raw.casefold(), (col_badge, col_badge_text)
+        )
 
         cat_badge_w = 0.0
         cat_shaped = ""
@@ -683,14 +711,14 @@ def build_bank_pdf_bytes(
             py = inner_y + 1.0
             page.draw_rect(
                 fitz.Rect(px, py, px + cat_badge_w, py + pill_h),
-                color=col_card_border,
-                fill=col_badge,
+                color=category_foreground,
+                fill=category_background,
                 width=0.6,
                 radius=0.4,
             )
             ctw = fitz.TextWriter(page.rect)
             ctw.append((px + 8.0, py + cat_size + 1.5), cat_shaped, font=font_bold, fontsize=cat_size)
-            ctw.write_text(page, color=col_badge_text)
+            ctw.write_text(page, color=category_foreground)
 
         q_tw = fitz.TextWriter(page.rect)
         for line_i, line_str in enumerate(q_shaped_lines):
@@ -707,14 +735,14 @@ def build_bank_pdf_bytes(
 
         for o_i, letter, o_lines, is_corr in opt_blocks:
             f_use = font_bold if is_corr else font_reg
-            txt_color = col_correct if is_corr else col_text
+            txt_color = col_answer if is_corr else col_text
 
             if q_is_ar:
                 circle_cx = page_w - margin_x - card_pad_x - 8.5
             else:
                 circle_cx = margin_x + card_pad_x + 8.5
             circle_cy = inner_y + opt_size * 0.65
-            circle_fill = col_correct if is_corr else col_badge
+            circle_fill = col_answer if is_corr else col_badge
             circle_txt_col = (1.0, 1.0, 1.0) if is_corr else col_badge_text
 
             page.draw_circle(fitz.Point(circle_cx, circle_cy), 8.0, color=None, fill=circle_fill)
@@ -737,7 +765,7 @@ def build_bank_pdf_bytes(
                     page.draw_line(
                         fitz.Point(ox, oy + 2.2),
                         fitz.Point(ox + uw, oy + 2.2),
-                        color=col_correct,
+                        color=col_answer,
                         width=1.0,
                     )
             opt_tw.write_text(page, color=txt_color)
