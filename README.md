@@ -17,8 +17,13 @@ and health-check URLs use configured deployment URLs rather than request host
 headers.
 
 Collective quizzes are created from MCQ and written questions in the web app.
-Their `t.me` deep links let any Telegram user start a private quiz session;
-written questions show the model answer as a spoiler and use self-assessment.
+Their `t.me` deep links let any Telegram user start a private quiz session.
+Written questions default to the traditional spoiler-and-self-assessment
+delivery; a quiz can instead show an inline “عرض الإجابة” button that opens the
+reference answer only to the clicking participant and separately records
+“أيوة حليته / محلتوش”. Batch publishing supports the same per-job choice for
+its selected group or private destination. Existing quizzes and jobs retain the
+traditional method by default.
 Participants can retry, while dashboard statistics use each participant's best
 completed score. Grant admins the **Manage collective quizzes** permission to
 create quizzes and view participant results. A quiz can run without a timer;

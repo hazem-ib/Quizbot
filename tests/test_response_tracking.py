@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, patch
 
 from telegram import Poll
 
-from api.index import _execute_publish_job, _record_publish_job_poll_answer
+from api.index import (
+    _answer_written_callback,
+    _execute_publish_job,
+    _record_publish_job_poll_answer,
+)
 
 
 class _Cursor:
@@ -121,6 +125,96 @@ class PublishResponseTrackingTests(unittest.TestCase):
         self.assertEqual(registrations[0][1], 7)
         self.assertEqual(registrations[0][2], "poll-written")
         self.assertEqual(registrations[0][5], "written")
+
+    def test_popup_written_publish_hides_answer_and_registers_message_context(self):
+        question_row = (
+            7, "Essay prompt", "-", "-", "-", "-", None, 0, "",
+            "written", "", "Private reference answer",
+        )
+        question_message = SimpleNamespace(
+            chat=SimpleNamespace(id=-123),
+            chat_id=-123,
+            message_id=15,
+            message_thread_id=9,
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=[
+                SimpleNamespace(message_id=10),
+                question_message,
+            ]),
+            send_poll=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+
+        class BotApplication:
+            def __init__(self):
+                self.bot = bot
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        registrations = []
+
+        async def threadpool_stub(function, *args, **kwargs):
+            if function.__name__ == "_load_publish_job_rows":
+                return {7: question_row}
+            if function.__name__ == "_register_publish_job_poll":
+                registrations.append(args)
+
+        async def run_publish():
+            with (
+                patch("api.index.build_bot_app", return_value=BotApplication()),
+                patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+            ):
+                await _execute_publish_job(
+                    102,
+                    [7],
+                    -123,
+                    "Test group",
+                    9,
+                    0,
+                    False,
+                    False,
+                    True,
+                    None,
+                    "",
+                    {"user_id": 42, "name": "Owner", "tag": "Owner"},
+                    written_delivery_method="reveal",
+                )
+
+        asyncio.run(run_publish())
+
+        question_kwargs = bot.send_message.await_args_list[1].kwargs
+        self.assertNotIn("Private reference answer", question_kwargs["text"])
+        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard), 2)
+        bot.send_poll.assert_not_awaited()
+        registration = registrations[0]
+        self.assertEqual(registration[1], 7)
+        self.assertEqual(registration[3], "Essay prompt")
+        self.assertEqual(registration[5], "written")
+        self.assertEqual(registration[7], "-123")
+        self.assertEqual(registration[8], 15)
+        self.assertEqual(registration[9], 9)
+        self.assertEqual(len(registration), 10)
+
+    def test_long_answer_fallback_sends_only_to_clicking_user(self):
+        answer = "Reference answer " * 20
+        query = SimpleNamespace(
+            from_user=SimpleNamespace(id=42),
+            answer=AsyncMock(),
+        )
+        bot = SimpleNamespace(send_message=AsyncMock())
+        context = SimpleNamespace(bot=bot)
+
+        asyncio.run(_answer_written_callback(query, context, answer))
+
+        self.assertEqual(bot.send_message.await_args.kwargs["chat_id"], 42)
+        self.assertEqual(bot.send_message.await_args.kwargs["text"], answer)
+        query.answer.assert_awaited_once()
+        self.assertTrue(query.answer.await_args.kwargs["show_alert"])
 
     def test_tracked_mcq_publish_uses_named_poll_and_saves_options(self):
         question_row = (

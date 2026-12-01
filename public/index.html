@@ -815,6 +815,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <select id="pubSavedCommSelect"></select>
         </div>
 
+        <label>طريقة إرسال السؤال المقالي:</label>
+        <select id="pubWrittenDeliveryMethod">
+          <option value="classic">الطريقة الأولى: الكويز الكتابي التقليدي</option>
+          <option value="reveal">الطريقة الثانية: عرض الإجابة في نافذة خاصة + تقييم المشاركة</option>
+        </select>
+        <small style="display:block; color:var(--hint); margin-top:-6px;">
+          الطريقة الثانية لا تعرض الإجابة في الوجهة؛ وتُسجّل اختيارات «أيوة حليته / محلتوش» في نتائج العملية.
+        </small>
+
         <div class="switch-row">
           <span>تحديد حد أقصى لعدد الأسئلة</span>
           <input type="checkbox" id="enableLimit" onchange="document.getElementById('limitBox').style.display = this.checked ? 'block' : 'none'" />
@@ -915,6 +924,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           </div>
         </div>
         <div id="cqQuestionsList" class="select-list question-picker"></div>
+        <label>طريقة إرسال الأسئلة المقالية:</label>
+        <select id="cqWrittenDeliveryMethod">
+          <option value="classic">الطريقة الأولى: الكويز الكتابي التقليدي</option>
+          <option value="reveal">الطريقة الثانية: عرض الإجابة في نافذة خاصة + تقييم المشاركة</option>
+        </select>
+        <small style="display:block; color:var(--hint); margin-top:-6px;">
+          الطريقة الأولى تظل الافتراضية للاختبارات الحالية. الطريقة الثانية تعرض الإجابة للمشارك وحده وتنتقل للسؤال التالي بعد تقييمه.
+        </small>
         <div class="question-order-panel">
           <div class="question-order-heading">
             <strong>ترتيب أسئلة الاختبار</strong>
@@ -927,11 +944,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
           بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
         </div>
-        <label>طريقة إرسال الأسئلة المقالية (Written):</label>
-        <select id="cqWrittenDeliveryMethod">
-          <option value="classic" selected>Classic (Spoiler Answer)</option>
-          <option value="reveal">Show Answer Button</option>
-        </select>
         <div class="switch-row">
           <div>
             <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
@@ -1238,7 +1250,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:4px;">
             <div class="color-chip" style="flex:1;">
               <span>لون العنوان</span>
-              <input type="color" id="pdfCoverColor" value="#1e3a8a" />
+              <input type="color" id="pdfCoverColor" value="#66533f" />
             </div>
             <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);">
               <input type="checkbox" id="pdfCoverBordered" checked /> إطار خلفية
@@ -1308,9 +1320,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       <div class="card" id="pdfSecStyleBox" style="padding:12px; margin-bottom:10px;">
         <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">4. تنسيق عناوين المحاضرات</strong>
         <div class="color-grid" style="margin-bottom:8px;">
-          <div class="color-chip"><span>خلفية العنوان</span><input type="color" id="colSecBg" value="#eaf2fe" /></div>
-          <div class="color-chip"><span>لون خط العنوان</span><input type="color" id="colSecText" value="#1e3a8a" /></div>
-          <div class="color-chip"><span>لون إطار العنوان</span><input type="color" id="colSecBorder" value="#93b8f7" /></div>
+          <div class="color-chip"><span>خلفية العنوان</span><input type="color" id="colSecBg" value="#f7f1e8" /></div>
+          <div class="color-chip"><span>لون خط العنوان</span><input type="color" id="colSecText" value="#66533f" /></div>
+          <div class="color-chip"><span>لون إطار العنوان</span><input type="color" id="colSecBorder" value="#d1c6b4" /></div>
           <div class="color-chip"><span>حجم الخط (px)</span><input type="number" id="pdfSecFontSize" min="11" max="22" value="14" style="width:62px; margin:0; padding:4px 8px;" /></div>
         </div>
         <div class="switch-row" style="margin-bottom:0;">
@@ -1343,12 +1355,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
 
         <div class="color-grid" style="margin-bottom:10px;">
-          <div class="color-chip"><span>خلفية الصفحة</span><input type="color" id="colPageBg" value="#fefdf9" /></div>
-          <div class="color-chip"><span>خلفية البطاقة</span><input type="color" id="colCardBg" value="#f6f9fd" /></div>
-          <div class="color-chip"><span>لون النص</span><input type="color" id="colText" value="#1e293b" /></div>
-          <div class="color-chip"><span>لون الترقيم</span><input type="color" id="colQNum" value="#2563eb" /></div>
-          <div class="color-chip"><span>شارة الخيار</span><input type="color" id="colBadge" value="#dbeafe" /></div>
-          <div class="color-chip"><span>الإجابة الصحيحة</span><input type="color" id="colCorrect" value="#059669" /></div>
+          <div class="color-chip"><span>خلفية الصفحة</span><input type="color" id="colPageBg" value="#faf8f3" /></div>
+          <div class="color-chip"><span>خلفية البطاقة</span><input type="color" id="colCardBg" value="#fffefa" /></div>
+          <div class="color-chip"><span>لون النص</span><input type="color" id="colText" value="#34322f" /></div>
+          <div class="color-chip"><span>لون الترقيم</span><input type="color" id="colQNum" value="#ad7a4f" /></div>
+          <div class="color-chip"><span>شارة الخيار</span><input type="color" id="colBadge" value="#f3eadd" /></div>
+          <div class="color-chip"><span>الإجابة الصحيحة</span><input type="color" id="colCorrect" value="#75634f" /></div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -2845,7 +2857,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     const PDF_THEMES = {
-      warm_ivory: { page: "#fefdf9", card: "#f6f9fd", text: "#1e293b", num: "#2563eb", badge: "#dbeafe", correct: "#059669" },
+      warm_ivory: { page: "#faf8f3", card: "#fffefa", text: "#34322f", num: "#ad7a4f", badge: "#f3eadd", correct: "#75634f" },
       pure_white: { page: "#ffffff", card: "#f8fafc", text: "#0f172a", num: "#0284c7", badge: "#e0f2fe", correct: "#0d9488" },
       soft_mint:  { page: "#f7fcf9", card: "#eef8f2", text: "#143628", num: "#0f766e", badge: "#ccfbf1", correct: "#15803d" },
       royal_indigo:{ page: "#f8f9fe", card: "#eef1fb", text: "#1e1b4b", num: "#4338ca", badge: "#e0e7ff", correct: "#059669" }
@@ -2878,7 +2890,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <input type="number" min="1" placeholder="قبل سؤال رقم..." value="${h.q_num || ''}" oninput="pdfCustomHeadings[${i}].q_num=this.value; pdfCustomHeadings[${i}].placement='before_q_'+(this.value||1)" style="margin-bottom:0;" />
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-            <input type="color" value="${h.color || '#1e3a8a'}" onchange="pdfCustomHeadings[${i}].color=this.value" />
+            <input type="color" value="${h.color || '#66533f'}" onchange="pdfCustomHeadings[${i}].color=this.value" />
             <label style="display:flex; align-items:center; gap:4px; margin:0; font-size:0.75rem; color:var(--text);">
               <input type="checkbox" ${h.bordered ? 'checked' : ''} onchange="pdfCustomHeadings[${i}].bordered=this.checked" /> إطار
             </label>
@@ -2889,7 +2901,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     function addPdfCustomHeading() {
-      pdfCustomHeadings.push({ text: "", subtitle: "", placement: "before_q_1", q_num: 1, font_size: 14, color: "#1e3a8a", align: "center", bordered: true });
+      pdfCustomHeadings.push({ text: "", subtitle: "", placement: "before_q_1", q_num: 1, font_size: 14, color: "#66533f", align: "center", bordered: true });
       renderPdfCustomHeadings();
     }
 
@@ -3655,6 +3667,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة نشر الأسئلة المتعذرة (${j.failed_count})</button>`
           : "";
         const responsesBtn = j.track_responses
+          || j.written_delivery_method === "reveal"
           ? `<button class="btn btn-sm btn-outline" onclick="loadPublishJobResponses(${j.id})">المشاركون والإجابات</button>`
           : "";
         list.innerHTML += `
@@ -3663,7 +3676,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span>#${j.id} • ${escHtml(j.target_label)}</span>
               <span>${j.sent_count}/${j.total_count} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
             </div>
-            <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)}</div>
+            <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)} •
+              ${j.written_delivery_method === "reveal" ? "عرض الإجابة المنبثق" : "الكويز الكتابي التقليدي"}</div>
             ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
             ${responsesBtn ? `<div id="publishResponses-${j.id}" style="display:none; margin-top:10px;"></div>` : ""}
           </div>`;
@@ -3685,14 +3699,26 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           container.innerHTML = `<div class="hint-box">تسجيل الإجابات غير مفعّل لهذه العملية.</div>`;
           return;
         }
-        container.innerHTML = data.questions.length ? data.questions.map(question => `
+        container.innerHTML = data.questions.length ? data.questions.map(question => {
+          const responses = question.responses || [];
+          const isPopupWritten = data.written_delivery_method === "reveal" && question.q_type === "written";
+          const solvedCount = isPopupWritten
+            ? responses.filter(response => response.answer === "أيوة حليته").length
+            : 0;
+          const unsolvedCount = isPopupWritten
+            ? responses.filter(response => response.answer === "محلتهوش").length
+            : 0;
+          const solvedRate = responses.length ? (solvedCount / responses.length * 100).toFixed(1) : "0";
+          return `
           <div class="log-item">
             <div class="log-meta"><strong>${question.q_type === "written" ? "مقالي" : "اختيار من متعدد"} • ${escHtml(question.question)}</strong>
-              <span>${question.responses.length} إجابة</span></div>
-            ${question.responses.length ? question.responses.map(response => `
+              <span>${responses.length} إجابة</span></div>
+            ${isPopupWritten ? `<div class="log-desc">أيوة: ${solvedCount} • لا: ${unsolvedCount} • نسبة الحل بين المشاركين: ${solvedRate}%</div>` : ""}
+            ${responses.length ? responses.map(response => `
               <div class="log-desc">${escHtml(response.name)}${response.username ? ` (@${escHtml(response.username)})` : ""}
                 — ${escHtml(response.answer)}</div>`).join("") : `<div class="log-desc">لا توجد إجابات بعد.</div>`}
-          </div>`).join("") : `<div class="hint-box">لم تُرسل استطلاعات لهذه العملية بعد.</div>`;
+          </div>`;
+        }).join("") : `<div class="hint-box">لم تُرسل استطلاعات لهذه العملية بعد.</div>`;
       } catch (e) {
         container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
       }

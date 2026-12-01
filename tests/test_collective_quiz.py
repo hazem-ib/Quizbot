@@ -178,7 +178,7 @@ class CollectiveQuizTests(unittest.TestCase):
 
     def test_collective_attempt_questions_are_inserted_in_one_batch(self):
         cursor = _ScriptedCursor(
-            [(4, "Revision", 60, 0, False, False, True), None, (50,)],
+            [(4, "Revision", 60, 0, False, False, True, "classic"), None, (50,)],
             [("Question", ["A", "B"], 1, "", "mcq", "")],
         )
         user = SimpleNamespace(id=42, first_name="Test", last_name="", username="tester")
@@ -193,7 +193,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(len(execute_values_mock.call_args.args[2]), 1)
 
     def test_stop_marks_latest_active_attempt_stopped(self):
-        cursor = _ScriptedCursor([(11, "Revision", 123)])
+        cursor = _ScriptedCursor([(11, "Revision", 123, None)])
         with patch("api.index.PooledConn", return_value=_Connection(cursor)):
             stopped = _stop_latest_collective_quiz_attempt(42)
 
@@ -201,6 +201,7 @@ class CollectiveQuizTests(unittest.TestCase):
             "attempt_id": 11,
             "quiz_title": "Revision",
             "message_id": 123,
+            "poll_id": None,
         })
         self.assertIn("status = 'stopped'", cursor.queries[1][0])
 
@@ -257,6 +258,7 @@ class CollectiveQuizTests(unittest.TestCase):
             "",
             "mcq",
             "",
+            "classic",
         )
         with patch(
             "api.index.run_in_threadpool",
@@ -269,6 +271,50 @@ class CollectiveQuizTests(unittest.TestCase):
         poll_question = bot.send_poll.await_args.kwargs["question"]
         self.assertLessEqual(len(poll_question), 300)
         self.assertIn("Question 7", poll_question)
+
+    def test_popup_written_question_uses_private_answer_and_participation_buttons(self):
+        question_row = (
+            42,
+            "Essay prompt",
+            60,
+            0,
+            "Question",
+            ["أيوة حليته", "محلتهوش"],
+            0,
+            "",
+            "written",
+            "Model answer",
+            "reveal",
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=15)),
+            send_poll=AsyncMock(),
+        )
+        calls = []
+
+        async def threadpool_stub(function, *args, **kwargs):
+            if function.__name__ == "_load_collective_quiz_attempt_question":
+                return question_row
+            calls.append((function.__name__, args))
+
+        with (
+            patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        sent = bot.send_message.await_args.kwargs
+        self.assertNotIn("Model answer", sent["text"])
+        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 2)
+        callback_data = [
+            button.callback_data
+            for row in sent["reply_markup"].inline_keyboard
+            for button in row
+        ]
+        self.assertEqual(len(callback_data), 3)
+        self.assertTrue(all(data and len(data) <= 64 for data in callback_data))
+        self.assertTrue(all("Model answer" not in data for data in callback_data))
+        bot.send_poll.assert_not_awaited()
+        self.assertEqual(calls[0][0], "_save_collective_quiz_poll")
 
     def test_poll_has_no_open_period_when_timer_is_disabled(self):
         bot = SimpleNamespace(
@@ -289,6 +335,7 @@ class CollectiveQuizTests(unittest.TestCase):
             "",
             "mcq",
             "",
+            "classic",
         )
         with patch(
             "api.index.run_in_threadpool",
