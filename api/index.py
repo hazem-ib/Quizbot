@@ -1025,28 +1025,20 @@ def _insert_questions_into_bank(
                     if not clean_bank:
                         raise HTTPException(status_code=400, detail="يرجى إدخال اسم البنك.")
                     c.execute(
-                        "INSERT INTO banks (name, owner_id, owner_name) VALUES (%s, %s, %s) ON CONFLICT (name) DO NOTHING",
+                        """INSERT INTO banks (name, owner_id, owner_name)
+                           VALUES (%s, %s, %s) ON CONFLICT (name) DO NOTHING
+                           RETURNING id, name""",
                         (clean_bank, actor["user_id"], actor_label),
-                    )
-                    c.execute(
-                        """SELECT id, name, owner_id, owner_name FROM banks
-                           WHERE name = %s FOR UPDATE""",
-                        (clean_bank,),
                     )
                     b_row = c.fetchone()
                     if not b_row:
-                        raise HTTPException(status_code=500, detail="تعذر العثور على البنك بعد إنشائه.")
+                        raise HTTPException(
+                            status_code=409,
+                            detail="اسم البنك موجود بالفعل. لدمج الأسئلة في البنك الموجود، استخدم زر «دمج» من قائمة البنوك.",
+                        )
                     target_bank_id, target_bank_name = b_row[0], b_row[1]
-                    require_bank_edit_access(
-                        actor,
-                        {
-                            "id": b_row[0],
-                            "name": b_row[1],
-                            "owner_id": b_row[2],
-                            "owner_name": b_row[3],
-                        },
-                    )
 
+                question_rows = []
                 for item in rows_to_insert:
                     if isinstance(item, dict):
                         q_text = item.get("question", "")
@@ -1065,11 +1057,7 @@ def _insert_questions_into_bank(
                         q_type, category, written_answer = "mcq", "", ""
 
                     o1, o2, o3, o4 = legacy_four_cols(opts_list)
-                    c.execute(
-                        """INSERT INTO questions
-                           (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
-                        (
+                    question_rows.append((
                             target_bank_id,
                             q_text,
                             o1,
@@ -1082,8 +1070,17 @@ def _insert_questions_into_bank(
                             q_type,
                             category,
                             written_answer,
-                        ),
-                    )
+                        ))
+                execute_values(
+                    c,
+                    """INSERT INTO questions
+                       (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx,
+                        explanation, q_type, category, written_answer)
+                       VALUES %s""",
+                    question_rows,
+                    template="(%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)",
+                    page_size=500,
+                )
                 result = {
                     "bank_id": target_bank_id,
                     "bank_name": target_bank_name,

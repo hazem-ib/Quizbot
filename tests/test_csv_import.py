@@ -138,6 +138,7 @@ class CsvImportTests(unittest.TestCase):
         with (
             patch("api.index.PooledConn", side_effect=[first_conn, second_conn]),
             patch("api.index.get_bank_record", return_value=bank),
+            patch("api.index.execute_values") as execute_values_mock,
         ):
             first_result = _insert_questions_into_bank(
                 actor,
@@ -158,10 +159,42 @@ class CsvImportTests(unittest.TestCase):
 
         self.assertEqual(first_result, expected)
         self.assertEqual(retry_result, expected)
-        self.assertEqual(sum("INSERT INTO questions" in query for query, _ in first_cursor.queries), 1)
-        self.assertFalse(any("INSERT INTO questions" in query for query, _ in second_cursor.queries))
+        execute_values_mock.assert_called_once()
         self.assertEqual(first_conn.commits, 1)
         self.assertEqual(second_conn.commits, 1)
+
+    def test_new_csv_bank_name_conflict_does_not_append_to_existing_bank(self):
+        actor = {
+            "user_id": 42,
+            "name": "Owner",
+            "tag": "Owner",
+            "role": "owner",
+        }
+        cursor = _Cursor(fetch_results=[("request-123456789",), None])
+        conn = _Connection(cursor)
+        question = {
+            "question": "Question",
+            "options": ["A", "B"],
+            "correct_idx": 0,
+            "q_type": "mcq",
+        }
+
+        with (
+            patch("api.index.PooledConn", return_value=conn),
+            patch("api.index.execute_values") as execute_values_mock,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                _insert_questions_into_bank(
+                    actor,
+                    [question],
+                    bank_name="Existing bank",
+                    import_request_id="request-123456789",
+                )
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("استخدم زر «دمج»", raised.exception.detail)
+        execute_values_mock.assert_not_called()
+        self.assertEqual(conn.rollbacks, 1)
 
 
 if __name__ == "__main__":

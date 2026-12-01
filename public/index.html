@@ -559,6 +559,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <svg class="ico"><use href="#i-upload"/></svg> استيراد ملفات
         </button>
       </div>
+      <button class="btn btn-sm btn-outline" style="margin-bottom:10px;" onclick="refreshBanksList()">
+        <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث قائمة البنوك
+      </button>
       <div id="banksList"></div>
     </div>
 
@@ -654,6 +657,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <label>اسم البنك الجديد:</label>
         <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" oninput="csvUploadRequestId=''" />
+        <small style="display:block; color:var(--hint); margin-top:-6px;">
+          يجب أن يكون الاسم جديداً. لإضافة الملف إلى بنك موجود، افتح البنك واختر «دمج» حتى لا تختلط الملفات دون قصد.
+        </small>
         <label>بنية الأعمدة في الملف (Structure):</label>
         <select id="csvStructure">
           <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
@@ -1974,7 +1980,11 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const rawText = await res.text();
       let data = {};
       try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
-      if (!res.ok) throw new Error(data.detail || `فشل الطلب (${res.status})`);
+      if (!res.ok) {
+        const error = new Error(data.detail || `فشل الطلب (${res.status})`);
+        error.status = res.status;
+        throw error;
+      }
       return data;
     }
 
@@ -2036,11 +2046,25 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       retryButton.disabled = true;
       retryButton.textContent = "جاري تحميل البيانات...";
       try {
-        const requests = [loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()];
-        if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
-          requests.push(loadCollectiveQuizzes());
+        let lastError;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const requests = [loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()];
+            if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
+              requests.push(loadCollectiveQuizzes());
+            }
+            const results = await Promise.allSettled(requests);
+            const failedRequest = results.find(result => result.status === "rejected");
+            if (failedRequest) throw failedRequest.reason;
+            lastError = null;
+            break;
+          } catch (err) {
+            lastError = err;
+            if (err.status && err.status < 500) throw err;
+            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+          }
         }
-        await Promise.all(requests);
+        if (lastError) throw lastError;
         initBroadcastComposer();
         errorBox.hidden = true;
       } catch (err) {
@@ -2270,6 +2294,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       collectiveBankSelect.innerHTML = banksCache
         .map(bank => `<option value="${bank.id}">${escHtml(bank.name)} (${bank.mcq_count + bank.written_count} سؤال)</option>`)
         .join("");
+    }
+
+    async function refreshBanksList() {
+      try {
+        await loadBanks();
+        showToast("تم تحديث قائمة البنوك.");
+      } catch (e) {
+        showToast(`تعذر تحميل قائمة البنوك: ${e.message}`);
+      }
     }
 
     function openNewBankModal() { document.getElementById("newBankName").value = ""; openModal("newBankModal"); }
@@ -3350,6 +3383,22 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       } catch (e) {
         showToast(e.message);
         btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة";
+        if (e.status === 409) {
+          try {
+            await loadBanks();
+            switchTab("banks");
+          } catch (refreshError) {
+            showToast(`الاسم مستخدم بالفعل، لكن تعذر تحديث قائمة البنوك: ${refreshError.message}`);
+          }
+        } else if (!e.status || e.status >= 500) {
+          try {
+            await loadBanks();
+            switchTab("banks");
+            showToast("قد يكون الاستيراد قد اكتمل رغم انقطاع الرد؛ جرّب الملف نفسه أولاً قبل إعادة اختيار ملف جديد.");
+          } catch (refreshError) {
+            showToast(`تعذر تأكيد نتيجة الاستيراد أو تحديث البنوك: ${refreshError.message}`);
+          }
+        }
         return;
       }
       csvUploadRequestId = "";
@@ -3357,7 +3406,18 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       fileInput.value = "";
       showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
       try {
-        await loadBanks();
+        let lastError;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await loadBanks();
+            lastError = null;
+            break;
+          } catch (e) {
+            lastError = e;
+            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+          }
+        }
+        if (lastError) throw lastError;
         switchTab("banks");
       } catch (e) {
         showToast(`تم حفظ الاستيراد، لكن تعذر تحديث قائمة البنوك: ${e.message}`);
