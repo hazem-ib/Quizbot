@@ -980,6 +980,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(false)">إلغاء التحديد</button>
           </div>
         </div>
+        <div id="cqQuestionBreakdown" class="hint-box" style="margin:6px 0 10px;">
+          اختر بنك الأسئلة لعرض عدد الأسئلة حسب المحاضرة والوسم.
+        </div>
         <div id="cqQuestionWindowBadge" class="window-status-pill" style="display:none;"></div>
         <div id="cqQuestionsList" class="select-list question-picker">
           <div id="cqQuestionsTopSpacer" class="sw-spacer"></div>
@@ -1518,6 +1521,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let participantQuestionIds = new Set();
     let collectiveQuestionOrder = [];
     let collectiveQuestionsSW = null;
+    let collectiveQuestionsLoadedBankId = null;
+    let collectiveQuestionLoadToken = 0;
     let activeQuestionOrderDrag = null;
     let displayedQuestionsCache = [];
     let questionOrderMode = false;
@@ -2233,7 +2238,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tabName === "publish") loadPublishJobs(true);
       if (tabName === "broadcast") { loadTemplates(); renderBroadcastPreview(); }
       if (tabName === "diagnostics") loadSystemDiagnostics();
-      if (tabName === "collective-quizzes") loadCollectiveQuizzes();
+      if (tabName === "collective-quizzes") {
+        loadCollectiveQuizzes();
+        syncCollectiveQuizBankData();
+      }
     }
 
     function openModal(id) { document.getElementById(id).classList.add("open"); }
@@ -2247,6 +2255,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       list.innerHTML = "";
       pubSelect.innerHTML = "";
       collectiveBankSelect.innerHTML = "";
+      collectiveQuestionsLoadedBankId = null;
 
       if (banksCache.length === 0) {
         list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد بنوك أسئلة بعد.</div>`;
@@ -2294,6 +2303,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       collectiveBankSelect.innerHTML = banksCache
         .map(bank => `<option value="${bank.id}">${escHtml(bank.name)} (${bank.mcq_count + bank.written_count} سؤال)</option>`)
         .join("");
+    }
+
+    async function syncCollectiveQuizBankData() {
+      const bankSelect = document.getElementById("cqBankSelect");
+      if (!bankSelect || !bankSelect.value) {
+        collectiveQuestionsLoadedBankId = null;
+        return;
+      }
+      const bankId = Number(bankSelect.value);
+      if (collectiveQuestionsLoadedBankId !== bankId || !collectiveQuestionsCache.length) {
+        await loadCollectiveQuestionOptions();
+      } else {
+        renderCollectiveQuestionOptions();
+      }
     }
 
     async function refreshBanksList() {
@@ -3977,6 +4000,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     async function loadCollectiveQuestionOptions(questionIds = null, participantIds = null) {
       const bankId = document.getElementById("cqBankSelect").value;
+      const loadToken = ++collectiveQuestionLoadToken;
       collectiveQuestionOrder = Array.from(new Set((questionIds || []).map(Number)));
       selectedCollectiveQuestionIds = new Set(collectiveQuestionOrder);
       participantQuestionIds = participantIds === null
@@ -3988,6 +4012,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       );
       ensureCollectiveQuestionWindow();
       if (!bankId) {
+        collectiveQuestionsLoadedBankId = null;
         collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--hint);">اختر بنك الأسئلة لعرض عناصره.</div>`);
         updateCollectiveSelectionSummary();
         renderCollectiveAvailabilityOptions();
@@ -3997,6 +4022,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--hint);">جارٍ تحميل الأسئلة...</div>`);
       try {
         const questions = await api(`/api/banks/${bankId}/questions`);
+        if (loadToken !== collectiveQuestionLoadToken) return;
         let bankQuestionNumber = 0;
         let sectionId = 0;
         let sectionTitle = "بدون عنوان";
@@ -4036,12 +4062,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             collectiveQuestionOrder.push(question.id);
           }
         });
+        collectiveQuestionsLoadedBankId = Number(bankId);
         if (document.getElementById("cqParticipantSelectsTopics").value === "participant" &&
             questionIds === null && participantQuestionIds.size === 0) {
           participantQuestionIds = new Set(selectedCollectiveQuestionIds);
         }
         renderCollectiveQuestionOptions();
       } catch (e) {
+        if (loadToken !== collectiveQuestionLoadToken) return;
+        collectiveQuestionsLoadedBankId = null;
         collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--danger);">${escHtml(e.message)}</div>`);
         renderCollectiveAvailabilityOptions();
       }
@@ -4078,16 +4107,66 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     function updateCollectiveSelectionSummary() {
       const count = document.getElementById("cqSelectedCount");
-      if (!count) return;
-      if (document.getElementById("cqParticipantSelectsTopics").value === "participant") {
-        const availableCount = [...participantQuestionIds]
-          .filter(id => selectedCollectiveQuestionIds.has(id)).length;
+      const breakdown = document.getElementById("cqQuestionBreakdown");
+      if (!count || !breakdown) return;
+      const participantMode = document.getElementById("cqParticipantSelectsTopics").value === "participant";
+      const selectedCount = selectedCollectiveQuestionIds.size;
+      const availableCount = [...participantQuestionIds]
+        .filter(id => selectedCollectiveQuestionIds.has(id)).length;
+      if (participantMode) {
         count.textContent =
-          `المتاح للمشاركين: ${availableCount} سؤالاً • المختار من البنك: ${selectedCollectiveQuestionIds.size} من ${collectiveQuestionsCache.length}`;
+          `المتاح للمشاركين: ${availableCount} سؤالاً • المختار من البنك: ${selectedCount} من ${collectiveQuestionsCache.length}`;
       } else {
         count.textContent =
-          `المحدد: ${selectedCollectiveQuestionIds.size} من ${collectiveQuestionsCache.length}`;
+          `المحدد: ${selectedCount} من ${collectiveQuestionsCache.length}`;
       }
+      if (!collectiveQuestionsCache.length) {
+        breakdown.textContent = "اختر بنك الأسئلة لعرض عدد الأسئلة حسب المحاضرة والوسم.";
+        return;
+      }
+      const sections = new Map();
+      collectiveQuestionsCache.forEach(question => {
+        const sectionKey = String(question._sectionId || 0);
+        if (!sections.has(sectionKey)) {
+          sections.set(sectionKey, {
+            title: question._sectionTitle || "بدون عنوان",
+            total: 0,
+            selected: 0,
+            available: 0,
+            categories: new Map(),
+          });
+        }
+        const section = sections.get(sectionKey);
+        section.total += 1;
+        if (selectedCollectiveQuestionIds.has(question.id)) section.selected += 1;
+        if (participantQuestionIds.has(question.id) && selectedCollectiveQuestionIds.has(question.id)) {
+          section.available += 1;
+        }
+        const category = question.category || "بدون وسم";
+        if (!section.categories.has(category)) {
+          section.categories.set(category, { total: 0, selected: 0, available: 0 });
+        }
+        const tag = section.categories.get(category);
+        tag.total += 1;
+        if (selectedCollectiveQuestionIds.has(question.id)) tag.selected += 1;
+        if (participantQuestionIds.has(question.id) && selectedCollectiveQuestionIds.has(question.id)) {
+          tag.available += 1;
+        }
+      });
+      breakdown.innerHTML = [...sections.values()].map(section => {
+        const tagText = [...section.categories.entries()]
+          .map(([tag, value]) => {
+            const countText = participantMode
+              ? `${value.available}/${value.total}`
+              : `${value.selected}/${value.total}`;
+            return `${escHtml(tag)}: ${countText}`;
+          })
+          .join(" • ");
+        const sectionCount = participantMode
+          ? `${section.available}/${section.total}`
+          : `${section.selected}/${section.total}`;
+        return `<div style="margin:2px 0;"><strong>${escHtml(section.title)}</strong>: ${sectionCount}${tagText ? ` — ${tagText}` : ""}</div>`;
+      }).join("");
     }
 
     function renderCollectiveAvailabilityOptions() {
