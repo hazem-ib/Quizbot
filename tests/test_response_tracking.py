@@ -123,12 +123,12 @@ class PublishResponseTrackingTests(unittest.TestCase):
         asyncio.run(run_publish())
 
         poll_kwargs = bot.send_poll.await_args.kwargs
-        self.assertEqual(poll_kwargs["question"], "Written question")
-        self.assertEqual(poll_kwargs["description"], "Essay prompt")
+        self.assertEqual(poll_kwargs["question"], "Essay prompt")
+        self.assertEqual(poll_kwargs["description"], "Answer: Model answer")
         self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(poll_kwargs["type"], Poll.QUIZ)
         self.assertEqual(poll_kwargs["correct_option_id"], 0)
-        self.assertEqual(poll_kwargs["explanation"], "Answer: Model answer")
+        self.assertNotIn("explanation", poll_kwargs)
         self.assertEqual(registrations[0][1], 7)
         self.assertEqual(registrations[0][2], "poll-written")
         self.assertEqual(registrations[0][5], "written")
@@ -191,10 +191,10 @@ class PublishResponseTrackingTests(unittest.TestCase):
         asyncio.run(run_publish())
 
         poll_kwargs = bot.send_poll.await_args.kwargs
-        self.assertEqual(poll_kwargs["question"], "Written question")
-        self.assertEqual(poll_kwargs["description"], "Essay prompt")
+        self.assertEqual(poll_kwargs["question"], "Essay prompt")
+        self.assertEqual(poll_kwargs["description"], "Answer: Private reference answer")
         self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
-        self.assertEqual(poll_kwargs["explanation"], "Answer: Private reference answer")
+        self.assertNotIn("explanation", poll_kwargs)
         self.assertEqual(poll_kwargs["message_thread_id"], 9)
         registration = registrations[0]
         self.assertEqual(registration[1], 7)

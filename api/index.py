@@ -2448,11 +2448,10 @@ async def _send_collective_quiz_question(
     question_details_message = None
     try:
         if q_type == "written":
-            poll_question = "Written question"
+            poll_question, long_question_message = _written_poll_question(question, position + 1)
             poll_options = ["Yes, I solved it", "No, I did not"]
             answer_index = 0
-            poll_description, long_question_message = _written_poll_description(question)
-            poll_explanation, long_answer_message = _written_poll_explanation(written_answer)
+            poll_description, long_answer_message = _written_poll_description(written_answer)
             if long_question_message:
                 for chunk in _split_telegram_message(long_question_message):
                     question_details_message = await _telegram_call_with_retry(
@@ -2460,7 +2459,6 @@ async def _send_collective_quiz_question(
                         chat_id=user_id,
                         text=chunk,
                     )
-                poll_question = f"Question {position + 1}: written question"
         else:
             poll_question = question or ""
             poll_options = [str(option) for option in options[:10]]
@@ -2506,9 +2504,7 @@ async def _send_collective_quiz_question(
             poll_kwargs["reply_to_message_id"] = question_details_message.message_id
         if timer:
             poll_kwargs["open_period"] = timer
-        if q_type == "written" and poll_explanation:
-            poll_kwargs["explanation"] = poll_explanation
-        elif q_type != "written" and explanation:
+        if q_type != "written" and explanation:
             poll_kwargs["explanation"] = explanation[:200]
         poll_message = await _telegram_call_with_retry(bot.send_poll, **poll_kwargs)
         await run_in_threadpool(
@@ -5904,21 +5900,21 @@ def _format_written_question(question: str, answer: str) -> str:
     return f"{question_part}\n\n\n\nAnswer:\n<tg-spoiler>{answer_text}</tg-spoiler>"
 
 
-def _written_poll_explanation(answer: str) -> Tuple[str, Optional[str]]:
+def _written_poll_description(answer: str) -> Tuple[str, Optional[str]]:
     answer_text = (answer or "").strip()
     if not answer_text:
         return "", None
-    full_explanation = f"Answer: {answer_text}"
-    if len(full_explanation) <= 200:
-        return full_explanation, None
-    return "Answer: Full answer is in the following message.", full_explanation
+    full_description = f"Answer: {answer_text}"
+    if len(full_description) <= 1024:
+        return full_description, None
+    return "Answer: Full answer is in the message below.", full_description
 
 
-def _written_poll_description(question: str) -> Tuple[str, Optional[str]]:
+def _written_poll_question(question: str, position: int) -> Tuple[str, Optional[str]]:
     question_text = (question or "").strip()
-    if len(question_text) <= 1024:
-        return question_text, None
-    return "Question is in the message above.", question_text
+    if len(question_text) <= 300:
+        return question_text or "Written question", None
+    return f"Question {position}: written question", question_text
 
 
 async def _execute_publish_job(
@@ -6078,9 +6074,8 @@ async def _execute_publish_job(
 
             if q_type == "written":
                 try:
-                    poll_question = "Written question"
+                    poll_question, long_question_message = _written_poll_question(q_text, idx + 1)
                     question_details_message = None
-                    poll_description, long_question_message = _written_poll_description(q_text)
                     if long_question_message:
                         for chunk in _split_telegram_message(long_question_message):
                             question_details_message = await bot_app.bot.send_message(
@@ -6088,7 +6083,7 @@ async def _execute_publish_job(
                                 text=chunk,
                                 **({"message_thread_id": topic_id} if topic_id else {}),
                             )
-                    poll_explanation, long_answer_message = _written_poll_explanation(written_ans)
+                    poll_description, long_answer_message = _written_poll_description(written_ans)
                     written_poll_kwargs = {
                         "chat_id": target_chat,
                         "question": poll_question,
@@ -6101,8 +6096,6 @@ async def _execute_publish_job(
                         written_poll_kwargs["message_thread_id"] = topic_id
                     if open_period and 5 <= open_period <= 600:
                         written_poll_kwargs["open_period"] = open_period
-                    if poll_explanation:
-                        written_poll_kwargs["explanation"] = poll_explanation
                     if poll_description:
                         written_poll_kwargs["description"] = poll_description
                     if question_details_message and getattr(question_details_message, "message_id", None):

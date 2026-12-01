@@ -411,12 +411,12 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         sent = bot.send_poll.await_args.kwargs
-        self.assertEqual(sent["question"], "Written question")
-        self.assertEqual(sent["description"], "Essay prompt")
+        self.assertEqual(sent["question"], "Essay prompt")
+        self.assertEqual(sent["description"], "Answer: Reference answer")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(sent["type"], "quiz")
         self.assertEqual(sent["correct_option_id"], 0)
-        self.assertEqual(sent["explanation"], "Answer: Reference answer")
+        self.assertNotIn("explanation", sent)
         self.assertEqual(sent["open_period"], 60)
         bot.send_message.assert_not_awaited()
 
@@ -451,16 +451,16 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         sent = bot.send_poll.await_args.kwargs
-        self.assertEqual(sent["question"], "Written question")
-        self.assertEqual(sent["description"], "Question")
+        self.assertEqual(sent["question"], "Question")
+        self.assertEqual(sent["description"], "Answer: Model answer")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
-        self.assertEqual(sent["explanation"], "Answer: Model answer")
-        self.assertNotIn("<tg-spoiler>", sent["explanation"])
+        self.assertNotIn("explanation", sent)
+        self.assertNotIn("<tg-spoiler>", sent["description"])
         bot.send_message.assert_not_awaited()
         self.assertEqual(calls[0][0], "_save_collective_quiz_poll")
 
-    def test_long_written_answer_is_preserved_when_poll_explanation_limit_is_exceeded(self):
-        long_answer = "Model answer " * 20
+    def test_long_written_answer_is_preserved_when_description_limit_is_exceeded(self):
+        long_answer = "Model answer " * 100
         question_row = (
             42,
             "Essay prompt",
@@ -489,8 +489,8 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         self.assertEqual(
-            bot.send_poll.await_args.kwargs["explanation"],
-            "Answer: Full answer is in the following message.",
+            bot.send_poll.await_args.kwargs["description"],
+            "Answer: Full answer is in the message below.",
         )
         bot.send_message.assert_awaited_once_with(chat_id=42, text=f"Answer: {long_answer.strip()}")
 
@@ -525,7 +525,11 @@ class CollectiveQuizTests(unittest.TestCase):
 
         self.assertEqual(
             bot.send_poll.await_args.kwargs["description"],
-            "Question is in the message above.",
+            "Answer: Model answer",
+        )
+        self.assertEqual(
+            bot.send_poll.await_args.kwargs["question"],
+            "Question 1: written question",
         )
         self.assertEqual(bot.send_message.await_args.kwargs["text"], long_question.strip())
 
