@@ -1307,8 +1307,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <input type="checkbox" id="pdfShowExpl" checked />
         </div>
         <div class="switch-row">
-          <span>تسطير الإجابة الصحيحة تحت النص</span>
-          <input type="checkbox" id="pdfUnderlineCorrect" checked />
+          <span>تسطير الخيار الصحيح (اختياري)</span>
+          <input type="checkbox" id="pdfUnderlineCorrect" />
         </div>
         <div class="switch-row">
           <span>خلط ترتيب الأسئلة عشوائياً</span>
@@ -1338,7 +1338,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div>
             <label>الثيم الجاهز:</label>
             <select id="pdfThemePreset" onchange="applyPdfThemePreset(this.value)">
-              <option value="warm_ivory">عاجي دافئ (افتراضي)</option>
+              <option value="warm_ivory">ورقي حيادي هادئ (افتراضي)</option>
               <option value="pure_white">أبيض نقي</option>
               <option value="soft_mint">أخضر نعناعي هادئ</option>
               <option value="royal_indigo">أزرق ملكي</option>
@@ -1347,20 +1347,20 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div>
             <label>نمط الخط:</label>
             <select id="pdfFontStyle">
-              <option value="soft_rounded">ناعم ومريح (Cairo)</option>
+              <option value="clean_sans">واضح ومريح للقراءة (Sans)</option>
+              <option value="soft_rounded">ناعم ومستدير (Cairo)</option>
               <option value="bold_friendly">عريض وواضح (Bold)</option>
-              <option value="clean_sans">حديث بسيط (Sans)</option>
             </select>
           </div>
         </div>
 
         <div class="color-grid" style="margin-bottom:10px;">
-          <div class="color-chip"><span>خلفية الصفحة</span><input type="color" id="colPageBg" value="#faf8f3" /></div>
-          <div class="color-chip"><span>خلفية البطاقة</span><input type="color" id="colCardBg" value="#fffefa" /></div>
-          <div class="color-chip"><span>لون النص</span><input type="color" id="colText" value="#34322f" /></div>
-          <div class="color-chip"><span>لون الترقيم</span><input type="color" id="colQNum" value="#ad7a4f" /></div>
-          <div class="color-chip"><span>شارة الخيار</span><input type="color" id="colBadge" value="#f3eadd" /></div>
-          <div class="color-chip"><span>الإجابة الصحيحة</span><input type="color" id="colCorrect" value="#75634f" /></div>
+          <div class="color-chip"><span>خلفية الصفحة</span><input type="color" id="colPageBg" value="#f3f4f2" /></div>
+          <div class="color-chip"><span>خلفية البطاقة</span><input type="color" id="colCardBg" value="#fcfcfa" /></div>
+          <div class="color-chip"><span>لون النص</span><input type="color" id="colText" value="#3a3f44" /></div>
+          <div class="color-chip"><span>لون الترقيم</span><input type="color" id="colQNum" value="#607180" /></div>
+          <div class="color-chip"><span>شارة الخيار</span><input type="color" id="colBadge" value="#ebeeef" /></div>
+          <div class="color-chip"><span>الإجابة الصحيحة</span><input type="color" id="colCorrect" value="#566976" /></div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -2857,7 +2857,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     }
 
     const PDF_THEMES = {
-      warm_ivory: { page: "#faf8f3", card: "#fffefa", text: "#34322f", num: "#ad7a4f", badge: "#f3eadd", correct: "#75634f" },
+      warm_ivory: { page: "#f3f4f2", card: "#fcfcfa", text: "#3a3f44", num: "#607180", badge: "#ebeeef", correct: "#566976" },
       pure_white: { page: "#ffffff", card: "#f8fafc", text: "#0f172a", num: "#0284c7", badge: "#e0f2fe", correct: "#0d9488" },
       soft_mint:  { page: "#f7fcf9", card: "#eef8f2", text: "#143628", num: "#0f766e", badge: "#ccfbf1", correct: "#15803d" },
       royal_indigo:{ page: "#f8f9fe", card: "#eef1fb", text: "#1e1b4b", num: "#4338ca", badge: "#e0e7ff", correct: "#059669" }

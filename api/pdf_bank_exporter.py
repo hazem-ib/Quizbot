@@ -8,13 +8,6 @@ from bidi.algorithm import get_display
 
 _ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 _LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
-def _is_case_question(question: str, category: str) -> bool:
-    return bool(
-        re.search(r"\b(?:case|clinical)\b|حالة\s+(?:سريرية|إكلينيكية)", question, re.IGNORECASE)
-        or re.search(r"\b(?:case|clinical)\b|حالة\s+(?:سريرية|إكلينيكية)", category, re.IGNORECASE)
-    )
-
-
 def _has_arabic(text: str) -> bool:
     return bool(_ARABIC_CHAR_RE.search(text or ""))
 
@@ -188,24 +181,24 @@ def build_bank_pdf_bytes(
 ) -> bytes:
     cfg = settings or {}
 
-    col_page_bg = _hex_to_rgb(cfg.get("col_page_bg"), (0.980, 0.973, 0.953))
-    col_card_bg = _hex_to_rgb(cfg.get("col_card_bg"), (0.999, 0.996, 0.985))
-    col_card_border = _hex_to_rgb(cfg.get("col_card_border"), (0.886, 0.859, 0.812))
-    col_text = _hex_to_rgb(cfg.get("col_text"), (0.204, 0.200, 0.188))
-    col_q_num = _hex_to_rgb(cfg.get("col_q_num"), (0.678, 0.478, 0.310))
-    col_badge = _hex_to_rgb(cfg.get("col_badge"), (0.953, 0.925, 0.875))
-    col_badge_text = _hex_to_rgb(cfg.get("col_badge_text"), (0.400, 0.329, 0.247))
-    col_correct = _hex_to_rgb(cfg.get("col_correct"), (0.459, 0.388, 0.310))
-    correct_underline = bool(cfg.get("correct_underline", True))
+    col_page_bg = _hex_to_rgb(cfg.get("col_page_bg"), (0.953, 0.957, 0.949))
+    col_card_bg = _hex_to_rgb(cfg.get("col_card_bg"), (0.988, 0.988, 0.980))
+    col_card_border = _hex_to_rgb(cfg.get("col_card_border"), (0.855, 0.871, 0.878))
+    col_text = _hex_to_rgb(cfg.get("col_text"), (0.227, 0.247, 0.267))
+    col_q_num = _hex_to_rgb(cfg.get("col_q_num"), (0.376, 0.443, 0.502))
+    col_badge = _hex_to_rgb(cfg.get("col_badge"), (0.922, 0.933, 0.937))
+    col_badge_text = _hex_to_rgb(cfg.get("col_badge_text"), (0.298, 0.353, 0.396))
+    col_correct = _hex_to_rgb(cfg.get("col_correct"), (0.337, 0.412, 0.463))
+    correct_underline = bool(cfg.get("correct_underline", False))
     show_expl = bool(cfg.get("show_expl", True))
     show_category = bool(cfg.get("show_category", True))
     opt_style = str(cfg.get("opt_style") or "A")
-    font_style = str(cfg.get("font_style") or "soft_rounded")
+    font_style = str(cfg.get("font_style") or "clean_sans")
 
     # Section title (lecture title) styling
-    col_sec_bg = _hex_to_rgb(cfg.get("col_sec_bg"), (0.969, 0.949, 0.914))
-    col_sec_border = _hex_to_rgb(cfg.get("col_sec_border"), (0.824, 0.780, 0.710))
-    col_sec_text = _hex_to_rgb(cfg.get("col_sec_text"), (0.400, 0.329, 0.247))
+    col_sec_bg = _hex_to_rgb(cfg.get("col_sec_bg"), (0.929, 0.941, 0.941))
+    col_sec_border = _hex_to_rgb(cfg.get("col_sec_border"), (0.804, 0.835, 0.843))
+    col_sec_text = _hex_to_rgb(cfg.get("col_sec_text"), (0.298, 0.353, 0.396))
     sec_font_size = max(11.0, min(22.0, float(cfg.get("sec_font_size") or 13.5)))
     sec_bordered = bool(cfg.get("sec_bordered", True))
 
@@ -215,7 +208,7 @@ def build_bank_pdf_bytes(
     cover_subtitle = _sanitize_glyphs(str(cfg.get("cover_subtitle") or "")).strip()
     cover_align = str(cfg.get("cover_align") or "center").strip().lower()  # center | right | left
     cover_size = max(13.0, min(30.0, float(cfg.get("cover_size") or 19.0)))
-    cover_color = _hex_to_rgb(cfg.get("cover_color"), (0.400, 0.329, 0.247))
+    cover_color = _hex_to_rgb(cfg.get("cover_color"), (0.298, 0.353, 0.396))
     cover_bordered = bool(cfg.get("cover_bordered", True))
 
     # Table of Contents / Index settings
@@ -294,14 +287,6 @@ def build_bank_pdf_bytes(
         tw = fitz.TextWriter(pg.rect)
         tw.append((x + (marker_w - text_w) / 2.0, y + 11.5), text, font=font_bold, fontsize=8.5)
         tw.write_text(pg, color=col_badge_text)
-
-    def _draw_case_marker(pg: fitz.Page, y: float, height: float) -> None:
-        pg.draw_rect(
-            fitz.Rect(margin_x + 1.0, y + 5.0, margin_x + 4.0, y + height - 5.0),
-            color=None,
-            fill=col_q_num,
-            radius=0.4,
-        )
 
     clean_bank_name = _sanitize_glyphs(str(bank_name or "Question Bank")).strip()
     bank_is_ar = _is_arabic_dominant(clean_bank_name)
@@ -523,8 +508,6 @@ def build_bank_pdf_bytes(
         if q_type == "written":
             q_is_ar = _is_arabic_dominant(q_raw)
             q_full_str = q_raw
-            is_case = _is_case_question(q_raw, cat_raw)
-
             # Reserve space on top-right/left if category badge is shown
             cat_badge_w = 0.0
             cat_shaped = ""
@@ -533,7 +516,7 @@ def build_bank_pdf_bytes(
                 cat_badge_w = font_bold.text_length(cat_shaped, fontsize=cat_size) + 16.0
 
             q_avail_w = inner_w - question_marker_w - (cat_badge_w + 8.0 if cat_badge_w > 0 else 0.0)
-            q_raw_lines = _wrap_text(q_full_str, font_bold, body_size, max(120.0, q_avail_w))
+            q_raw_lines = _wrap_text(q_full_str, font_reg, body_size, max(120.0, q_avail_w))
             q_shaped_lines = [_shape_single_line(ln) for ln in q_raw_lines]
             q_block_h = max(1, len(q_shaped_lines)) * line_height
 
@@ -543,7 +526,7 @@ def build_bank_pdf_bytes(
             if solved and w_ans_raw:
                 ans_is_ar = _is_arabic_dominant(w_ans_raw) or q_is_ar
                 prefix_lbl = "الإجابة: " if ans_is_ar else "Answer: "
-                ans_raw_lines = _wrap_text(prefix_lbl + w_ans_raw, font_bold, opt_size, inner_w - 16.0)
+                ans_raw_lines = _wrap_text(prefix_lbl + w_ans_raw, font_reg, opt_size, inner_w - 16.0)
                 ans_lines = [_shape_single_line(ln) for ln in ans_raw_lines]
                 ans_block_h = 10.0 + len(ans_lines) * opt_line_height + 8.0
 
@@ -562,9 +545,6 @@ def build_bank_pdf_bytes(
             card_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + card_h)
             page.draw_rect(card_rect, color=col_card_border, fill=col_card_bg, width=0.9, radius=0.06)
             _draw_question_marker(page, q_num, cur_y + card_pad_y, q_is_ar)
-            if is_case:
-                _draw_case_marker(page, cur_y, card_h)
-
             inner_y = cur_y + card_pad_y
 
             # Category pill badge
@@ -590,11 +570,11 @@ def build_bank_pdf_bytes(
             for line_i, line_str in enumerate(q_shaped_lines):
                 ly = inner_y + body_size + line_i * line_height
                 if q_is_ar:
-                    lw = font_bold.text_length(line_str, fontsize=body_size)
+                    lw = font_reg.text_length(line_str, fontsize=body_size)
                     lx = page_w - margin_x - card_pad_x - question_marker_w - lw
                 else:
                     lx = margin_x + card_pad_x + question_marker_w
-                q_tw.append((lx, ly), line_str, font=font_bold, fontsize=body_size)
+                q_tw.append((lx, ly), line_str, font=font_reg, fontsize=body_size)
             q_tw.write_text(page, color=col_text)
 
             inner_y += q_block_h
@@ -608,7 +588,7 @@ def build_bank_pdf_bytes(
                     page_w - margin_x - card_pad_x,
                     inner_y + ans_box_h,
                 )
-                page.draw_rect(ans_rect, color=col_card_border, fill=(0.984, 0.976, 0.953), width=0.8, radius=0.10)
+                page.draw_rect(ans_rect, color=col_card_border, fill=(0.969, 0.973, 0.973), width=0.8, radius=0.10)
                 atw = fitz.TextWriter(page.rect)
                 ans_is_ar = _is_arabic_dominant(w_ans_raw) or q_is_ar
                 for a_i, a_str in enumerate(ans_lines):
@@ -658,9 +638,8 @@ def build_bank_pdf_bytes(
             cat_badge_w = font_bold.text_length(cat_shaped, fontsize=cat_size) + 16.0
 
         q_full_str = q_raw
-        is_case = _is_case_question(q_raw, cat_raw)
         q_avail_w = inner_w - question_marker_w - (cat_badge_w + 8.0 if cat_badge_w > 0 else 0.0)
-        q_raw_lines = _wrap_text(q_full_str, font_bold, body_size, max(120.0, q_avail_w))
+        q_raw_lines = _wrap_text(q_full_str, font_reg, body_size, max(120.0, q_avail_w))
         q_shaped_lines = [_shape_single_line(ln) for ln in q_raw_lines]
         q_block_h = max(1, len(q_shaped_lines)) * line_height
 
@@ -693,9 +672,6 @@ def build_bank_pdf_bytes(
         card_rect = fitz.Rect(margin_x, cur_y, page_w - margin_x, cur_y + card_h)
         page.draw_rect(card_rect, color=col_card_border, fill=col_card_bg, width=0.9, radius=0.06)
         _draw_question_marker(page, q_num, cur_y + card_pad_y, q_is_ar)
-        if is_case:
-            _draw_case_marker(page, cur_y, card_h)
-
         inner_y = cur_y + card_pad_y
 
         if show_category and cat_raw and cat_badge_w > 0:
@@ -720,11 +696,11 @@ def build_bank_pdf_bytes(
         for line_i, line_str in enumerate(q_shaped_lines):
             ly = inner_y + body_size + line_i * line_height
             if q_is_ar:
-                lw = font_bold.text_length(line_str, fontsize=body_size)
+                lw = font_reg.text_length(line_str, fontsize=body_size)
                 lx = page_w - margin_x - card_pad_x - question_marker_w - lw
             else:
                 lx = margin_x + card_pad_x + question_marker_w
-            q_tw.append((lx, ly), line_str, font=font_bold, fontsize=body_size)
+            q_tw.append((lx, ly), line_str, font=font_reg, fontsize=body_size)
         q_tw.write_text(page, color=col_text)
 
         inner_y += q_block_h + gap_q_opts
