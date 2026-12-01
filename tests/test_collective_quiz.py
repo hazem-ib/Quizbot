@@ -382,7 +382,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(bot.send_poll.await_args.kwargs["correct_option_id"], 0)
         self.assertEqual(bot.send_poll.await_args.kwargs["reply_to_message_id"], 456)
 
-    def test_classic_written_poll_replies_to_its_question_message(self):
+    def test_classic_written_question_combines_spoiler_and_participation_buttons(self):
         bot = SimpleNamespace(
             send_message=AsyncMock(return_value=SimpleNamespace(message_id=456)),
             send_poll=AsyncMock(return_value=SimpleNamespace(
@@ -406,14 +406,17 @@ class CollectiveQuizTests(unittest.TestCase):
         with patch(
             "api.index.run_in_threadpool",
             new_callable=AsyncMock,
-            side_effect=[question_row, None, None],
+            side_effect=[question_row, None],
         ):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
-        self.assertIn("Reference answer", bot.send_message.await_args.kwargs["text"])
-        self.assertEqual(bot.send_poll.await_args.kwargs["reply_to_message_id"], 456)
+        sent = bot.send_message.await_args.kwargs
+        self.assertIn("<tg-spoiler>Reference answer</tg-spoiler>", sent["text"])
+        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 1)
+        self.assertEqual(len(sent["reply_markup"].inline_keyboard[0]), 2)
+        bot.send_poll.assert_not_awaited()
 
-    def test_popup_written_question_uses_private_answer_and_participation_buttons(self):
+    def test_reveal_written_question_uses_combined_spoiler_and_participation_buttons(self):
         question_row = (
             42,
             "Essay prompt",
@@ -445,14 +448,14 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         sent = bot.send_message.await_args.kwargs
-        self.assertNotIn("Model answer", sent["text"])
-        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 2)
+        self.assertIn("<tg-spoiler>Model answer</tg-spoiler>", sent["text"])
+        self.assertEqual(len(sent["reply_markup"].inline_keyboard), 1)
         callback_data = [
             button.callback_data
             for row in sent["reply_markup"].inline_keyboard
             for button in row
         ]
-        self.assertEqual(len(callback_data), 3)
+        self.assertEqual(len(callback_data), 2)
         self.assertTrue(all(data and len(data) <= 64 for data in callback_data))
         self.assertTrue(all("Model answer" not in data for data in callback_data))
         self.assertIn("الوقت المحدد: 60 ثانية", sent["text"])
@@ -560,6 +563,10 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertIn(
             "correct_count::numeric / NULLIF(question_count, 0) DESC",
             cursor.queries[2][0],
+        )
+        self.assertIn(
+            "id, telegram_user_id, current_position, status",
+            cursor.queries[-1][0],
         )
 
     def test_participant_endpoint_hides_individuals_when_tracking_is_disabled(self):

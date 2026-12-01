@@ -2349,7 +2349,7 @@ def _load_collective_written_callback(token: str) -> Optional[Dict[str, Any]]:
                    JOIN collective_quiz_attempt_questions aq
                      ON aq.attempt_id = a.id AND aq.position = a.current_position
                    WHERE a.current_poll_id = %s AND a.status = 'started'
-                     AND aq.written_delivery_method = 'reveal' AND aq.q_type = 'written'""",
+                     AND aq.q_type = 'written'""",
                 (f"cqcb_{token}",),
             )
             row = c.fetchone()
@@ -2449,65 +2449,46 @@ async def _send_collective_quiz_question(
     question_details_message = None
     try:
         if q_type == "written":
-            if written_delivery_method == "reveal":
-                callback_token = secrets.token_urlsafe(18)
-                sig = _written_answer_callback_signature("c", attempt_id, position)
-                keyboard = InlineKeyboardMarkup([
-                    [InlineKeyboardButton(
-                        "👁 عرض الإجابة",
-                        callback_data=f"wa:c:{attempt_id}:{position}:{sig}",
-                    )],
-                    [
-                        InlineKeyboardButton(
-                            "✅ أيوة حليته",
-                            callback_data=f"wq:c:{callback_token}:solved",
-                        ),
-                        InlineKeyboardButton(
-                            "❌ محلتوش",
-                            callback_data=f"wq:c:{callback_token}:unsolved",
-                        ),
-                    ],
-                ])
-                timer_text = (
-                    f"\n\n⏱️ الوقت المحدد: {timer} ثانية"
-                    if timer
-                    else "\n\n⏱️ بدون مؤقت"
-                )
-                poll_message = await _telegram_call_with_retry(
-                    bot.send_message,
-                    chat_id=user_id,
-                    text=f"Written Question:\n{html.escape(question or '')}{timer_text}",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=keyboard,
-                )
-                poll_id = f"cqcb_{callback_token}"
-                await run_in_threadpool(
-                    _save_collective_quiz_poll,
-                    attempt_id,
-                    position,
-                    poll_id,
-                    poll_message.message_id,
-                )
-                if timer:
-                    _schedule_collective_written_question_timeout(
-                        bot,
-                        attempt_id,
-                        position,
-                        poll_id,
-                        timer,
-                    )
-                return
-            else:
-                written_text = _format_written_question(question, written_answer)
+            callback_token = secrets.token_urlsafe(18)
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "✅ أيوة حليته",
+                    callback_data=f"wq:c:{callback_token}:solved",
+                ),
+                InlineKeyboardButton(
+                    "❌ محلتوش",
+                    callback_data=f"wq:c:{callback_token}:unsolved",
+                ),
+            ]])
+            timer_text = (
+                f"\n\n⏱️ الوقت المحدد: {timer} ثانية"
+                if timer
+                else "\n\n⏱️ بدون مؤقت"
+            )
             written_message = await _telegram_call_with_retry(
                 bot.send_message,
                 chat_id=user_id,
-                text=written_text,
+                text=f"{_format_written_question(question, written_answer)}{timer_text}",
                 parse_mode=ParseMode.HTML,
+                reply_markup=keyboard,
             )
-            poll_question = "Did you solve this question correctly?"
-            poll_options = ["Yes, I solved it", "No, I did not solve it"]
-            answer_index = 0
+            poll_id = f"cqcb_{callback_token}"
+            await run_in_threadpool(
+                _save_collective_quiz_poll,
+                attempt_id,
+                position,
+                poll_id,
+                written_message.message_id,
+            )
+            if timer:
+                _schedule_collective_written_question_timeout(
+                    bot,
+                    attempt_id,
+                    position,
+                    poll_id,
+                    timer,
+                )
+            return
         else:
             poll_question = question or ""
             poll_options = [str(option) for option in options[:10]]
@@ -5097,7 +5078,7 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
                 participant_ids = [row[0] for row in participants]
                 c.execute(
                     """WITH latest AS (
-                           SELECT DISTINCT ON (telegram_user_id) id, telegram_user_id, current_position
+                           SELECT DISTINCT ON (telegram_user_id) id, telegram_user_id, current_position, status
                            FROM collective_quiz_attempts
                            WHERE quiz_id = %s AND telegram_user_id = ANY(%s)
                            ORDER BY telegram_user_id, started_at DESC, id DESC
@@ -6100,80 +6081,38 @@ async def _execute_publish_job(
 
             if q_type == "written":
                 try:
+                    callback_token = secrets.token_urlsafe(18)
                     w_kwargs = {
                         "chat_id": target_chat,
-                        "text": (
-                            f"Written Question:\n{html.escape(q_text or '')}"
-                            if written_delivery_method == "reveal"
-                            else _format_written_question(q_text, written_ans)
-                        ),
+                        "text": _format_written_question(q_text, written_ans),
                         "parse_mode": ParseMode.HTML,
+                        "reply_markup": InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                "✅ أيوة حليته",
+                                callback_data=f"wq:b:{callback_token}:solved",
+                            ),
+                            InlineKeyboardButton(
+                                "❌ محلتوش",
+                                callback_data=f"wq:b:{callback_token}:unsolved",
+                            ),
+                        ]]),
                     }
-                    callback_token = None
-                    if written_delivery_method == "reveal":
-                        callback_token = secrets.token_urlsafe(18)
-                        sig = _written_answer_callback_signature("j", job_id, qid)
-                        w_kwargs["reply_markup"] = InlineKeyboardMarkup([
-                            [InlineKeyboardButton(
-                                "👁 عرض الإجابة",
-                                callback_data=f"wa:j:{job_id}:{qid}:{sig}",
-                            )],
-                            [
-                                InlineKeyboardButton(
-                                    "✅ أيوة حليته",
-                                    callback_data=f"wq:b:{callback_token}:solved",
-                                ),
-                                InlineKeyboardButton(
-                                    "❌ محلتوش",
-                                    callback_data=f"wq:b:{callback_token}:unsolved",
-                                ),
-                            ],
-                        ])
                     if topic_id:
                         w_kwargs["message_thread_id"] = topic_id
                     written_message = await bot_app.bot.send_message(**w_kwargs)
-                    if written_delivery_method == "reveal":
-                        await run_in_threadpool(
-                            _save_publish_job_written_answer,
-                            job_id, qid, written_ans or "", int(written_message.chat_id), written_message.message_id,
-                        )
-                        await run_in_threadpool(
-                            _register_publish_job_poll,
-                            job_id,
-                            qid,
-                            f"wqcb_{callback_token}",
-                            q_text,
-                            ["أيوة حليته", "محلتهوش"],
-                            "written",
-                            0,
-                            str(written_message.chat.id),
-                            written_message.message_id,
-                            getattr(written_message, "message_thread_id", topic_id),
-                        )
-                    elif track_responses:
-                        response_options = ["أجبت عن السؤال", "لم أجب"]
-                        poll_kwargs = {
-                            "chat_id": target_chat,
-                            "question": "Did you answer this written question?",
-                            "options": response_options,
-                            "type": Poll.REGULAR,
-                            "is_anonymous": not track_responses,
-                            "reply_to_message_id": written_message.message_id,
-                        }
-                        if topic_id:
-                            poll_kwargs["message_thread_id"] = topic_id
-                        if open_period and 5 <= open_period <= 600:
-                            poll_kwargs["open_period"] = open_period
-                        poll_message = await bot_app.bot.send_poll(**poll_kwargs)
-                        await run_in_threadpool(
-                            _register_publish_job_poll,
-                            job_id,
-                            qid,
-                            poll_message.poll.id,
-                            q_text,
-                            response_options,
-                            "written",
-                        )
+                    await run_in_threadpool(
+                        _register_publish_job_poll,
+                        job_id,
+                        qid,
+                        f"wqcb_{callback_token}",
+                        q_text,
+                        ["أيوة حليته", "محلتهوش"],
+                        "written",
+                        0,
+                        str(written_message.chat.id),
+                        written_message.message_id,
+                        getattr(written_message, "message_thread_id", topic_id),
+                    )
                     sent_count += 1
                 except Exception:
                     logger.exception("Failed to publish written question %s for job %s", qid, job_id)

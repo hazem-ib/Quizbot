@@ -66,15 +66,23 @@ class PublishResponseTrackingTests(unittest.TestCase):
         self.assertIn("DELETE FROM publish_job_responses", delete_sql)
         self.assertEqual(delete_params, ("poll-1", 42))
 
-    def test_tracked_written_publish_sends_self_assessment_poll(self):
+    def test_tracked_written_publish_uses_combined_message_and_inline_assessment(self):
         question_row = (
             7, "Essay prompt", "-", "-", "-", "-", None, 0, "",
             "written", "", "Model answer",
         )
-        poll_message = SimpleNamespace(poll=SimpleNamespace(id="poll-written"), message_id=15)
+        question_message = SimpleNamespace(
+            chat=SimpleNamespace(id=-123),
+            chat_id=-123,
+            message_id=15,
+            message_thread_id=None,
+        )
         bot = SimpleNamespace(
-            send_message=AsyncMock(return_value=SimpleNamespace(message_id=10)),
-            send_poll=AsyncMock(return_value=poll_message),
+            send_message=AsyncMock(side_effect=[
+                SimpleNamespace(message_id=10),
+                question_message,
+            ]),
+            send_poll=AsyncMock(),
             edit_message_text=AsyncMock(),
         )
 
@@ -119,14 +127,20 @@ class PublishResponseTrackingTests(unittest.TestCase):
 
         asyncio.run(run_publish())
 
-        self.assertEqual(bot.send_poll.await_count, 1)
-        self.assertEqual(bot.send_poll.await_args.kwargs["type"], Poll.REGULAR)
-        self.assertFalse(bot.send_poll.await_args.kwargs["is_anonymous"])
+        self.assertIn(
+            "<tg-spoiler>Model answer</tg-spoiler>",
+            bot.send_message.await_args_list[1].kwargs["text"],
+        )
+        self.assertEqual(
+            len(bot.send_message.await_args_list[1].kwargs["reply_markup"].inline_keyboard[0]),
+            2,
+        )
+        bot.send_poll.assert_not_awaited()
         self.assertEqual(registrations[0][1], 7)
-        self.assertEqual(registrations[0][2], "poll-written")
+        self.assertTrue(registrations[0][2].startswith("wqcb_"))
         self.assertEqual(registrations[0][5], "written")
 
-    def test_popup_written_publish_hides_answer_and_registers_message_context(self):
+    def test_written_publish_combines_spoiler_and_participation_buttons(self):
         question_row = (
             7, "Essay prompt", "-", "-", "-", "-", None, 0, "",
             "written", "", "Private reference answer",
@@ -188,8 +202,12 @@ class PublishResponseTrackingTests(unittest.TestCase):
         asyncio.run(run_publish())
 
         question_kwargs = bot.send_message.await_args_list[1].kwargs
-        self.assertNotIn("Private reference answer", question_kwargs["text"])
-        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard), 2)
+        self.assertIn(
+            "<tg-spoiler>Private reference answer</tg-spoiler>",
+            question_kwargs["text"],
+        )
+        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard), 1)
+        self.assertEqual(len(question_kwargs["reply_markup"].inline_keyboard[0]), 2)
         bot.send_poll.assert_not_awaited()
         registration = registrations[0]
         self.assertEqual(registration[1], 7)

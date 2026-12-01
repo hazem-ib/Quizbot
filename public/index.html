@@ -810,11 +810,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         <label>مصدر الأسئلة:</label>
         <select id="pubBankSelect" onchange="onPublishBankChange()"></select>
 
-        <label>طريقة إرسال الأسئلة المقالية (Written):</label>
-        <select id="pubWrittenDeliveryMethod">
-          <option value="classic" selected>Classic (Spoiler Answer)</option>
-          <option value="reveal">Show Answer Button</option>
-        </select>
+        <div class="hint-box">
+          السؤال المقالي والإجابة في رسالة واحدة: يظهر السؤال بشكل عادي، وتكون الإجابة مخفية بتغبيش Telegram، مع أزرار تقييم المشاركة أسفل الرسالة.
+        </div>
 
         <div class="switch-row" style="margin-top:4px; padding-top:10px; border-top:1px solid var(--hairline);">
           <span>إظهار عناوين الأقسام ضمن النشر</span>
@@ -847,15 +845,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <label>اختر جهة النشر:</label>
           <select id="pubSavedCommSelect"></select>
         </div>
-
-        <label>طريقة إرسال السؤال المقالي:</label>
-        <select id="pubWrittenDeliveryMethod">
-          <option value="classic">الطريقة الأولى: الكويز الكتابي التقليدي</option>
-          <option value="reveal">الطريقة الثانية: عرض الإجابة في نافذة خاصة + تقييم المشاركة</option>
-        </select>
-        <small style="display:block; color:var(--hint); margin-top:-6px;">
-          الطريقة الثانية لا تعرض الإجابة في الوجهة؛ وتُسجّل اختيارات «أيوة حليته / محلتوش» في نتائج العملية.
-        </small>
 
         <div class="switch-row">
           <span>تحديد حد أقصى لعدد الأسئلة</span>
@@ -989,14 +978,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div id="cqQuestionsBody"></div>
           <div id="cqQuestionsBottomSpacer" class="sw-spacer"></div>
         </div>
-        <label>طريقة إرسال الأسئلة المقالية:</label>
-        <select id="cqWrittenDeliveryMethod">
-          <option value="classic">الطريقة الأولى: الكويز الكتابي التقليدي</option>
-          <option value="reveal">الطريقة الثانية: عرض الإجابة في نافذة خاصة + تقييم المشاركة</option>
-        </select>
-        <small style="display:block; color:var(--hint); margin-top:-6px;">
-          الطريقة الأولى تظل الافتراضية للاختبارات الحالية. الطريقة الثانية تعرض الإجابة للمشارك وحده وتنتقل للسؤال التالي بعد تقييمه.
-        </small>
+        <div class="hint-box">
+          السؤال والإجابة المغبشة يظهران معاً في رسالة واحدة. المشارك يضغط «أيوة حليته» أو «محلتوش» للتقييم والانتقال للسؤال التالي.
+        </div>
         <div class="question-order-panel">
           <div class="question-order-heading">
             <strong>ترتيب أسئلة الاختبار</strong>
@@ -3882,7 +3866,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             limit_count,
             quiz_title: document.getElementById("pubTitle").value.trim(),
             send_titles: document.getElementById("pubSendTitles").checked,
-            written_delivery_method: document.getElementById("pubWrittenDeliveryMethod").value,
+            written_delivery_method: "reveal",
           })
         });
         showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
@@ -3929,7 +3913,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               <span>${j.sent_count}/${j.total_count} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
             </div>
             <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)} •
-              ${j.written_delivery_method === "reveal" ? "عرض الإجابة المنبثق" : "الكويز الكتابي التقليدي"}</div>
+              سؤال مقالي مع إجابة مخفية وتقييم مشاركة</div>
             ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
             ${responsesBtn ? `<div id="publishResponses-${j.id}" style="display:none; margin-top:10px;"></div>` : ""}
           </div>`;
@@ -4337,7 +4321,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqShuffleQuestions").checked = false;
       document.getElementById("cqShuffleOptions").checked = false;
       document.getElementById("cqTrackResponses").checked = false;
-      document.getElementById("cqWrittenDeliveryMethod").value = "classic";
       document.getElementById("cqParticipantSelectsTopics").value = "manual";
       document.getElementById("cqParticipantConfiguresTiming").checked = false;
       document.getElementById("cqParticipantTimingRow").style.display = "none";
@@ -4383,7 +4366,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           shuffle_questions: document.getElementById("cqShuffleQuestions").checked,
           shuffle_options: document.getElementById("cqShuffleOptions").checked,
           track_responses: document.getElementById("cqTrackResponses").checked,
-          written_delivery_method: document.getElementById("cqWrittenDeliveryMethod").value,
+          written_delivery_method: "reveal",
           is_active: document.getElementById("cqIsActive").checked,
         };
         if (editId) {
@@ -4488,7 +4471,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("cqShuffleQuestions").checked = quiz.shuffle_questions;
         document.getElementById("cqShuffleOptions").checked = quiz.shuffle_options;
         document.getElementById("cqTrackResponses").checked = quiz.track_responses;
-        document.getElementById("cqWrittenDeliveryMethod").value = quiz.written_delivery_method || "classic";
         document.getElementById("cqParticipantSelectsTopics").value =
           quiz.participant_selects_topics ? "participant" : "manual";
         document.getElementById("cqParticipantConfiguresTiming").checked =
