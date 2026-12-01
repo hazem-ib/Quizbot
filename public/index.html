@@ -378,6 +378,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   background: rgba(255,255,255,.04);
 }
 .sw-spacer { width: 100%; pointer-events: none; }
+.question-window-item { scroll-margin-top: 190px; }
+.bank-question-header {
+  position: sticky; top: 0; z-index: 70; margin-top: -6px;
+  padding: 6px 0 9px; background: rgba(0,0,0,.94);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.question-jump-controls {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+  gap: 8px; margin: 4px 0 10px;
+}
+.question-jump-controls input { margin: 0; min-width: 0; }
+.question-jump-meta { grid-column: 1 / -1; color: var(--hint); font-size: .72rem; }
 
 .color-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .color-chip { display: flex; justify-content: space-between; align-items: center; background: #3a3a3c; padding: 8px 12px; border-radius: 13px; font-size: .8rem; }
@@ -542,7 +555,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     </div>
 
     <div id="tab-questions" class="tab">
-      <div class="card" style="padding:13px;">
+      <div class="card bank-question-header" style="padding:13px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:10px;">
           <button class="btn btn-outline btn-sm" onclick="switchTab('banks')">
             <svg class="ico ico-sm"><use href="#i-back"/></svg> البنوك
@@ -591,6 +604,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="renderQuestions()" />
       </div>
+      <div class="question-jump-controls">
+        <input type="number" id="questionJumpNumber" min="1" inputmode="numeric"
+          placeholder="اذهب إلى رقم السؤال" onkeydown="if(event.key==='Enter') jumpToQuestion()" />
+        <button type="button" class="btn btn-sm btn-outline" onclick="jumpToQuestion()">انتقال</button>
+        <small id="questionJumpMeta" class="question-jump-meta"></small>
+      </div>
       <div id="questionsWindowBadge" class="window-status-pill" style="display:none;"></div>
       <div id="questionsTopSpacer" class="sw-spacer"></div>
       <div id="questionsList"></div>
@@ -626,7 +645,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           يدعم ملفات CSV المنظمة التي تحتوي على <b>أسئلة الاختيار من متعدد</b> و<b>الأسئلة المقالية</b> و<b>العناوين</b> و<b>التصنيفات</b>.
         </div>
         <label>اسم البنك الجديد:</label>
-        <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" />
+        <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" oninput="csvUploadRequestId=''" />
         <label>بنية الأعمدة في الملف (Structure):</label>
         <select id="csvStructure">
           <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
@@ -634,7 +653,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
         </select>
         <label>ملف CSV:</label>
-        <input type="file" id="csvFile" accept=".csv" />
+        <input type="file" id="csvFile" accept=".csv" onchange="csvUploadRequestId=''" />
         <button class="btn btn-success" id="uploadCsvBtn" onclick="uploadCSV()">
           <svg class="ico"><use href="#i-upload"/></svg> إنشاء البنك واستيراد الأسئلة
         </button>
@@ -1182,13 +1201,13 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     <div class="modal-content">
       <h3 id="appendCsvModalTitle" style="margin-top:0;">دمج ملف CSV داخل البنك</h3>
       <label>بنية الأعمدة في الملف:</label>
-      <select id="appendCsvStructure">
+      <select id="appendCsvStructure" onchange="appendCsvRequestId=''">
         <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
         <option value="q_opts_expl_ans">السؤال + الخيارات + الشرح + الإجابة</option>
         <option value="num_q_opts_ans_expl">رقم + السؤال + الخيارات + الإجابة + الشرح</option>
       </select>
       <label>ملف CSV:</label>
-      <input type="file" id="appendCsvFile" accept=".csv" />
+      <input type="file" id="appendCsvFile" accept=".csv" onchange="appendCsvRequestId=''" />
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('appendCsvModal')">إلغاء</button>
         <button class="btn btn-success" id="btnConfirmAppendCsv" onclick="submitAppendCsv()">دمج وحفظ</button>
@@ -1455,6 +1474,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let selectedCollectiveQuestionIds = new Set();
     let collectiveQuestionOrder = [];
     let activeQuestionOrderDrag = null;
+    let displayedQuestionsCache = [];
     let questionOrderMode = false;
     let questionOrderDraftIds = [];
     let activeBankOrderDrag = null;
@@ -1475,15 +1495,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
     let pdfSelectedCategories = new Set();
     let pdfCustomHeadings = [];
     let jobsPollTimer = null;
+    let csvUploadRequestId = "";
+    let appendCsvRequestId = "";
 
     let templatesCache = [];
     let bcButtonRows = [];
 
     // =========================================================================
-    // Sliding Window Engine (100 DOM max, remove 10 & load 10 on scroll)
+    // Sliding Window Engine (36 DOM max, remove 8 & load 8 on scroll)
     // =========================================================================
-    const SW_MAX_ITEMS = 100;
-    const SW_STEP = 10;
+    const SW_MAX_ITEMS = 36;
+    const SW_STEP = 8;
 
     function createSlidingWindowController({
       scrollEl,
@@ -1499,6 +1521,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       let start = 0;
       let end = 0;
       let busy = false;
+      let scrollFrame = 0;
       const heights = new Map();
 
       const getAvgHeight = () => {
@@ -1545,14 +1568,28 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         const wrapper = document.createElement("div");
         wrapper.innerHTML = renderItem(item, idx).trim();
         const node = wrapper.firstElementChild || wrapper;
+        node.classList.add("question-window-item");
         node.dataset.swIdx = idx;
         return node;
+      };
+
+      const renderRange = (rangeStart, rangeEnd) => {
+        start = rangeStart;
+        end = rangeEnd;
+        containerEl.replaceChildren();
+        const frag = document.createDocumentFragment();
+        for (let i = start; i < end; i++) {
+          frag.appendChild(buildNode(items[i], i));
+        }
+        containerEl.appendChild(frag);
+        measureRendered();
+        syncSpacers();
       };
 
       const setItems = (newItems, emptyHtml = "") => {
         items = newItems || [];
         heights.clear();
-        containerEl.innerHTML = "";
+        containerEl.replaceChildren();
         if (topSpacerEl) topSpacerEl.style.height = "0px";
         if (bottomSpacerEl) bottomSpacerEl.style.height = "0px";
 
@@ -1566,13 +1603,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
         start = 0;
         end = Math.min(SW_MAX_ITEMS, items.length);
-        const frag = document.createDocumentFragment();
-        for (let i = start; i < end; i++) {
-          frag.appendChild(buildNode(items[i], i));
-        }
-        containerEl.appendChild(frag);
-        measureRendered();
-        syncSpacers();
+        renderRange(start, end);
       };
 
       const slideDown = () => {
@@ -1607,6 +1638,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         measureRendered();
 
         const step = Math.min(SW_STEP, start);
+        const anchor = containerEl.firstElementChild;
+        const anchorTop = anchor?.getBoundingClientRect().top;
+        const prevStart = start - step;
+        const frag = document.createDocumentFragment();
+        for (let i = prevStart; i < start; i++) {
+          const node = buildNode(items[i], i);
+          frag.appendChild(node);
+        }
         if (end - start >= SW_MAX_ITEMS) {
           for (let i = 0; i < step; i++) {
             if (containerEl.lastElementChild) containerEl.lastElementChild.remove();
@@ -1614,20 +1653,27 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           end -= step;
         }
 
-        const prevStart = start - step;
-        const frag = document.createDocumentFragment();
-        for (let i = prevStart; i < start; i++) {
-          frag.appendChild(buildNode(items[i], i));
-        }
         containerEl.prepend(frag);
         start = prevStart;
 
         measureRendered();
         syncSpacers();
+        if (scrollEl === window && anchor && anchorTop !== undefined) {
+          window.scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
+        }
         busy = false;
       };
 
       const onScroll = () => {
+        if (!items.length) return;
+        if (scrollFrame) return;
+        scrollFrame = requestAnimationFrame(() => {
+          scrollFrame = 0;
+          checkScrollPosition();
+        });
+      };
+
+      const checkScrollPosition = () => {
         if (!items.length) return;
         if (scrollEl === window) {
           const tabEl = document.getElementById("tab-questions");
@@ -1654,8 +1700,26 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         }
       };
 
+      const jumpToIndex = (index) => {
+        if (!items.length || !Number.isInteger(index) || index < 0 || index >= items.length) return false;
+        const rangeStart = Math.max(0, index - Math.floor(SW_MAX_ITEMS / 4));
+        const rangeEnd = Math.min(items.length, rangeStart + SW_MAX_ITEMS);
+        busy = true;
+        renderRange(rangeStart, rangeEnd);
+        const target = containerEl.querySelector(`[data-sw-idx="${index}"]`);
+        const targetHeight = target?.offsetHeight || getAvgHeight();
+        heights.set(index, targetHeight + 12);
+        syncSpacers();
+        busy = false;
+        requestAnimationFrame(() => {
+          containerEl.querySelector(`[data-sw-idx="${index}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+        return true;
+      };
+
       scrollEl.addEventListener("scroll", onScroll, { passive: true });
-      return { setItems };
+      return { setItems, jumpToIndex };
     }
 
     let mainQuestionsSW = null;
@@ -2300,8 +2364,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("questionsTopSpacer").style.height = "0px";
         document.getElementById("questionsBottomSpacer").style.height = "0px";
         document.getElementById("questionsWindowBadge").style.display = "none";
+        document.querySelector(".question-jump-controls").style.display = "none";
         return;
       }
+      document.querySelector(".question-jump-controls").style.display = "";
 
       const query = document.getElementById("searchQ").value.trim().toLowerCase();
       const typeFilter = document.getElementById("filterQType").value;
@@ -2340,10 +2406,33 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
 
       window.scrollTo(0, 0);
+      displayedQuestionsCache = filtered;
+      const questionCount = filtered.filter(question =>
+        (question.q_type || "mcq").toLowerCase() !== "title"
+      ).length;
+      document.getElementById("questionJumpNumber").max = String(questionCount || 1);
+      document.getElementById("questionJumpMeta").textContent =
+        `${questionCount} سؤال ضمن النتائج الحالية`;
+      document.getElementById("questionJumpNumber").value = "";
       mainQuestionsSW.setItems(
         filtered,
         `<div class="card" style="text-align:center; color:var(--hint);">لا توجد عناصر مطابقة للبحث أو الفلتر.</div>`
       );
+    }
+
+    function jumpToQuestion() {
+      const input = document.getElementById("questionJumpNumber");
+      const questionNumber = Number.parseInt(input.value, 10);
+      const question = displayedQuestionsCache.find(item =>
+        (item.q_type || "mcq").toLowerCase() !== "title" &&
+        item._displayNum === questionNumber
+      );
+      if (!question || !mainQuestionsSW) {
+        showToast("رقم السؤال غير موجود ضمن النتائج الحالية.");
+        return;
+      }
+      const index = displayedQuestionsCache.findIndex(item => item.id === question.id);
+      mainQuestionsSW.jumpToIndex(index);
     }
 
     function toggleQuestionOrderMode(enabled) {
@@ -2731,6 +2820,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     function openAppendCsvModal(bankId = currentBankId, bankName = currentBankName) {
       appendTargetBankId = bankId;
+      appendCsvRequestId = "";
       document.getElementById("appendCsvModalTitle").textContent = `دمج ملف CSV داخل «${bankName}»`;
       document.getElementById("appendCsvFile").value = "";
       openModal("appendCsvModal");
@@ -2742,19 +2832,33 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const formData = new FormData();
       formData.append("bank_id", appendTargetBankId);
       formData.append("structure", document.getElementById("appendCsvStructure").value);
+      appendCsvRequestId ||= crypto.randomUUID();
+      formData.append("request_id", appendCsvRequestId);
       formData.append("file", fileInput.files[0]);
 
       const btn = document.getElementById("btnConfirmAppendCsv");
       btn.disabled = true; btn.textContent = "جاري الدمج...";
+      let res;
       try {
-        const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم دمج ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
-        closeModal("appendCsvModal");
+        res = await api("/api/upload_csv", { method: "POST", body: formData });
+      } catch (e) {
+        showToast(e.message);
+        btn.disabled = false; btn.textContent = "دمج وحفظ";
+        return;
+      }
+      appendCsvRequestId = "";
+      closeModal("appendCsvModal");
+      showToast(`تم دمج ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
+      try {
         await loadBanks();
         if (currentBankId === appendTargetBankId && document.getElementById("tab-questions").classList.contains("active")) {
           await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
         }
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "دمج وحفظ"; }
+      } catch (e) {
+        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث القوائم: ${e.message}`);
+      } finally {
+        btn.disabled = false; btn.textContent = "دمج وحفظ";
+      }
     }
 
     function ensureModalListStructure(listEl, prefix) {
@@ -3183,18 +3287,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       const formData = new FormData();
       formData.append("bank_name", bankName);
       formData.append("structure", structure);
+      csvUploadRequestId ||= crypto.randomUUID();
+      formData.append("request_id", csvUploadRequestId);
       formData.append("file", fileInput.files[0]);
 
       const btn = document.getElementById("uploadCsvBtn");
       btn.disabled = true; btn.textContent = "جاري الاستيراد...";
+      let res;
       try {
-        const res = await api("/api/upload_csv", { method: "POST", body: formData });
-        showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
-        document.getElementById("csvBankName").value = "";
-        fileInput.value = "";
+        res = await api("/api/upload_csv", { method: "POST", body: formData });
+      } catch (e) {
+        showToast(e.message);
+        btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة";
+        return;
+      }
+      csvUploadRequestId = "";
+      document.getElementById("csvBankName").value = "";
+      fileInput.value = "";
+      showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
+      try {
         await loadBanks();
         switchTab("banks");
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة"; }
+      } catch (e) {
+        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث قائمة البنوك: ${e.message}`);
+      } finally {
+        btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة";
+      }
     }
 
     async function loadCommunities() {

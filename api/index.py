@@ -284,6 +284,15 @@ def init_db():
                 """)
                 c.execute("ALTER TABLE banks ADD COLUMN IF NOT EXISTS owner_id BIGINT DEFAULT NULL")
                 c.execute("ALTER TABLE banks ADD COLUMN IF NOT EXISTS owner_name TEXT DEFAULT 'المالك'")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS csv_import_requests (
+                        actor_id BIGINT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        result JSONB,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (actor_id, request_id)
+                    )
+                """)
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS questions (
@@ -947,11 +956,32 @@ def _insert_questions_into_bank(
     rows_to_insert: list,
     bank_name: str = "",
     bank_id: Optional[int] = None,
+    import_request_id: str = "",
+    import_result: Optional[Dict[str, Any]] = None,
+    audit_description: Optional[str] = None,
 ) -> Dict[str, Any]:
     actor_label = f"{actor['name']} ({actor['tag']})" if actor["role"] == "admin" else "المالك"
     with PooledConn() as conn:
         try:
             with conn.cursor() as c:
+                if import_request_id:
+                    c.execute(
+                        """INSERT INTO csv_import_requests (actor_id, request_id)
+                           VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING request_id""",
+                        (actor["user_id"], import_request_id),
+                    )
+                    if not c.fetchone():
+                        c.execute(
+                            """SELECT result FROM csv_import_requests
+                               WHERE actor_id = %s AND request_id = %s""",
+                            (actor["user_id"], import_request_id),
+                        )
+                        existing_result = c.fetchone()
+                        if not existing_result or not existing_result[0]:
+                            raise HTTPException(status_code=409, detail="طلب استيراد CSV قيد التنفيذ، حاول بعد لحظات.")
+                        conn.commit()
+                        result = existing_result[0]
+                        return json.loads(result) if isinstance(result, str) else result
                 if bank_id is not None:
                     existing_bank = get_bank_record(bank_id)
                     if not existing_bank:
@@ -968,9 +998,24 @@ def _insert_questions_into_bank(
                         "INSERT INTO banks (name, owner_id, owner_name) VALUES (%s, %s, %s) ON CONFLICT (name) DO NOTHING",
                         (clean_bank, actor["user_id"], actor_label),
                     )
-                    c.execute("SELECT id, name FROM banks WHERE name = %s", (clean_bank,))
+                    c.execute(
+                        """SELECT id, name, owner_id, owner_name FROM banks
+                           WHERE name = %s FOR UPDATE""",
+                        (clean_bank,),
+                    )
                     b_row = c.fetchone()
+                    if not b_row:
+                        raise HTTPException(status_code=500, detail="تعذر العثور على البنك بعد إنشائه.")
                     target_bank_id, target_bank_name = b_row[0], b_row[1]
+                    require_bank_edit_access(
+                        actor,
+                        {
+                            "id": b_row[0],
+                            "name": b_row[1],
+                            "owner_id": b_row[2],
+                            "owner_name": b_row[3],
+                        },
+                    )
 
                 for item in rows_to_insert:
                     if isinstance(item, dict):
@@ -1009,8 +1054,33 @@ def _insert_questions_into_bank(
                             written_answer,
                         ),
                     )
+                result = {
+                    "bank_id": target_bank_id,
+                    "bank_name": target_bank_name,
+                    "added": len(rows_to_insert),
+                    **(import_result or {}),
+                }
+                if import_request_id:
+                    c.execute(
+                        """UPDATE csv_import_requests SET result = %s::jsonb
+                           WHERE actor_id = %s AND request_id = %s""",
+                        (json.dumps(result, ensure_ascii=False), actor["user_id"], import_request_id),
+                    )
+                if audit_description:
+                    c.execute(
+                        """INSERT INTO audit_logs
+                           (actor_id, actor_name, actor_role, actor_tag, action_type, description, payload, undone)
+                           VALUES (%s, %s, %s, %s, 'import_csv', %s, NULL, FALSE)""",
+                        (
+                            actor.get("user_id"),
+                            actor.get("name", "مستخدم"),
+                            actor.get("role", "admin"),
+                            actor.get("tag", "مشرف"),
+                            f"{audit_description} إلى بنك «{target_bank_name}».",
+                        ),
+                    )
             conn.commit()
-            return {"bank_id": target_bank_id, "bank_name": target_bank_name, "added": len(rows_to_insert)}
+            return result
         except HTTPException:
             conn.rollback()
             raise
@@ -3477,10 +3547,14 @@ def upload_csv(
     bank_name: str = Form(default=""),
     bank_id: Optional[int] = Form(default=None),
     structure: str = Form(default="auto"),
+    request_id: str = Form(default=""),
     file: UploadFile = File(...),
     x_telegram_init_data: str = Header(default=""),
 ):
     actor = verify_actor(x_telegram_init_data)
+    request_id = (request_id or "").strip()
+    if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", request_id):
+        raise HTTPException(status_code=400, detail="معرّف طلب استيراد CSV غير صالح.")
     content = file.file.read()
     import pandas as pd
 
@@ -3675,23 +3749,33 @@ def upload_csv(
             rows_to_insert.append(parsed_row)
             mcq_added += 1
 
+    if not rows_to_insert:
+        raise HTTPException(status_code=400, detail="لم يتم العثور على أسئلة أو عناوين صالحة في ملف CSV.")
+
+    import_summary = {
+        "mcq_added": mcq_added,
+        "written_added": written_added,
+        "titles_added": titles_added,
+    }
+    audit_description = (
+        f"استورد {len(rows_to_insert)} عنصر من ملف CSV "
+        f"(اختيار من متعدد: {mcq_added}، مقالي: {written_added}، عناوين: {titles_added})."
+    )
     saved = _insert_questions_into_bank(
         actor,
         rows_to_insert,
         bank_name=bank_name,
         bank_id=bank_id,
-    )
-    write_audit_log(
-        actor,
-        "import_csv",
-        f"استورد {len(rows_to_insert)} عنصر من ملف CSV إلى بنك «{saved['bank_name']}» (اختيار من متعدد: {mcq_added}، مقالي: {written_added}، عناوين: {titles_added}).",
+        import_request_id=request_id,
+        import_result=import_summary,
+        audit_description=audit_description,
     )
     return {
         "status": "ok",
-        "added": len(rows_to_insert),
-        "mcq_added": mcq_added,
-        "written_added": written_added,
-        "titles_added": titles_added,
+        "added": saved.get("added", len(rows_to_insert)),
+        "mcq_added": saved.get("mcq_added", mcq_added),
+        "written_added": saved.get("written_added", written_added),
+        "titles_added": saved.get("titles_added", titles_added),
         "bank_id": saved["bank_id"],
     }
 
