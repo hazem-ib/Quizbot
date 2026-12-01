@@ -98,6 +98,27 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertIn("Answer:", written_message)
         self.assertIn("<tg-spoiler>Model &lt;answer&gt;</tg-spoiler>", written_message)
 
+    def test_full_bank_questions_keep_section_and_category_metadata(self):
+        title_row = (10, "Lecture 1", "-", "-", "-", "-", None, 0, "", "title", "", "")
+        question_row = (11, "Question", "A", "B", "-", "-", None, 0, "", "mcq", "", "med66")
+        req = CollectiveQuizSaveReq(
+            title="Revision",
+            bank_id=4,
+            question_ids=[11],
+            participant_selects_topics=True,
+            participant_question_ids=[11],
+        )
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor([title_row, question_row]))),
+        ):
+            _, questions = _collective_question_snapshots(req, {"role": "owner"})
+
+        self.assertEqual(questions[0]["section_id"], 10)
+        self.assertEqual(questions[0]["section_title"], "Lecture 1")
+        self.assertEqual(questions[0]["category"], "med66")
+        self.assertTrue(questions[0]["participant_visible"])
+
     def test_shuffling_mcq_options_preserves_correct_answer_and_keeps_written_order(self):
         questions = [
             {
@@ -178,7 +199,7 @@ class CollectiveQuizTests(unittest.TestCase):
 
     def test_collective_attempt_questions_are_inserted_in_one_batch(self):
         cursor = _ScriptedCursor(
-            [(4, "Revision", 60, 0, False, False, True, "classic"), None, (50,)],
+            [(4, "Revision", 60, 0, False, False, True, "classic", False, False), None, (50,)],
             [("Question", ["A", "B"], 1, "", "mcq", "")],
         )
         user = SimpleNamespace(id=42, first_name="Test", last_name="", username="tester")
@@ -191,6 +212,41 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(attempt["attempt_id"], 50)
         execute_values_mock.assert_called_once()
         self.assertEqual(len(execute_values_mock.call_args.args[2]), 1)
+
+    def test_participant_attempt_uses_only_selected_section_tags_and_timing(self):
+        class SetupCursor(_ScriptedCursor):
+            def __init__(self):
+                super().__init__([
+                    (4, "Revision", 60, 0, False, False, True, "classic", True, True),
+                    None,
+                    (10, ["med66"], 30, 2.0, "Lecture 1"),
+                    (50,),
+                ])
+                self.all_rows = [
+                    [("med66",), ("med67",)],
+                    [("Selected question", ["A", "B"], 1, "", "mcq", "")],
+                ]
+
+            def fetchall(self):
+                return self.all_rows.pop(0)
+
+        cursor = SetupCursor()
+        user = SimpleNamespace(id=42, first_name="Test", last_name="", username="tester")
+        with (
+            patch("api.index.PooledConn", return_value=_Connection(cursor)),
+            patch("api.index.execute_values") as execute_values_mock,
+        ):
+            attempt = _create_collective_quiz_attempt("quiz-token", user, setup_message_id=777)
+
+        self.assertEqual(attempt["quiz_title"], "Revision — Lecture 1")
+        self.assertEqual(attempt["question_timer"], 30)
+        self.assertEqual(attempt["delay_sec"], 2.0)
+        self.assertIn("category = ANY(%s)", cursor.queries[5][0])
+        self.assertEqual(cursor.queries[5][1], (4, 10, ["med66"]))
+        self.assertIn("section_id, section_title", cursor.queries[6][0])
+        self.assertEqual(cursor.queries[6][1][4], "Revision — Lecture 1")
+        self.assertEqual(cursor.queries[6][1][6:9], (30, 2.0, 10))
+        self.assertEqual(execute_values_mock.call_args.args[2][0][2], "Selected question")
 
     def test_stop_marks_latest_active_attempt_stopped(self):
         cursor = _ScriptedCursor([(11, "Revision", 123, None)])
@@ -299,6 +355,7 @@ class CollectiveQuizTests(unittest.TestCase):
 
         with (
             patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+            patch("api.index._schedule_collective_written_question_timeout") as schedule_timeout,
         ):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
@@ -313,6 +370,8 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(len(callback_data), 3)
         self.assertTrue(all(data and len(data) <= 64 for data in callback_data))
         self.assertTrue(all("Model answer" not in data for data in callback_data))
+        self.assertIn("الوقت المحدد: 60 ثانية", sent["text"])
+        schedule_timeout.assert_called_once_with(bot, 1, 0, calls[0][1][2], 60)
         bot.send_poll.assert_not_awaited()
         self.assertEqual(calls[0][0], "_save_collective_quiz_poll")
 
@@ -388,7 +447,9 @@ class CollectiveQuizTests(unittest.TestCase):
             def __init__(self):
                 super().__init__([(True,), (5,), (10, 9, 8, 2, 0.72)])
                 self.all_rows = [
+                    [],
                     [participant],
+                    [],
                     [(42, 0, "started", 0, "Question", ["A", "B"], "mcq", 1, True)],
                 ]
 
@@ -417,10 +478,16 @@ class CollectiveQuizTests(unittest.TestCase):
         )
 
     def test_participant_endpoint_hides_individuals_when_tracking_is_disabled(self):
-        cursor = _ScriptedCursor(
-            [(False,), (2,), (1, 1, 1, 0, 0.5)],
-            [(42, "Participant", "participant", 1, 1, 2, None, 1, "completed", 1, 0, 0, None, None)],
-        )
+        class NoTrackingCursor(_ScriptedCursor):
+            def __init__(self):
+                super().__init__([(False,), (2,), (1, 1, 1, 0, 0.5)])
+                self.all_rows = [[], [(42, "Participant", "participant", 1, 1, 2, None, 1,
+                                       "completed", 1, 0, 0, None, None)], []]
+
+            def fetchall(self):
+                return self.all_rows.pop(0)
+
+        cursor = NoTrackingCursor()
         with (
             patch("api.index.verify_actor", return_value={
                 "role": "admin",
