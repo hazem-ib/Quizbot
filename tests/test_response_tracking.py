@@ -124,7 +124,11 @@ class PublishResponseTrackingTests(unittest.TestCase):
 
         poll_kwargs = bot.send_poll.await_args.kwargs
         self.assertEqual(poll_kwargs["question"], "Essay prompt")
-        self.assertEqual(poll_kwargs["description"], "Answer: Model answer")
+        self.assertEqual(
+            poll_kwargs["description"],
+            "Answer: <tg-spoiler>Model answer</tg-spoiler>",
+        )
+        self.assertEqual(poll_kwargs["description_parse_mode"], "HTML")
         self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(poll_kwargs["type"], Poll.QUIZ)
         self.assertEqual(poll_kwargs["correct_option_id"], 0)
@@ -192,7 +196,11 @@ class PublishResponseTrackingTests(unittest.TestCase):
 
         poll_kwargs = bot.send_poll.await_args.kwargs
         self.assertEqual(poll_kwargs["question"], "Essay prompt")
-        self.assertEqual(poll_kwargs["description"], "Answer: Private reference answer")
+        self.assertEqual(
+            poll_kwargs["description"],
+            "Answer: <tg-spoiler>Private reference answer</tg-spoiler>",
+        )
+        self.assertEqual(poll_kwargs["description_parse_mode"], "HTML")
         self.assertEqual(poll_kwargs["options"], ["Yes, I solved it", "No, I did not"])
         self.assertNotIn("explanation", poll_kwargs)
         self.assertEqual(poll_kwargs["message_thread_id"], 9)

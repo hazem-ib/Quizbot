@@ -412,7 +412,11 @@ class CollectiveQuizTests(unittest.TestCase):
 
         sent = bot.send_poll.await_args.kwargs
         self.assertEqual(sent["question"], "Essay prompt")
-        self.assertEqual(sent["description"], "Answer: Reference answer")
+        self.assertEqual(
+            sent["description"],
+            "Answer: <tg-spoiler>Reference answer</tg-spoiler>",
+        )
+        self.assertEqual(sent["description_parse_mode"], "HTML")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(sent["type"], "quiz")
         self.assertEqual(sent["correct_option_id"], 0)
@@ -420,7 +424,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(sent["open_period"], 60)
         bot.send_message.assert_not_awaited()
 
-    def test_reveal_written_question_also_uses_answer_explanation_without_spoiler(self):
+    def test_reveal_written_question_also_blurs_answer_in_description(self):
         question_row = (
             42,
             "Essay prompt",
@@ -452,10 +456,14 @@ class CollectiveQuizTests(unittest.TestCase):
 
         sent = bot.send_poll.await_args.kwargs
         self.assertEqual(sent["question"], "Question")
-        self.assertEqual(sent["description"], "Answer: Model answer")
+        self.assertEqual(
+            sent["description"],
+            "Answer: <tg-spoiler>Model answer</tg-spoiler>",
+        )
+        self.assertEqual(sent["description_parse_mode"], "HTML")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
         self.assertNotIn("explanation", sent)
-        self.assertNotIn("<tg-spoiler>", sent["description"])
+        self.assertIn("<tg-spoiler>Model answer</tg-spoiler>", sent["description"])
         bot.send_message.assert_not_awaited()
         self.assertEqual(calls[0][0], "_save_collective_quiz_poll")
 
@@ -490,9 +498,13 @@ class CollectiveQuizTests(unittest.TestCase):
 
         self.assertEqual(
             bot.send_poll.await_args.kwargs["description"],
-            "Answer: Full answer is in the message below.",
+            "Answer: <tg-spoiler>Full answer is in the message below.</tg-spoiler>",
         )
-        bot.send_message.assert_awaited_once_with(chat_id=42, text=f"Answer: {long_answer.strip()}")
+        bot.send_message.assert_awaited_once_with(
+            chat_id=42,
+            text=f"Answer: <tg-spoiler>{long_answer.strip()}</tg-spoiler>",
+            parse_mode="HTML",
+        )
 
     def test_long_written_question_uses_description_fallback_and_preserves_full_text(self):
         long_question = "Essay prompt " * 100
@@ -525,8 +537,9 @@ class CollectiveQuizTests(unittest.TestCase):
 
         self.assertEqual(
             bot.send_poll.await_args.kwargs["description"],
-            "Answer: Model answer",
+            "Answer: <tg-spoiler>Model answer</tg-spoiler>",
         )
+        self.assertEqual(bot.send_poll.await_args.kwargs["description_parse_mode"], "HTML")
         self.assertEqual(
             bot.send_poll.await_args.kwargs["question"],
             "Question 1: written question",

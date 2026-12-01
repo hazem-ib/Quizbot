@@ -2500,6 +2500,7 @@ async def _send_collective_quiz_question(
         }
         if q_type == "written" and poll_description:
             poll_kwargs["description"] = poll_description
+            poll_kwargs["description_parse_mode"] = ParseMode.HTML
         if question_details_message and getattr(question_details_message, "message_id", None):
             poll_kwargs["reply_to_message_id"] = question_details_message.message_id
         if timer:
@@ -2518,7 +2519,8 @@ async def _send_collective_quiz_question(
             await _telegram_call_with_retry(
                 bot.send_message,
                 chat_id=user_id,
-                text=long_answer_message,
+                text=_format_written_answer_message(long_answer_message),
+                parse_mode=ParseMode.HTML,
             )
     except Exception:
         logger.exception("Failed to deliver collective quiz question %s for attempt %s", position, attempt_id)
@@ -5904,10 +5906,14 @@ def _written_poll_description(answer: str) -> Tuple[str, Optional[str]]:
     answer_text = (answer or "").strip()
     if not answer_text:
         return "", None
-    full_description = f"Answer: {answer_text}"
-    if len(full_description) <= 1024:
-        return full_description, None
-    return "Answer: Full answer is in the message below.", full_description
+    description_text = f"Answer: {answer_text}"
+    if len(description_text) <= 1024:
+        return f"Answer: <tg-spoiler>{html.escape(answer_text)}</tg-spoiler>", None
+    return "Answer: <tg-spoiler>Full answer is in the message below.</tg-spoiler>", answer_text
+
+
+def _format_written_answer_message(answer: str) -> str:
+    return f"Answer: <tg-spoiler>{html.escape((answer or '').strip())}</tg-spoiler>"
 
 
 def _written_poll_question(question: str, position: int) -> Tuple[str, Optional[str]]:
@@ -6098,6 +6104,7 @@ async def _execute_publish_job(
                         written_poll_kwargs["open_period"] = open_period
                     if poll_description:
                         written_poll_kwargs["description"] = poll_description
+                        written_poll_kwargs["description_parse_mode"] = ParseMode.HTML
                     if question_details_message and getattr(question_details_message, "message_id", None):
                         written_poll_kwargs["reply_to_message_id"] = question_details_message.message_id
                     poll_message = await bot_app.bot.send_poll(**written_poll_kwargs)
@@ -6115,7 +6122,8 @@ async def _execute_publish_job(
                     if long_answer_message:
                         await bot_app.bot.send_message(
                             chat_id=target_chat,
-                            text=long_answer_message,
+                            text=_format_written_answer_message(long_answer_message),
+                            parse_mode=ParseMode.HTML,
                             **({"message_thread_id": topic_id} if topic_id else {}),
                         )
                     sent_count += 1
