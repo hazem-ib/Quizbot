@@ -14,6 +14,7 @@ from api.index import (
     _format_written_question,
     _prepare_collective_attempt_questions,
     _send_collective_quiz_question,
+    _split_telegram_message,
     _stop_latest_collective_quiz_attempt,
     create_collective_quiz,
     get_collective_quiz_participants,
@@ -118,6 +119,25 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(questions[0]["section_title"], "Lecture 1")
         self.assertEqual(questions[0]["category"], "med66")
         self.assertTrue(questions[0]["participant_visible"])
+
+    def test_long_mcq_options_are_accepted_for_collective_quizzes(self):
+        long_option = "Long option " * 12
+        rows = [(14414, "Question", long_option, "Short option", "-", "-", None, 0, "", "mcq", "")]
+        req = CollectiveQuizSaveReq(title="Revision", bank_id=4, question_ids=[14414])
+        with (
+            patch("api.index.get_bank_record", return_value={"id": 4, "name": "Bank"}),
+            patch("api.index.PooledConn", return_value=_Connection(_Cursor(rows))),
+        ):
+            _, questions = _collective_question_snapshots(req, {"role": "owner"})
+
+        self.assertEqual(questions[0]["options"][0], long_option.strip())
+
+    def test_long_option_message_chunks_preserve_all_text_within_telegram_limit(self):
+        text = f"{'A' * 4000}\n{'B' * 4000}"
+        chunks = _split_telegram_message(text)
+
+        self.assertTrue(all(len(chunk) <= 3900 for chunk in chunks))
+        self.assertEqual("".join(chunks), text)
 
     def test_shuffling_mcq_options_preserves_correct_answer_and_keeps_written_order(self):
         questions = [
@@ -327,6 +347,71 @@ class CollectiveQuizTests(unittest.TestCase):
         poll_question = bot.send_poll.await_args.kwargs["question"]
         self.assertLessEqual(len(poll_question), 300)
         self.assertIn("Question 7", poll_question)
+
+    def test_long_mcq_options_are_shown_in_message_with_short_poll_choices(self):
+        long_option = "A complete answer option that exceeds Telegram's poll limit. " * 3
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=456)),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        question_row = (
+            42,
+            "Revision",
+            60,
+            0,
+            "Choose the best answer",
+            [long_option, "Short option"],
+            0,
+            "",
+            "mcq",
+            "",
+            "classic",
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        self.assertIn(long_option, bot.send_message.await_args.kwargs["text"])
+        self.assertEqual(bot.send_poll.await_args.kwargs["options"], ["A", "B"])
+        self.assertEqual(bot.send_poll.await_args.kwargs["correct_option_id"], 0)
+        self.assertEqual(bot.send_poll.await_args.kwargs["reply_to_message_id"], 456)
+
+    def test_classic_written_poll_replies_to_its_question_message(self):
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=456)),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        question_row = (
+            42,
+            "Revision",
+            60,
+            0,
+            "Essay prompt",
+            ["Yes, I solved it correctly", "No, I did not solve it"],
+            0,
+            "",
+            "written",
+            "Reference answer",
+            "classic",
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        self.assertIn("Reference answer", bot.send_message.await_args.kwargs["text"])
+        self.assertEqual(bot.send_poll.await_args.kwargs["reply_to_message_id"], 456)
 
     def test_popup_written_question_uses_private_answer_and_participation_buttons(self):
         question_row = (

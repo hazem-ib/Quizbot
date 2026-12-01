@@ -2449,6 +2449,7 @@ async def _send_collective_quiz_question(
     if delay_before and delay_sec:
         await asyncio.sleep(delay_sec)
     poll_message = None
+    question_details_message = None
     try:
         if q_type == "written":
             if written_delivery_method == "reveal":
@@ -2501,7 +2502,7 @@ async def _send_collective_quiz_question(
                 return
             else:
                 written_text = _format_written_question(question, written_answer)
-            await _telegram_call_with_retry(
+            written_message = await _telegram_call_with_retry(
                 bot.send_message,
                 chat_id=user_id,
                 text=written_text,
@@ -2512,14 +2513,34 @@ async def _send_collective_quiz_question(
             answer_index = 0
         else:
             poll_question = question or ""
-            if len(poll_question) > 300:
-                await _telegram_call_with_retry(
+            poll_options = [str(option) for option in options[:10]]
+            has_long_options = any(len(option) > 100 for option in poll_options)
+            if has_long_options:
+                details = [
+                    f"Question {position + 1}:\n{poll_question}",
+                    "",
+                    "Options:",
+                    *[
+                        f"{chr(ord('A') + index)}. {option}"
+                        for index, option in enumerate(poll_options)
+                    ],
+                ]
+                details_text = "\n".join(details)
+                for chunk in _split_telegram_message(details_text):
+                    question_details_message = await _telegram_call_with_retry(
+                        bot.send_message,
+                        chat_id=user_id,
+                        text=chunk,
+                    )
+                poll_options = [chr(ord("A") + index) for index in range(len(poll_options))]
+                poll_question = f"Question {position + 1}: choose an answer"
+            elif len(poll_question) > 300:
+                question_details_message = await _telegram_call_with_retry(
                     bot.send_message,
                     chat_id=user_id,
                     text=poll_question,
                 )
                 poll_question = f"Question {position + 1}: choose an answer"
-            poll_options = [str(option) for option in options[:10]]
             answer_index = correct_idx
         poll_kwargs = {
             "chat_id": user_id,
@@ -2531,6 +2552,8 @@ async def _send_collective_quiz_question(
         }
         if q_type == "written":
             poll_kwargs["reply_to_message_id"] = written_message.message_id
+        elif question_details_message and getattr(question_details_message, "message_id", None):
+            poll_kwargs["reply_to_message_id"] = question_details_message.message_id
         if timer:
             poll_kwargs["open_period"] = timer
         if q_type != "written" and explanation:
@@ -2622,6 +2645,22 @@ async def _handle_collective_quiz_poll(
             delay_before=True,
         )
     return True
+
+
+def _split_telegram_message(text: str, max_length: int = 3900) -> List[str]:
+    remaining = text
+    chunks = []
+    while len(remaining) > max_length:
+        split_at = remaining.rfind("\n", 0, max_length)
+        if split_at <= 0:
+            split_at = max_length
+        else:
+            split_at += 1
+        chunks.append(remaining[:split_at])
+        remaining = remaining[split_at:]
+    if remaining:
+        chunks.append(remaining)
+    return chunks
 
 
 async def _expire_collective_written_question(bot, attempt_id: int, position: int, poll_id: str, timer: int):
@@ -4720,6 +4759,8 @@ def _collective_question_snapshots(
         ]
         if len(options) < 2:
             raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} لا يحتوي على خيارين صالحين على الأقل.")
+        if question_type == "mcq" and len(options) > 10:
+            raise HTTPException(status_code=400, detail=f"السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 10 خيارات.")
         question_text = (row[1] or "").strip()
         written_answer = (row[10] or "").strip()
         if not question_text:
@@ -4733,8 +4774,6 @@ def _collective_question_snapshots(
             written_message_length += len("\n\n⏱️ الوقت المحدد: 300 ثانية")
         if question_type == "written" and written_message_length > 4096:
             raise HTTPException(status_code=400, detail=f"السؤال المقالي رقم {question_id} وإجابته يتجاوزان حد الرسالة.")
-        if any(len(option) > 100 for option in options):
-            raise HTTPException(status_code=400, detail=f"أحد خيارات السؤال رقم {question_id} يتجاوز حد تيليجرام البالغ 100 حرف.")
         correct_idx = row[7] if question_type == "mcq" else 0
         if not isinstance(correct_idx, int) or not 0 <= correct_idx < len(options):
             raise HTTPException(status_code=400, detail=f"الإجابة الصحيحة للسؤال رقم {question_id} غير صالحة.")
