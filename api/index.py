@@ -2448,12 +2448,13 @@ async def _send_collective_quiz_question(
     question_details_message = None
     try:
         if q_type == "written":
-            poll_question = question or ""
+            poll_question = "Written question"
             poll_options = ["Yes, I solved it", "No, I did not"]
             answer_index = 0
+            poll_description, long_question_message = _written_poll_description(question)
             poll_explanation, long_answer_message = _written_poll_explanation(written_answer)
-            if len(poll_question) > 300:
-                for chunk in _split_telegram_message(poll_question):
+            if long_question_message:
+                for chunk in _split_telegram_message(long_question_message):
                     question_details_message = await _telegram_call_with_retry(
                         bot.send_message,
                         chat_id=user_id,
@@ -2499,6 +2500,8 @@ async def _send_collective_quiz_question(
             "correct_option_id": answer_index,
             "is_anonymous": False,
         }
+        if q_type == "written" and poll_description:
+            poll_kwargs["description"] = poll_description
         if question_details_message and getattr(question_details_message, "message_id", None):
             poll_kwargs["reply_to_message_id"] = question_details_message.message_id
         if timer:
@@ -5911,6 +5914,13 @@ def _written_poll_explanation(answer: str) -> Tuple[str, Optional[str]]:
     return "Answer: Full answer is in the following message.", full_explanation
 
 
+def _written_poll_description(question: str) -> Tuple[str, Optional[str]]:
+    question_text = (question or "").strip()
+    if len(question_text) <= 1024:
+        return question_text, None
+    return "Question is in the message above.", question_text
+
+
 async def _execute_publish_job(
     job_id: int,
     q_ids: List[int],
@@ -6068,16 +6078,16 @@ async def _execute_publish_job(
 
             if q_type == "written":
                 try:
-                    poll_question = q_text or ""
+                    poll_question = "Written question"
                     question_details_message = None
-                    if len(poll_question) > 300:
-                        for chunk in _split_telegram_message(poll_question):
+                    poll_description, long_question_message = _written_poll_description(q_text)
+                    if long_question_message:
+                        for chunk in _split_telegram_message(long_question_message):
                             question_details_message = await bot_app.bot.send_message(
                                 chat_id=target_chat,
                                 text=chunk,
                                 **({"message_thread_id": topic_id} if topic_id else {}),
                             )
-                        poll_question = f"Question {idx + 1}: written question"
                     poll_explanation, long_answer_message = _written_poll_explanation(written_ans)
                     written_poll_kwargs = {
                         "chat_id": target_chat,
@@ -6093,6 +6103,8 @@ async def _execute_publish_job(
                         written_poll_kwargs["open_period"] = open_period
                     if poll_explanation:
                         written_poll_kwargs["explanation"] = poll_explanation
+                    if poll_description:
+                        written_poll_kwargs["description"] = poll_description
                     if question_details_message and getattr(question_details_message, "message_id", None):
                         written_poll_kwargs["reply_to_message_id"] = question_details_message.message_id
                     poll_message = await bot_app.bot.send_poll(**written_poll_kwargs)

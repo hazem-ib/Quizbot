@@ -411,7 +411,8 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         sent = bot.send_poll.await_args.kwargs
-        self.assertEqual(sent["question"], "Essay prompt")
+        self.assertEqual(sent["question"], "Written question")
+        self.assertEqual(sent["description"], "Essay prompt")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(sent["type"], "quiz")
         self.assertEqual(sent["correct_option_id"], 0)
@@ -450,7 +451,8 @@ class CollectiveQuizTests(unittest.TestCase):
             asyncio.run(_send_collective_quiz_question(bot, 1, 0))
 
         sent = bot.send_poll.await_args.kwargs
-        self.assertEqual(sent["question"], "Question")
+        self.assertEqual(sent["question"], "Written question")
+        self.assertEqual(sent["description"], "Question")
         self.assertEqual(sent["options"], ["Yes, I solved it", "No, I did not"])
         self.assertEqual(sent["explanation"], "Answer: Model answer")
         self.assertNotIn("<tg-spoiler>", sent["explanation"])
@@ -491,6 +493,41 @@ class CollectiveQuizTests(unittest.TestCase):
             "Answer: Full answer is in the following message.",
         )
         bot.send_message.assert_awaited_once_with(chat_id=42, text=f"Answer: {long_answer.strip()}")
+
+    def test_long_written_question_uses_description_fallback_and_preserves_full_text(self):
+        long_question = "Essay prompt " * 100
+        question_row = (
+            42,
+            "Revision",
+            60,
+            0,
+            long_question,
+            ["Yes, I solved it", "No, I did not"],
+            0,
+            "",
+            "written",
+            "Model answer",
+            "classic",
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=456)),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-1"),
+                message_id=123,
+            )),
+        )
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ):
+            asyncio.run(_send_collective_quiz_question(bot, 1, 0))
+
+        self.assertEqual(
+            bot.send_poll.await_args.kwargs["description"],
+            "Question is in the message above.",
+        )
+        self.assertEqual(bot.send_message.await_args.kwargs["text"], long_question.strip())
 
     def test_poll_has_no_open_period_when_timer_is_disabled(self):
         bot = SimpleNamespace(
