@@ -8,9 +8,13 @@ from fastapi import HTTPException
 
 from api.index import (
     CollectiveQuizSaveReq,
+    _advance_collective_quiz_attempt,
     _create_collective_quiz_attempt,
     _collective_question_snapshots,
     _collective_quiz_completion,
+    _collective_tag_keyboard,
+    _collective_title_keyboard,
+    _expire_collective_written_question,
     _format_written_question,
     _prepare_collective_attempt_questions,
     _send_collective_quiz_question,
@@ -71,6 +75,64 @@ class _ScriptedCursor(_Cursor):
 
 
 class CollectiveQuizTests(unittest.TestCase):
+    def test_title_keyboard_shows_counts_first_and_uses_one_button_per_row(self):
+        sections = [
+            {"id": index, "title": f"Long lecture title {index}", "question_count": index + 1}
+            for index in range(1, 13)
+        ]
+
+        markup = _collective_title_keyboard("quiz-token", sections)
+
+        self.assertEqual(len(markup.inline_keyboard), 11)
+        self.assertEqual(len(markup.inline_keyboard[0]), 1)
+        self.assertTrue(markup.inline_keyboard[0][0].text.startswith("2 سؤال |"))
+        self.assertEqual(markup.inline_keyboard[-1][0].text, "التالي ➡️")
+
+    def test_tag_keyboard_paginates_ten_tags_as_single_button_rows(self):
+        categories = [f"med{index}" for index in range(25)]
+        state = {
+            "categories": categories,
+            "selected_categories": categories,
+            "participant_configures_timing": False,
+        }
+
+        markup = _collective_tag_keyboard("quiz-token", 10, state)
+
+        self.assertEqual(len(markup.inline_keyboard), 13)
+        self.assertEqual(len(markup.inline_keyboard[0]), 1)
+        self.assertIn("med0: ON", markup.inline_keyboard[0][0].text)
+        self.assertEqual(markup.inline_keyboard[10][0].text, "ابدأ الاختبار 🚀")
+        self.assertEqual(markup.inline_keyboard[11][0].text, "التالي ➡️")
+
+    def test_unanswered_question_is_recorded_as_skip_and_advances(self):
+        cursor = _ScriptedCursor(
+            [(11, 4, 42, 0, 2, 123), (0, ["A", "B"])],
+        )
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            result = _advance_collective_quiz_attempt("poll-id", None)
+
+        self.assertEqual(result["position"], 1)
+        self.assertFalse(result["is_complete"])
+        self.assertEqual(cursor.queries[2][1], (11, 0, None, False))
+        self.assertEqual(cursor.queries[3][1][2], 1)
+        self.assertEqual(cursor.queries[3][1][3], 1)
+
+    def test_collective_timeout_retries_transient_advance_error(self):
+        with (
+            patch("api.index.asyncio.sleep", new_callable=AsyncMock) as sleep,
+            patch("api.index.logger.exception"),
+            patch(
+                "api.index._handle_collective_quiz_poll",
+                new_callable=AsyncMock,
+                side_effect=[RuntimeError("temporary database error"), True],
+            ) as advance,
+        ):
+            asyncio.run(_expire_collective_written_question(None, 11, 0, "poll-id", 60))
+
+        self.assertEqual(sleep.await_args_list[0].args, (62,))
+        self.assertEqual(sleep.await_args_list[1].args, (1,))
+        self.assertEqual(advance.await_count, 2)
+
     def test_written_questions_get_self_assessment_options(self):
         rows = [
             (7, "Essay prompt", "-", "-", "-", "-", None, 0, "", "written", "Model answer"),
@@ -336,10 +398,13 @@ class CollectiveQuizTests(unittest.TestCase):
             "",
             "classic",
         )
-        with patch(
-            "api.index.run_in_threadpool",
-            new_callable=AsyncMock,
-            side_effect=[question_row, None],
+        with (
+            patch(
+                "api.index.run_in_threadpool",
+                new_callable=AsyncMock,
+                side_effect=[question_row, None],
+            ),
+            patch("api.index._schedule_collective_written_question_timeout") as schedule_timeout,
         ):
             asyncio.run(_send_collective_quiz_question(bot, 1, 6))
 
@@ -347,6 +412,7 @@ class CollectiveQuizTests(unittest.TestCase):
         poll_question = bot.send_poll.await_args.kwargs["question"]
         self.assertLessEqual(len(poll_question), 300)
         self.assertIn("Question 7", poll_question)
+        schedule_timeout.assert_called_once_with(bot, 1, 6, "poll-1", 60)
 
     def test_long_mcq_options_are_shown_in_message_with_short_poll_choices(self):
         long_option = "A complete answer option that exceeds Telegram's poll limit. " * 3

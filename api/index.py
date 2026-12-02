@@ -1606,18 +1606,18 @@ def _collective_quiz_sections(token: str) -> List[Dict[str, Any]]:
 
 
 def _collective_title_keyboard(token: str, sections: List[Dict[str, Any]], page: int = 0):
-    page_size = 40
+    page_size = 10
     page_count = max(1, (len(sections) + page_size - 1) // page_size)
     page = max(0, min(page, page_count - 1))
     current = sections[page * page_size:(page + 1) * page_size]
     buttons = [
         InlineKeyboardButton(
-            f"{section['title'][:42]} ({section['question_count']})",
+            f"{section['question_count']} سؤال | {section['title'][:32]}",
             callback_data=f"cq:title:{token}:{section['id']}",
         )
         for section in current
     ]
-    rows = [buttons[index:index + 2] for index in range(0, len(buttons), 2)]
+    rows = [[button] for button in buttons]
     if page_count > 1:
         navigation = []
         if page > 0:
@@ -1639,7 +1639,7 @@ def _collective_tag_keyboard(
     state: Dict[str, Any],
     page: int = 0,
 ):
-    page_size = 40
+    page_size = 10
     categories = state["categories"]
     page_count = max(1, (len(categories) + page_size - 1) // page_size)
     page = max(0, min(page, page_count - 1))
@@ -1650,14 +1650,14 @@ def _collective_tag_keyboard(
         if not page * page_size <= index < (page + 1) * page_size:
             continue
         is_on = category in selected
-        label = (category or "بدون وسم")[:38]
+        label = (category or "بدون وسم")[:48]
         buttons.append(
             InlineKeyboardButton(
                 f"{'✅' if is_on else '▫️'} {label}: {'ON' if is_on else 'OFF'}",
                 callback_data=f"cq:tag:{token}:{section_id}:{index}",
             )
         )
-    rows = [buttons[index:index + 2] for index in range(0, len(buttons), 2)]
+    rows = [[button] for button in buttons]
     rows.append([
         InlineKeyboardButton(
             "التالي: الوقت ⏱️" if state["participant_configures_timing"] else "ابدأ الاختبار 🚀",
@@ -2707,15 +2707,20 @@ def _split_telegram_message(text: str, max_length: int = 3900) -> List[str]:
 
 
 async def _expire_collective_written_question(bot, attempt_id: int, position: int, poll_id: str, timer: int):
-    await asyncio.sleep(timer)
-    try:
-        await _handle_collective_quiz_poll(bot, poll_id, None)
-    except Exception:
-        logger.exception(
-            "Failed to expire collective written question %s for attempt %s",
-            position,
-            attempt_id,
-        )
+    await asyncio.sleep(timer + 2)
+    for attempt in range(3):
+        try:
+            await _handle_collective_quiz_poll(bot, poll_id, None)
+            return
+        except Exception:
+            logger.exception(
+                "Failed to expire collective question %s for attempt %s (retry %s/3)",
+                position,
+                attempt_id,
+                attempt + 1,
+            )
+            if attempt < 2:
+                await asyncio.sleep(attempt + 1)
 
 
 def _schedule_collective_written_question_timeout(
@@ -3029,7 +3034,7 @@ def build_bot_app(webapp_url: str = ""):
         )
 
     async def edit_collective_title_menu(query, token: str, title: str, sections, page: int = 0):
-        page_count = max(1, (len(sections) + 39) // 40)
+        page_count = max(1, (len(sections) + 9) // 10)
         safe_page = max(0, min(page, page_count - 1))
         try:
             await query.edit_message_text(
@@ -3044,18 +3049,21 @@ def build_bot_app(webapp_url: str = ""):
 
     async def edit_collective_tag_menu(query, token: str, state: Dict[str, Any], page: int = 0):
         selected = set(state["selected_categories"])
+        page_count = max(1, (len(state["categories"]) + 9) // 10)
+        safe_page = max(0, min(page, page_count - 1))
         try:
             await query.edit_message_text(
                 f"📘 <b>{html.escape(state['section_title'])}</b>\n\n"
                 "فعّل الوسوم التي تريد تضمين أسئلتها. "
                 "<b>ON</b> يعني أن الأسئلة ستدخل الاختبار، و<b>OFF</b> يستبعدها.\n"
-                f"الوسوم المفعّلة: <b>{len(selected)} من {len(state['categories'])}</b>",
+                f"الوسوم المفعّلة: <b>{len(selected)} من {len(state['categories'])}</b> "
+                f"• صفحة <b>{safe_page + 1}/{page_count}</b>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_collective_tag_keyboard(
                     token,
                     state["section_id"],
                     state,
-                    page,
+                    safe_page,
                 ),
             )
         except Exception:

@@ -320,6 +320,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 @keyframes sheetUp { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; margin-bottom: 4px; font-size: .9rem; }
+.switch-row > div:first-child { flex: 1 1 auto; min-width: 0; }
+.switch-row > input[type="checkbox"] { flex: 0 0 51px; }
 .hint-box { background: var(--accent-soft); padding: 12px 14px; border-radius: 14px; font-size: .82rem; margin-bottom: 14px; color: #bcd9ff; line-height: 1.6; }
 .warn-box { background: rgba(255, 214, 10, .1); padding: 12px 14px; border-radius: 14px; font-size: .82rem; margin-top: 12px; color: #ffe27a; line-height: 1.6; }
 
@@ -335,10 +337,17 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .cq-question-availability { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid var(--hairline); border-radius: 999px; background: rgba(255,255,255,.04); color: var(--hint); font-size: .68rem; }
 .cq-question-availability.active { border-color: rgba(48,209,88,.35); color: var(--success); background: rgba(48,209,88,.08); }
 .cq-availability-section { margin: 8px 0; padding: 10px; border: 1px solid var(--hairline); border-radius: 12px; }
+.cq-availability-section > details > summary { cursor: pointer; display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.cq-availability-controls { padding-top: 8px; }
 .cq-availability-title { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.cq-availability-section-toggle { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.cq-availability-section-toggle input { flex: 0 0 22px; }
 .cq-availability-tags { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 0 24px; }
 .cq-availability-tags label { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border-radius: 999px; background: rgba(255,255,255,.045); color: var(--hint); font-size: .72rem; }
 .cq-availability-tags input, .cq-availability-title input { margin: 0; }
+.cq-availability-tags details { width: 100%; }
+.cq-availability-tags summary { color: var(--hint); font-size: .76rem; cursor: pointer; padding: 5px 0; }
+.cq-availability-tags .cq-availability-tag-list { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 5px; }
 .question-picker-row:hover { background: rgba(255,255,255,.035); }
 .question-picker-row:has(input:checked) { background: rgba(10,132,255,.09); border-color: rgba(10,132,255,.18); }
 .question-picker-row input { margin: 2px 0 0; }
@@ -984,16 +993,16 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
               يظهر هذا الاختيار في وضع البنك الكامل فقط. عند الإيقاف تستخدم القيم أدناه، وعند التفعيل يختار المشارك المؤقت والفاصل قبل اختبار كل محاضرة.
             </small>
           </div>
-          <div class="switch-row">
-            <div>
-              <span>إظهار تصنيف السؤال للمشارك</span>
-              <small style="display:block; color:var(--hint); font-size:.75rem;">
-                يضيف اسم الوسم قبل نص السؤال، مثل [med66]، ولا يغيّر عدد الأسئلة أو ترتيبها.
-              </small>
-            </div>
-            <input type="checkbox" id="cqShowQuestionCategory" />
-          </div>
           <input type="checkbox" id="cqParticipantConfiguresTiming" />
+        </div>
+        <div class="switch-row">
+          <div>
+            <span>إظهار تصنيف السؤال للمشارك</span>
+            <small style="display:block; color:var(--hint); font-size:.75rem;">
+              يضيف اسم الوسم قبل نص السؤال، مثل [med66]، ولا يغيّر عدد الأسئلة أو ترتيبها.
+            </small>
+          </div>
+          <input type="checkbox" id="cqShowQuestionCategory" />
         </div>
         <div id="cqParticipantAvailability" class="card" style="display:none; padding:10px; margin:10px 0;">
           <strong>العناوين والوسوم المتاحة للمشاركين</strong>
@@ -4228,27 +4237,43 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         list.innerHTML = `<div style="color:var(--hint); font-size:.78rem;">حدد أسئلة من البنك لعرض عناوينها ووسومها هنا.</div>`;
         return;
       }
-      const availabilityControl = (ids, label) => {
+      const availabilityControl = (ids, label, className = "") => {
         const activeCount = ids.filter(id => participantQuestionIds.has(id)).length;
         const checked = activeCount === ids.length;
         return `
-          <label>
+          <label class="${className}">
             <input type="checkbox" ${checked ? "checked" : ""}
               onchange="toggleCollectiveAvailabilityGroup(${JSON.stringify(ids)}, this.checked)" />
             ${escHtml(label)} <small>${activeCount}/${ids.length}</small>
           </label>`;
       };
-      list.innerHTML = [...sections.entries()].map(([id, section]) => `
+      list.innerHTML = [...sections.entries()].map(([id, section]) => {
+        const availableCount = section.ids.filter(questionId => participantQuestionIds.has(questionId)).length;
+        return `
         <div class="cq-availability-section">
-          <div class="cq-availability-title">
-            ${availabilityControl(section.ids, section.title)}
-          </div>
-          <div class="cq-availability-tags">
-            ${[...section.categories.entries()].map(([category, ids]) =>
-              availabilityControl(ids, category || "بدون وسم")
-            ).join("")}
-          </div>
-        </div>`).join("");
+          <details>
+            <summary>
+              <strong>${escHtml(section.title || "بدون عنوان")}</strong>
+              <small>${availableCount}/${section.ids.length} • ${section.categories.size} وسم</small>
+            </summary>
+            <div class="cq-availability-controls">
+              <div class="cq-availability-title">
+                ${availabilityControl(section.ids, "إتاحة كل أسئلة العنوان", "cq-availability-section-toggle")}
+              </div>
+              <div class="cq-availability-tags">
+                <details>
+                  <summary>عرض الوسوم وتعديلها (${section.categories.size})</summary>
+                  <div class="cq-availability-tag-list">
+                    ${[...section.categories.entries()].map(([category, ids]) =>
+                      availabilityControl(ids, category || "بدون وسم")
+                    ).join("")}
+                  </div>
+                </details>
+              </div>
+            </div>
+          </details>
+        </div>`;
+      }).join("");
     }
 
     function renderCollectiveQuestionOptions() {
