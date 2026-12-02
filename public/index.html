@@ -647,6 +647,103 @@ input:focus, select:focus, textarea:focus {
   *, *::before, *::after { scroll-behavior: auto !important; }
   .btn { transition: none; }
 }
+.swipe-confirm-modal { align-items: center; padding: 18px; }
+.swipe-confirm-content {
+  width: min(100%, 440px);
+  padding: 24px 20px 20px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 26px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.swipe-confirm-content::before { display: none; }
+.swipe-confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(154, 186, 255, .16);
+  border-radius: 15px;
+  background: rgba(117, 160, 255, .1);
+  color: var(--accent);
+}
+.swipe-confirm-content[data-danger] .swipe-confirm-icon {
+  border-color: rgba(255, 69, 58, .18);
+  background: rgba(255, 69, 58, .1);
+  color: #ff746d;
+}
+.swipe-confirm-content h3 { margin: 0 0 7px; font-size: 1.05rem; }
+.swipe-confirm-message { margin: 0 0 18px; color: var(--hint); font-size: .85rem; line-height: 1.65; }
+.swipe-confirm-track {
+  position: relative;
+  height: 58px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .055);
+  direction: rtl;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.swipe-confirm-fill {
+  position: absolute;
+  inset: 4px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(117, 160, 255, .08), rgba(117, 160, 255, .24));
+  transform: scaleX(var(--swipe-progress, 0));
+  transform-origin: right;
+  transition: transform .32s cubic-bezier(.2,.8,.2,1);
+  pointer-events: none;
+}
+.swipe-confirm-content[data-danger] .swipe-confirm-fill {
+  background: linear-gradient(90deg, rgba(255, 69, 58, .08), rgba(255, 69, 58, .24));
+}
+.swipe-confirm-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #c4c5cc;
+  font-size: .78rem;
+  font-weight: 650;
+  pointer-events: none;
+  transition: opacity .16s;
+}
+.swipe-confirm-track[data-dragging] .swipe-confirm-label { opacity: .35; }
+.swipe-confirm-handle {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid rgba(208, 223, 255, .25);
+  border-radius: 50%;
+  background: linear-gradient(145deg, #b6ceff, #819fe4);
+  color: #111827;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .48);
+  transform: translateX(calc(0px - var(--swipe-offset, 0px)));
+  transition: transform .36s cubic-bezier(.2,.9,.34,1.12), box-shadow .18s;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.swipe-confirm-content[data-danger] .swipe-confirm-handle {
+  border-color: rgba(255, 190, 188, .26);
+  background: linear-gradient(145deg, #ffaaa5, #e66c68);
+  color: #321412;
+}
+.swipe-confirm-handle:active { cursor: grabbing; }
+.swipe-confirm-handle .ico { transform: rotate(180deg); }
+.swipe-confirm-track[data-dragging] .swipe-confirm-handle { transition: none; }
+.swipe-confirm-track[data-complete] .swipe-confirm-label { color: var(--text); }
+.swipe-confirm-cancel { width: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .swipe-confirm-fill, .swipe-confirm-label, .swipe-confirm-handle { transition: none; }
+}
   </style>
 </head>
 <body>
@@ -1680,6 +1777,27 @@ input:focus, select:focus, textarea:focus {
     </div>
   </div>
 
+  <div id="swipeConfirmModal" class="modal swipe-confirm-modal">
+    <div class="modal-content swipe-confirm-content" role="dialog" aria-modal="true"
+      aria-labelledby="swipeConfirmTitle" aria-describedby="swipeConfirmMessage">
+      <div class="swipe-confirm-icon" aria-hidden="true">
+        <svg class="ico ico-lg"><use href="#i-shield"/></svg>
+      </div>
+      <h3 id="swipeConfirmTitle">تأكيد العملية</h3>
+      <p class="swipe-confirm-message" id="swipeConfirmMessage"></p>
+      <div class="swipe-confirm-track" id="swipeConfirmTrack">
+        <div class="swipe-confirm-fill" aria-hidden="true"></div>
+        <span class="swipe-confirm-label" id="swipeConfirmLabel">اسحب للنهاية للتأكيد</span>
+        <button type="button" class="swipe-confirm-handle" id="swipeConfirmHandle"
+          role="slider" aria-orientation="horizontal" aria-label="اسحب للتأكيد"
+          aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="لم يتم التأكيد">
+          <svg class="ico"><use href="#i-move"/></svg>
+        </button>
+      </div>
+      <button type="button" class="btn btn-outline swipe-confirm-cancel" id="swipeConfirmCancel">إلغاء</button>
+    </div>
+  </div>
+
   <script>
     const tg = window.Telegram ? window.Telegram.WebApp : null;
     if (tg) {
@@ -1693,6 +1811,12 @@ input:focus, select:focus, textarea:focus {
     const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
 
     let currentActor = null;
+    let swipeConfirmResolver = null;
+    let swipeConfirmReturnFocus = null;
+    let swipeConfirmPointerId = null;
+    let swipeConfirmStartX = 0;
+    let swipeConfirmStartOffset = 0;
+    let swipeConfirmFinishTimer = null;
     let banksCache = [];
     let communitiesCache = [];
     let editingCommunityId = null;
@@ -1706,6 +1830,7 @@ input:focus, select:focus, textarea:focus {
     let collectiveQuestionsSW = null;
     let collectiveQuestionsLoadedBankId = null;
     let collectiveQuestionLoadToken = 0;
+    let collectiveQuizOriginalActive = null;
     let activeQuestionOrderDrag = null;
     let displayedQuestionsCache = [];
     let questionOrderMode = false;
@@ -2431,6 +2556,133 @@ input:focus, select:focus, textarea:focus {
     function openModal(id) { document.getElementById(id).classList.add("open"); }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
+    function setSwipeConfirmOffset(offset) {
+      const track = document.getElementById("swipeConfirmTrack");
+      const handle = document.getElementById("swipeConfirmHandle");
+      const maxOffset = Math.max(0, track.clientWidth - handle.offsetWidth - 10);
+      const nextOffset = Math.max(0, Math.min(maxOffset, offset));
+      const progress = maxOffset ? nextOffset / maxOffset : 0;
+      track.style.setProperty("--swipe-offset", `${nextOffset}px`);
+      track.style.setProperty("--swipe-progress", progress.toFixed(3));
+      handle.setAttribute("aria-valuenow", String(Math.round(progress * 100)));
+      handle.setAttribute("aria-valuetext", progress >= 1 ? "جاهز للتأكيد" : `تم السحب ${Math.round(progress * 100)} بالمئة`);
+      return { offset: nextOffset, maxOffset };
+    }
+
+    function finishSwipeConfirmation(confirmed) {
+      if (!swipeConfirmResolver) return;
+      clearTimeout(swipeConfirmFinishTimer);
+      swipeConfirmFinishTimer = null;
+      const resolve = swipeConfirmResolver;
+      const returnFocus = swipeConfirmReturnFocus;
+      swipeConfirmResolver = null;
+      swipeConfirmReturnFocus = null;
+      swipeConfirmPointerId = null;
+      closeModal("swipeConfirmModal");
+      const track = document.getElementById("swipeConfirmTrack");
+      track.removeAttribute("data-dragging");
+      track.removeAttribute("data-complete");
+      setSwipeConfirmOffset(0);
+      resolve(confirmed);
+      queueMicrotask(() => {
+        if (returnFocus && returnFocus.isConnected && !returnFocus.disabled) {
+          returnFocus.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    function completeSwipeConfirmation() {
+      const track = document.getElementById("swipeConfirmTrack");
+      setSwipeConfirmOffset(Number.POSITIVE_INFINITY);
+      track.removeAttribute("data-dragging");
+      track.setAttribute("data-complete", "");
+      document.getElementById("swipeConfirmLabel").textContent = "تم التأكيد";
+      document.getElementById("swipeConfirmHandle").setAttribute("aria-valuetext", "تم التأكيد");
+      clearTimeout(swipeConfirmFinishTimer);
+      swipeConfirmFinishTimer = setTimeout(() => finishSwipeConfirmation(true), 180);
+    }
+
+    function requestSwipeConfirmation({ title, message, actionLabel, danger = false }) {
+      if (swipeConfirmResolver) return Promise.resolve(false);
+      const content = document.querySelector("#swipeConfirmModal .swipe-confirm-content");
+      const track = document.getElementById("swipeConfirmTrack");
+      const handle = document.getElementById("swipeConfirmHandle");
+      document.getElementById("swipeConfirmTitle").textContent = title;
+      document.getElementById("swipeConfirmMessage").textContent = message;
+      document.getElementById("swipeConfirmLabel").textContent = "اسحب للنهاية للتأكيد";
+      handle.setAttribute("aria-label", `اسحب لتأكيد: ${actionLabel}`);
+      content.toggleAttribute("data-danger", danger);
+      track.removeAttribute("data-dragging");
+      track.removeAttribute("data-complete");
+      setSwipeConfirmOffset(0);
+      swipeConfirmReturnFocus = document.activeElement;
+      openModal("swipeConfirmModal");
+      return new Promise(resolve => {
+        swipeConfirmResolver = resolve;
+        requestAnimationFrame(() => {
+          if (swipeConfirmResolver === resolve) handle.focus({ preventScroll: true });
+        });
+      });
+    }
+
+    const swipeConfirmTrack = document.getElementById("swipeConfirmTrack");
+    const swipeConfirmHandle = document.getElementById("swipeConfirmHandle");
+    swipeConfirmHandle.addEventListener("pointerdown", event => {
+      if (!swipeConfirmResolver || !event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
+      event.preventDefault();
+      swipeConfirmPointerId = event.pointerId;
+      swipeConfirmStartX = event.clientX;
+      swipeConfirmStartOffset = Number.parseFloat(swipeConfirmTrack.style.getPropertyValue("--swipe-offset")) || 0;
+      swipeConfirmTrack.setAttribute("data-dragging", "");
+      swipeConfirmHandle.setPointerCapture(event.pointerId);
+    });
+    swipeConfirmHandle.addEventListener("pointermove", event => {
+      if (event.pointerId !== swipeConfirmPointerId) return;
+      setSwipeConfirmOffset(swipeConfirmStartOffset + swipeConfirmStartX - event.clientX);
+    });
+    function endSwipeConfirmDrag(event, released) {
+      if (event.pointerId !== swipeConfirmPointerId) return;
+      if (released) setSwipeConfirmOffset(swipeConfirmStartOffset + swipeConfirmStartX - event.clientX);
+      const { offset, maxOffset } = setSwipeConfirmOffset(
+        Number.parseFloat(swipeConfirmTrack.style.getPropertyValue("--swipe-offset")) || 0
+      );
+      swipeConfirmPointerId = null;
+      swipeConfirmTrack.removeAttribute("data-dragging");
+      if (released && offset >= maxOffset * .88) completeSwipeConfirmation();
+      else setSwipeConfirmOffset(0);
+    }
+    swipeConfirmHandle.addEventListener("pointerup", event => endSwipeConfirmDrag(event, true));
+    swipeConfirmHandle.addEventListener("pointercancel", event => endSwipeConfirmDrag(event, false));
+    swipeConfirmHandle.addEventListener("keydown", event => {
+      if (!swipeConfirmResolver) return;
+      const currentOffset = Number.parseFloat(swipeConfirmTrack.style.getPropertyValue("--swipe-offset")) || 0;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const direction = event.key === "ArrowLeft" ? 1 : -1;
+        const { offset, maxOffset } = setSwipeConfirmOffset(currentOffset + direction * maxOffsetStep());
+        if (offset >= maxOffset) completeSwipeConfirmation();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        setSwipeConfirmOffset(0);
+      } else if (event.key === "End" || event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        completeSwipeConfirmation();
+      }
+    });
+    function maxOffsetStep() {
+      return Math.max(1, (swipeConfirmTrack.clientWidth - swipeConfirmHandle.offsetWidth - 10) / 10);
+    }
+    document.getElementById("swipeConfirmCancel").addEventListener("click", () => finishSwipeConfirmation(false));
+    document.getElementById("swipeConfirmModal").addEventListener("click", event => {
+      if (event.target.id === "swipeConfirmModal") finishSwipeConfirmation(false);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && swipeConfirmResolver) {
+        event.preventDefault();
+        finishSwipeConfirmation(false);
+      }
+    });
+
     async function loadBanks() {
       banksCache = await api("/api/banks");
       const list = document.getElementById("banksList");
@@ -2525,7 +2777,13 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function deleteBank(id) {
-      if (!confirm("هل أنت متأكد من حذف هذا البنك بالكامل؟ (يمكن استعادته من سجل النشاط)")) return;
+      const confirmed = await requestSwipeConfirmation({
+        title: "تأكيد حذف البنك",
+        message: "سيتم حذف البنك بالكامل. يمكنك استعادته من سجل النشاط بعد الحذف.",
+        actionLabel: "حذف البنك",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/banks/${id}`, { method: "DELETE" });
         await loadBanks();
@@ -3101,7 +3359,13 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function deleteQuestion(qId) {
-      if (!confirm("هل تريد حذف هذا العنصر نهائياً؟")) return;
+      const confirmed = await requestSwipeConfirmation({
+        title: "تأكيد حذف العنصر",
+        message: "سيتم حذف هذا السؤال أو العنوان نهائيًا من بنك الأسئلة.",
+        actionLabel: "حذف العنصر",
+        danger: true,
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/questions/${qId}`, { method: "DELETE" });
         await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
@@ -4028,28 +4292,38 @@ input:focus, select:focus, textarea:focus {
       if (currentActor.role !== "owner" && !currentActor.can_publish) {
         return showToast("لا تملك صلاحية نشر الاختبارات. اطلب من المالك تفعيلها لحسابك.");
       }
-      const bankId = parseInt(document.getElementById("pubBankSelect").value);
-      if (!bankId) return showToast("يرجى اختيار بنك أسئلة.");
-
-      let qIds = [];
-      if (document.getElementById("enableSelectiveMode").checked) {
-        qIds = publishQuestionsCache.filter(q => pubSelectedIdsSet.has(q.id)).map(q => q.id);
-      } else {
-        if (!publishQuestionsCache.length) {
-          publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
-        }
-        qIds = publishQuestionsCache.map(q => q.id);
-      }
-      if (!qIds.length) return showToast("لا توجد أسئلة محددة للإرسال.");
-
-      const target_type = document.getElementById("pubTargetType").value;
-      const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("pubSavedCommSelect").value) : null;
-      const limit_count = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value) : null;
-      const open_period = document.getElementById("enableTimer").checked ? parseInt(document.getElementById("pubTimer").value) : null;
-
       const btn = document.getElementById("startPublishBtn");
+      if (btn.disabled) return;
       btn.disabled = true;
       try {
+        const bankId = parseInt(document.getElementById("pubBankSelect").value);
+        if (!bankId) return showToast("يرجى اختيار بنك أسئلة.");
+
+        let qIds = [];
+        if (document.getElementById("enableSelectiveMode").checked) {
+          qIds = publishQuestionsCache.filter(q => pubSelectedIdsSet.has(q.id)).map(q => q.id);
+        } else {
+          if (!publishQuestionsCache.length) {
+            publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
+          }
+          qIds = publishQuestionsCache.map(q => q.id);
+        }
+        if (!qIds.length) return showToast("لا توجد أسئلة محددة للإرسال.");
+
+        const target_type = document.getElementById("pubTargetType").value;
+        const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("pubSavedCommSelect").value) : null;
+        const limit_count = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value) : null;
+        const open_period = document.getElementById("enableTimer").checked ? parseInt(document.getElementById("pubTimer").value) : null;
+        const targetLabel = target_type === "saved_comm"
+          ? document.getElementById("pubSavedCommSelect").selectedOptions[0]?.textContent.trim()
+          : "المحادثة الخاصة مع البوت";
+        const confirmed = await requestSwipeConfirmation({
+          title: "تأكيد نشر الاختبار",
+          message: `سيبدأ إرسال ${qIds.length} سؤالًا إلى «${targetLabel || "الوجهة المحددة"}». اسحب للتأكيد.`,
+          actionLabel: "نشر الاختبار",
+        });
+        if (!confirmed) return;
+
         const res = await api("/api/publish_batch", {
           method: "POST",
           body: JSON.stringify({
@@ -4548,6 +4822,7 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("cqShowInStartRow").style.display = "none";
       document.getElementById("cqShowQuestionCategory").checked = false;
       document.getElementById("cqIsActive").checked = true;
+      collectiveQuizOriginalActive = null;
       document.getElementById("collectiveQuizFormTitle").innerHTML =
         `<svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي`;
       document.getElementById("cqSaveBtn").textContent = "إنشاء الاختبار والرابط";
@@ -4576,6 +4851,15 @@ input:focus, select:focus, textarea:focus {
       const btn = document.getElementById("cqSaveBtn");
       btn.disabled = true;
       try {
+        const isActive = document.getElementById("cqIsActive").checked;
+        if (isActive && (!editId || !collectiveQuizOriginalActive)) {
+          const confirmed = await requestSwipeConfirmation({
+            title: "تأكيد تفعيل الاختبار الجماعي",
+            message: `سيتم إنشاء رابط «${title}» نشطًا لاستقبال المشاركين.`,
+            actionLabel: "تفعيل الاختبار",
+          });
+          if (!confirmed) return;
+        }
         const payload = {
           title,
           bank_id: bankId,
@@ -4737,6 +5021,7 @@ input:focus, select:focus, textarea:focus {
         document.getElementById("cqShowInStartRow").style.display =
           quiz.participant_selects_topics ? "flex" : "none";
         document.getElementById("cqIsActive").checked = quiz.is_active;
+        collectiveQuizOriginalActive = Boolean(quiz.is_active);
         document.getElementById("collectiveQuizFormTitle").innerHTML =
           `<svg class="ico"><use href="#i-edit"/></svg> تعديل الاختبار الجماعي`;
         document.getElementById("cqSaveBtn").textContent = "حفظ تعديلات الاختبار";
@@ -4747,6 +5032,14 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function toggleCollectiveQuiz(quizId, isActive) {
+      if (isActive) {
+        const confirmed = await requestSwipeConfirmation({
+          title: "تأكيد تفعيل الاختبار الجماعي",
+          message: "سيصبح رابط الاختبار نشطًا وسيتمكن المشاركون من بدء محاولاتهم.",
+          actionLabel: "تفعيل الاختبار",
+        });
+        if (!confirmed) return;
+      }
       try {
         await api(`/api/collective_quizzes/${quizId}/status`, {
           method: "PATCH",
