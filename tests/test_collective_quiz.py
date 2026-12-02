@@ -14,9 +14,11 @@ from api.index import (
     _collective_quiz_completion,
     _collective_tag_keyboard,
     _collective_title_keyboard,
-    _expire_collective_written_question,
     _format_written_question,
+    _get_expired_collective_quiz_questions,
     _prepare_collective_attempt_questions,
+    _process_expired_collective_quiz_questions,
+    _save_collective_quiz_poll,
     _send_collective_quiz_question,
     _split_telegram_message,
     _stop_latest_collective_quiz_attempt,
@@ -37,6 +39,7 @@ class _Cursor:
         return False
 
     def execute(self, query, params=None):
+        self.query = query
         self.params = params
 
     def fetchall(self):
@@ -133,25 +136,46 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertIn("WHERE id = %s AND current_position = %s", cursor.queries[0][0])
         self.assertEqual(cursor.queries[0][1], (11, 0))
 
-    def test_collective_timeout_retries_transient_advance_error(self):
+    def test_timeout_worker_advances_each_persistently_expired_question(self):
         with (
-            patch("api.index.asyncio.sleep", new_callable=AsyncMock) as sleep,
-            patch("api.index.logger.exception"),
             patch(
                 "api.index._handle_collective_quiz_poll",
                 new_callable=AsyncMock,
-                side_effect=[RuntimeError("temporary database error"), True],
             ) as advance,
         ):
-            asyncio.run(_expire_collective_written_question(None, 11, 0, "poll-id", 60))
+            count = asyncio.run(_process_expired_collective_quiz_questions(
+                "bot",
+                [(11, 0, "poll-1"), (12, 3, "poll-2")],
+            ))
 
-        self.assertEqual(sleep.await_args_list[0].args, (62,))
-        self.assertEqual(sleep.await_args_list[1].args, (1,))
+        self.assertEqual(count, 2)
         self.assertEqual(advance.await_count, 2)
-        self.assertEqual(advance.await_args.kwargs, {
+        self.assertEqual(advance.await_args_list[0].args, ("bot", "poll-1", None))
+        self.assertEqual(advance.await_args_list[0].kwargs, {
             "attempt_id": 11,
             "expected_position": 0,
         })
+        self.assertEqual(advance.await_args_list[1].kwargs, {
+            "attempt_id": 12,
+            "expected_position": 3,
+        })
+
+    def test_timeout_query_reads_only_due_active_polls(self):
+        cursor = _Cursor([(11, 2, "poll-id")])
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            result = _get_expired_collective_quiz_questions()
+
+        self.assertEqual(result, [(11, 2, "poll-id")])
+        self.assertIn("current_question_expires_at <= NOW()", cursor.query)
+        self.assertEqual(cursor.params, (25,))
+
+    def test_saving_poll_persists_deadline_in_database(self):
+        cursor = _ScriptedCursor([])
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            _save_collective_quiz_poll(11, 2, "poll-id", 123, 60)
+
+        self.assertIn("current_question_expires_at = CASE", cursor.queries[0][0])
+        self.assertEqual(cursor.queries[0][1], ("poll-id", 123, 60, 63, 11, 2))
 
     def test_written_questions_get_self_assessment_options(self):
         rows = [
@@ -418,21 +442,18 @@ class CollectiveQuizTests(unittest.TestCase):
             "",
             "classic",
         )
-        with (
-            patch(
-                "api.index.run_in_threadpool",
-                new_callable=AsyncMock,
-                side_effect=[question_row, None],
-            ),
-            patch("api.index._schedule_collective_written_question_timeout") as schedule_timeout,
-        ):
+        with patch(
+            "api.index.run_in_threadpool",
+            new_callable=AsyncMock,
+            side_effect=[question_row, None],
+        ) as threadpool:
             asyncio.run(_send_collective_quiz_question(bot, 1, 6))
 
         bot.send_message.assert_awaited_once_with(chat_id=42, text=question)
         poll_question = bot.send_poll.await_args.kwargs["question"]
         self.assertLessEqual(len(poll_question), 300)
         self.assertIn("Question 7", poll_question)
-        schedule_timeout.assert_called_once_with(bot, 1, 6, "poll-1", 60)
+        self.assertEqual(threadpool.await_args_list[1].args[1:], (1, 6, "poll-1", 123, 60))
 
     def test_long_mcq_options_are_shown_in_message_with_short_poll_choices(self):
         long_option = "A complete answer option that exceeds Telegram's poll limit. " * 3

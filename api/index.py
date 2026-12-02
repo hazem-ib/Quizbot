@@ -77,7 +77,7 @@ TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
 TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
 PDF_WEB_IMPORT_ENABLED = False
 logger = logging.getLogger(__name__)
-_collective_quiz_timer_tasks = set()
+_collective_quiz_timeout_worker_task: Optional[asyncio.Task] = None
 
 app = FastAPI(title="Quiz Management & Governance System")
 _APP_STARTED_AT = time.monotonic()
@@ -578,6 +578,17 @@ def init_db():
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delay_sec REAL NOT NULL DEFAULT 0")
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS section_id BIGINT NOT NULL DEFAULT 0")
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS section_title TEXT NOT NULL DEFAULT ''")
+                c.execute(
+                    """ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS
+                       current_question_expires_at TIMESTAMP WITH TIME ZONE"""
+                )
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET current_question_expires_at = NOW()
+                       WHERE status = 'started' AND question_timer > 0
+                         AND current_poll_id IS NOT NULL
+                         AND current_question_expires_at IS NULL"""
+                )
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS collective_quiz_attempt_questions (
                         attempt_id BIGINT NOT NULL REFERENCES collective_quiz_attempts(id) ON DELETE CASCADE,
@@ -615,17 +626,44 @@ def init_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_quiz ON collective_quiz_attempts(quiz_id, status)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_user ON collective_quiz_attempts(quiz_id, telegram_user_id, started_at DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_poll ON collective_quiz_attempts(current_poll_id) WHERE current_poll_id IS NOT NULL")
+                c.execute(
+                    """CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_expiry
+                       ON collective_quiz_attempts(current_question_expires_at)
+                       WHERE current_question_expires_at IS NOT NULL"""
+                )
             conn.commit()
         _db_initialized = True
 
 
 @app.on_event("startup")
-def on_startup():
+async def on_startup():
+    global _collective_quiz_timeout_worker_task
     try:
         init_db()
         cleanup_old_logs()
     except Exception:
         logger.exception("Application startup initialization failed")
+    if BOT_TOKEN and (
+        _collective_quiz_timeout_worker_task is None
+        or _collective_quiz_timeout_worker_task.done()
+    ):
+        _collective_quiz_timeout_worker_task = asyncio.create_task(
+            _collective_quiz_timeout_worker()
+        )
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    global _collective_quiz_timeout_worker_task
+    task = _collective_quiz_timeout_worker_task
+    _collective_quiz_timeout_worker_task = None
+    if not task:
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 def cleanup_old_logs(force: bool = False):
@@ -2230,6 +2268,7 @@ def _advance_collective_quiz_attempt(
                        current_position = %s,
                        current_poll_id = NULL,
                        current_message_id = NULL,
+                       current_question_expires_at = NULL,
                        status = %s,
                        completed_at = CASE WHEN %s THEN NOW() ELSE completed_at END
                    WHERE id = %s""",
@@ -2255,7 +2294,8 @@ def _mark_collective_quiz_attempt_failed(attempt_id: int):
         with conn.cursor() as c:
             c.execute(
                 """UPDATE collective_quiz_attempts
-                   SET status = 'failed', current_poll_id = NULL, current_message_id = NULL
+                   SET status = 'failed', current_poll_id = NULL, current_message_id = NULL,
+                       current_question_expires_at = NULL
                    WHERE id = %s AND status = 'started'""",
                 (attempt_id,),
             )
@@ -2278,7 +2318,8 @@ def _stop_latest_collective_quiz_attempt(user_id: int) -> Optional[Dict[str, Any
                 return None
             c.execute(
                 """UPDATE collective_quiz_attempts
-                   SET status = 'stopped', current_poll_id = NULL, current_message_id = NULL
+                   SET status = 'stopped', current_poll_id = NULL, current_message_id = NULL,
+                       current_question_expires_at = NULL
                    WHERE id = %s AND status = 'started'""",
                 (attempt[0],),
             )
@@ -2324,14 +2365,24 @@ def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Op
             return c.fetchone()
 
 
-def _save_collective_quiz_poll(attempt_id: int, position: int, poll_id: str, message_id: int):
+def _save_collective_quiz_poll(
+    attempt_id: int,
+    position: int,
+    poll_id: str,
+    message_id: int,
+    question_timer: int,
+):
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE collective_quiz_attempts
-                   SET current_poll_id = %s, current_message_id = %s
+                   SET current_poll_id = %s, current_message_id = %s,
+                       current_question_expires_at = CASE
+                           WHEN %s > 0 THEN NOW() + (%s * INTERVAL '1 second')
+                           ELSE NULL
+                       END
                    WHERE id = %s AND status = 'started' AND current_position = %s""",
-                (poll_id, message_id, attempt_id, position),
+                (poll_id, message_id, question_timer, question_timer + 3, attempt_id, position),
             )
         conn.commit()
 
@@ -2600,15 +2651,8 @@ async def _send_collective_quiz_question(
             position,
             poll_message.poll.id,
             poll_message.message_id,
+            timer or 0,
         )
-        if timer:
-            _schedule_collective_written_question_timeout(
-                bot,
-                attempt_id,
-                position,
-                str(poll_message.poll.id),
-                timer,
-            )
         if q_type == "written" and long_answer_message:
             await _telegram_call_with_retry(
                 bot.send_message,
@@ -2726,41 +2770,61 @@ def _split_telegram_message(text: str, max_length: int = 3900) -> List[str]:
     return chunks
 
 
-async def _expire_collective_written_question(bot, attempt_id: int, position: int, poll_id: str, timer: int):
-    await asyncio.sleep(timer + 2)
-    for attempt in range(3):
+def _get_expired_collective_quiz_questions(limit: int = 25) -> List[tuple]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT id, current_position, current_poll_id
+                   FROM collective_quiz_attempts
+                   WHERE status = 'started' AND current_poll_id IS NOT NULL
+                     AND current_question_expires_at <= NOW()
+                   ORDER BY current_question_expires_at, id
+                   LIMIT %s""",
+                (limit,),
+            )
+            return c.fetchall()
+
+
+async def _process_expired_collective_quiz_questions(
+    bot,
+    expired: Optional[List[tuple]] = None,
+) -> int:
+    if expired is None:
+        expired = await run_in_threadpool(_get_expired_collective_quiz_questions)
+    for attempt_id, position, poll_id in expired:
         try:
             await _handle_collective_quiz_poll(
                 bot,
-                poll_id,
+                str(poll_id),
                 None,
                 attempt_id=attempt_id,
                 expected_position=position,
             )
-            return
         except Exception:
             logger.exception(
-                "Failed to expire collective question %s for attempt %s (retry %s/3)",
+                "Failed to advance expired collective quiz question %s for attempt %s",
                 position,
                 attempt_id,
-                attempt + 1,
             )
-            if attempt < 2:
-                await asyncio.sleep(attempt + 1)
+    return len(expired)
 
 
-def _schedule_collective_written_question_timeout(
-    bot,
-    attempt_id: int,
-    position: int,
-    poll_id: str,
-    timer: int,
-):
-    task = asyncio.create_task(
-        _expire_collective_written_question(bot, attempt_id, position, poll_id, timer)
-    )
-    _collective_quiz_timer_tasks.add(task)
-    task.add_done_callback(_collective_quiz_timer_tasks.discard)
+async def _collective_quiz_timeout_worker():
+    while True:
+        try:
+            expired = await run_in_threadpool(_get_expired_collective_quiz_questions)
+            if expired:
+                bot_app = build_bot_app()
+                async with bot_app:
+                    await _process_expired_collective_quiz_questions(
+                        bot_app.bot,
+                        expired,
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Collective quiz timeout worker iteration failed")
+        await asyncio.sleep(2)
 
 
 async def _answer_written_callback(query, context, answer: str):
