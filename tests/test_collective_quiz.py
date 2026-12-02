@@ -219,8 +219,8 @@ class CollectiveQuizTests(unittest.TestCase):
 
     def test_collective_attempt_questions_are_inserted_in_one_batch(self):
         cursor = _ScriptedCursor(
-            [(4, "Revision", 60, 0, False, False, True, "classic", False, False), None, (50,)],
-            [("Question", ["A", "B"], 1, "", "mcq", "")],
+            [(4, "Revision", 60, 0, False, False, True, "classic", False, False, False), None, (50,)],
+            [("Question", ["A", "B"], 1, "", "mcq", "", "")],
         )
         user = SimpleNamespace(id=42, first_name="Test", last_name="", username="tester")
         with (
@@ -237,14 +237,14 @@ class CollectiveQuizTests(unittest.TestCase):
         class SetupCursor(_ScriptedCursor):
             def __init__(self):
                 super().__init__([
-                    (4, "Revision", 60, 0, False, False, True, "classic", True, True),
+                    (4, "Revision", 60, 0, False, False, True, "classic", True, True, True),
                     None,
                     (10, ["med66"], 30, 2.0, "Lecture 1"),
                     (50,),
                 ])
                 self.all_rows = [
                     [("med66",), ("med67",)],
-                    [("Selected question", ["A", "B"], 1, "", "mcq", "")],
+                    [("Selected question", ["A", "B"], 1, "", "mcq", "", "med66")],
                 ]
 
             def fetchall(self):
@@ -266,7 +266,7 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertIn("section_id, section_title", cursor.queries[6][0])
         self.assertEqual(cursor.queries[6][1][4], "Revision — Lecture 1")
         self.assertEqual(cursor.queries[6][1][6:9], (30, 2.0, 10))
-        self.assertEqual(execute_values_mock.call_args.args[2][0][2], "Selected question")
+        self.assertEqual(execute_values_mock.call_args.args[2][0][2], "[med66] Selected question")
 
     def test_stop_marks_latest_active_attempt_stopped(self):
         cursor = _ScriptedCursor([(11, "Revision", 123, None)])

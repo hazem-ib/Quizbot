@@ -818,6 +818,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <span>إظهار عناوين الأقسام ضمن النشر</span>
           <input type="checkbox" id="pubSendTitles" />
         </div>
+        <div class="switch-row">
+          <div>
+            <span>إظهار عدد الأسئلة تحت كل عنوان</span>
+            <small style="display:block; color:var(--hint); font-size:.75rem;">
+              يرسل عنوان كل قسم وعدد الأسئلة تحته قبل أسئلته، ويُظهر العناوين تلقائياً.
+            </small>
+          </div>
+          <input type="checkbox" id="pubShowSectionCounts" />
+        </div>
+        <div class="switch-row">
+          <span>إظهار تصنيف السؤال مع نصه</span>
+          <input type="checkbox" id="pubShowQuestionCategory" />
+        </div>
 
         <div class="switch-row">
           <span>اختيار الأسئلة المراد نشرها</span>
@@ -926,10 +939,21 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
     <div id="tab-collective-quizzes" class="tab">
       <div class="card">
+        <h3>إعدادات عامة للاختبارات الجماعية</h3>
+        <div class="switch-row">
+          <div>
+            <span>عرض قائمة الاختبارات للمشاركين عند إرسال /start</span>
+            <small style="display:block; color:var(--hint); font-size:.75rem;">
+              عند التفعيل، تظهر للمشاركين أزرار الاختبارات الجماعية الكاملة المفعّلة، والتي سمحت بعرضها في إعدادات كل اختبار.
+            </small>
+          </div>
+          <input type="checkbox" id="cqShowStartCatalog" onchange="saveCollectiveQuizSettings()" />
+        </div>
+      </div>
+      <div class="card">
         <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي</h3>
         <div class="hint-box">
-          أنشئ رابطاً خاصاً بالاختبار وشاركه؛ يبدأ كل مشارك المحاولة في محادثته الخاصة مع البوت. يظهر السؤال التالي بعد الإجابة. أرسل /stop لإنهاء الاختبار، ولن تصلك أسئلة أخرى.
-          بدون مؤقت، يظل السؤال مفتوحاً حتى الإجابة أو إرسال /stop.
+          الاختبار الجماعي يجعل لكل مشارك محاولة خاصة بالبنك الذي اخترته. اختر طريقة إتاحة الأسئلة ثم شارك الرابط. عند انتهاء وقت السؤال غير المجاب ينتقل الاختبار تلقائياً، ويمكن للمشارك إرسال /skip لتخطيه أو /stop لإنهاء المحاولة.
         </div>
         <input type="hidden" id="cqEditId" />
         <label>عنوان الاختبار:</label>
@@ -942,14 +966,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <option value="participant">بنك كامل — المشارك يختار المحاضرة والوسوم</option>
         </select>
         <small style="display:block; color:var(--hint); margin-top:-6px;">
-          في وضع البنك الكامل يختار المشارك عنواناً ثم يفعّل الوسوم التي يريدها. الأسئلة التي تختارها هنا فقط هي المتاحة له؛ يمكنك إخفاء عنوان أو وسم أو سؤال منفرد.
+          «اختيار الأسئلة يدوياً»: تبدأ المحاولة بكل سؤال تحدده هنا. «بنك كامل»: يختار المشارك بنفسه عنوان المحاضرة والوسوم، ثم يبدأ اختباراً منفصلاً لكل عنوان. فقط الأسئلة المختارة والمتاحة تظهر له.
         </small>
+        <div class="switch-row" id="cqShowInStartRow" style="display:none;">
+          <div>
+            <span>إظهار هذا الاختبار في قائمة /start</span>
+            <small style="display:block; color:var(--hint); font-size:.75rem;">
+              يظهر زر باسم الاختبار لكل شخص يرسل /start، بشرط تفعيل القائمة العامة وأن يكون الرابط نشطاً.
+            </small>
+          </div>
+          <input type="checkbox" id="cqShowInStart" checked />
+        </div>
         <div class="switch-row" id="cqParticipantTimingRow" style="display:none; margin-top:10px;">
           <div>
             <span>السماح للمشارك باختيار المؤقت والفاصل</span>
             <small style="display:block; color:var(--hint); font-size:.74rem;">
-              عند الإيقاف تُفرض المدة والفاصل المحددان أدناه. عند التفعيل يختار المشارك إعداداته قبل بدء اختبار كل محاضرة.
+              يظهر هذا الاختيار في وضع البنك الكامل فقط. عند الإيقاف تستخدم القيم أدناه، وعند التفعيل يختار المشارك المؤقت والفاصل قبل اختبار كل محاضرة.
             </small>
+          </div>
+          <div class="switch-row">
+            <div>
+              <span>إظهار تصنيف السؤال للمشارك</span>
+              <small style="display:block; color:var(--hint); font-size:.75rem;">
+                يضيف اسم الوسم قبل نص السؤال، مثل [med66]، ولا يغيّر عدد الأسئلة أو ترتيبها.
+              </small>
+            </div>
+            <input type="checkbox" id="cqShowQuestionCategory" />
           </div>
           <input type="checkbox" id="cqParticipantConfiguresTiming" />
         </div>
@@ -979,7 +1021,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           <div id="cqQuestionsBottomSpacer" class="sw-spacer"></div>
         </div>
         <div class="hint-box">
-          يظهر السؤال المقالي في حقل السؤال، وتظهر الإجابة في Add Description (optional) بصيغة Answer: ومخفية بتغبيش Telegram. الاختياران: «Yes, I solved it» و«No, I did not».
+          السؤال المقالي يظهر كسؤال Quiz عادي؛ الاختياران «Yes, I solved it» و«No, I did not». الإجابة المرجعية مخفية في وصف الاستطلاع.
         </div>
         <div class="question-order-panel">
           <div class="question-order-heading">
@@ -991,7 +1033,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         </div>
         <div class="hint-box">
           في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
-          بدون مؤقت، لن ينتقل السؤال التالي حتى الإجابة أو إرسال /stop.
+          إذا اخترت «بدون مؤقت»، يظل السؤال مفتوحاً حتى الإجابة؛ يستطيع المشارك إرسال /skip لتخطيه أو /stop لإنهاء الاختبار.
         </div>
         <div class="switch-row">
           <div>
@@ -2040,7 +2082,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           try {
             const requests = [loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()];
             if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
-              requests.push(loadCollectiveQuizzes());
+              requests.push(loadCollectiveQuizzes(), loadCollectiveQuizSettings());
             }
             const results = await Promise.allSettled(requests);
             const failedRequest = results.find(result => result.status === "rejected");
@@ -2224,6 +2266,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       if (tabName === "diagnostics") loadSystemDiagnostics();
       if (tabName === "collective-quizzes") {
         loadCollectiveQuizzes();
+        loadCollectiveQuizSettings();
         syncCollectiveQuizBankData();
       }
     }
@@ -3866,6 +3909,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
             limit_count,
             quiz_title: document.getElementById("pubTitle").value.trim(),
             send_titles: document.getElementById("pubSendTitles").checked,
+            show_section_counts: document.getElementById("pubShowSectionCounts").checked,
+            show_question_category: document.getElementById("pubShowQuestionCategory").checked,
             written_delivery_method: "reveal",
           })
         });
@@ -4269,6 +4314,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
         document.getElementById("cqParticipantSelectsTopics").value === "participant";
       document.getElementById("cqParticipantTimingRow").style.display =
         participantMode ? "flex" : "none";
+      document.getElementById("cqShowInStartRow").style.display =
+        participantMode ? "flex" : "none";
       if (participantMode) {
         const allIds = collectiveQuestionsCache.map(question => question.id);
         selectedCollectiveQuestionIds = new Set(allIds);
@@ -4324,6 +4371,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       document.getElementById("cqParticipantSelectsTopics").value = "manual";
       document.getElementById("cqParticipantConfiguresTiming").checked = false;
       document.getElementById("cqParticipantTimingRow").style.display = "none";
+      document.getElementById("cqShowInStart").checked = true;
+      document.getElementById("cqShowInStartRow").style.display = "none";
+      document.getElementById("cqShowQuestionCategory").checked = false;
       document.getElementById("cqIsActive").checked = true;
       document.getElementById("collectiveQuizFormTitle").innerHTML =
         `<svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي`;
@@ -4361,6 +4411,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           participant_question_ids: participantSelection ? availableQuestionIds : questionIds,
           participant_configures_timing: participantSelection &&
             document.getElementById("cqParticipantConfiguresTiming").checked,
+          show_in_start: participantSelection &&
+            document.getElementById("cqShowInStart").checked,
+          show_question_category: document.getElementById("cqShowQuestionCategory").checked,
           delay_sec: Number(document.getElementById("cqDelay").value),
           question_timer: Number(document.getElementById("cqTimer").value),
           shuffle_questions: document.getElementById("cqShuffleQuestions").checked,
@@ -4432,6 +4485,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
                   ${escHtml(quiz.bank_name)} • ${quiz.question_count} سؤال •
                     ${quiz.is_active ? "الرابط نشط" : "متوقف"} •
                     ${quiz.participant_selects_topics ? "اختيار المحاضرة والوسوم" : "اختيار يدوي"} •
+                    ${quiz.participant_selects_topics && quiz.show_in_start ? "يظهر في /start" : "مخفي من /start"} •
+                    ${quiz.show_question_category ? "التصنيف ظاهر" : "التصنيف مخفي"} •
                     ${quiz.track_responses ? "تفاصيل الإجابات ظاهرة" : "تفاصيل الإجابات مخفية"}
                 </div>
               </div>
@@ -4459,6 +4514,32 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
       }
     }
 
+    async function loadCollectiveQuizSettings() {
+      const settings = await api("/api/collective_quiz_settings");
+      document.getElementById("cqShowStartCatalog").checked = settings.show_start_catalog;
+    }
+
+    async function saveCollectiveQuizSettings() {
+      const checkbox = document.getElementById("cqShowStartCatalog");
+      const previousValue = !checkbox.checked;
+      checkbox.disabled = true;
+      try {
+        const settings = await api("/api/collective_quiz_settings", {
+          method: "PUT",
+          body: JSON.stringify({ show_start_catalog: checkbox.checked }),
+        });
+        checkbox.checked = settings.show_start_catalog;
+        showToast(settings.show_start_catalog
+          ? "تم تفعيل قائمة الاختبارات في /start."
+          : "تم إيقاف قائمة الاختبارات في /start.");
+      } catch (e) {
+        checkbox.checked = previousValue;
+        showToast(e.message);
+      } finally {
+        checkbox.disabled = false;
+      }
+    }
+
     async function editCollectiveQuiz(quizId) {
       try {
         const quiz = await api(`/api/collective_quizzes/${quizId}`);
@@ -4475,7 +4556,12 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
           quiz.participant_selects_topics ? "participant" : "manual";
         document.getElementById("cqParticipantConfiguresTiming").checked =
           quiz.participant_configures_timing;
+        document.getElementById("cqShowInStart").checked = quiz.show_in_start;
+        document.getElementById("cqShowQuestionCategory").checked =
+          quiz.show_question_category;
         document.getElementById("cqParticipantTimingRow").style.display =
+          quiz.participant_selects_topics ? "flex" : "none";
+        document.getElementById("cqShowInStartRow").style.display =
           quiz.participant_selects_topics ? "flex" : "none";
         document.getElementById("cqIsActive").checked = quiz.is_active;
         document.getElementById("collectiveQuizFormTitle").innerHTML =

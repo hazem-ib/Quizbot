@@ -386,6 +386,9 @@ def init_db():
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN DEFAULT TRUE")
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS track_responses BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS show_question_category BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS show_section_counts BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS send_titles BOOLEAN NOT NULL DEFAULT FALSE")
                 c.execute(
                     """ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS
                        written_delivery_method TEXT NOT NULL DEFAULT 'classic'"""
@@ -500,6 +503,18 @@ def init_db():
                 c.execute(
                     """ALTER TABLE collective_quizzes ADD COLUMN IF NOT EXISTS
                        participant_configures_timing BOOLEAN NOT NULL DEFAULT FALSE"""
+                )
+                c.execute("ALTER TABLE collective_quizzes ADD COLUMN IF NOT EXISTS show_in_start BOOLEAN NOT NULL DEFAULT TRUE")
+                c.execute("ALTER TABLE collective_quizzes ADD COLUMN IF NOT EXISTS show_question_category BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS collective_quiz_settings (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        show_start_catalog BOOLEAN NOT NULL DEFAULT TRUE
+                    )
+                """)
+                c.execute(
+                    """INSERT INTO collective_quiz_settings (id, show_start_catalog)
+                       VALUES (1, TRUE) ON CONFLICT (id) DO NOTHING"""
                 )
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS collective_quiz_questions (
@@ -1239,6 +1254,8 @@ class BatchPublishReq(BaseModel):
     limit_count: Optional[int] = None
     quiz_title: Optional[str] = None
     send_titles: bool = False
+    show_question_category: bool = False
+    show_section_counts: bool = False
     written_delivery_method: Literal["classic", "reveal"] = "classic"
 
 
@@ -1272,6 +1289,8 @@ class CollectiveQuizSaveReq(BaseModel):
     participant_selects_topics: bool = False
     participant_question_ids: List[int] = Field(default_factory=list)
     participant_configures_timing: bool = False
+    show_in_start: bool = True
+    show_question_category: bool = False
     delay_sec: float = 0
     question_timer: int = 60
     shuffle_questions: bool = False
@@ -1283,6 +1302,10 @@ class CollectiveQuizSaveReq(BaseModel):
 
 class CollectiveQuizStatusReq(BaseModel):
     is_active: bool
+
+
+class CollectiveQuizSettingsReq(BaseModel):
+    show_start_catalog: bool = True
 
 
 class BroadcastButtonItem(BaseModel):
@@ -1530,6 +1553,36 @@ def _collective_quiz_start_info(token: str) -> Optional[Dict[str, Any]]:
         "is_active": bool(row[2]),
         "participant_selects_topics": bool(row[3]),
         "question_count": row[4],
+    }
+
+
+def _collective_start_catalog() -> Dict[str, Any]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT show_start_catalog FROM collective_quiz_settings WHERE id = 1"
+            )
+            setting = c.fetchone()
+            enabled = bool(setting[0]) if setting else True
+            if not enabled:
+                return {"enabled": False, "quizzes": []}
+            c.execute(
+                """SELECT q.title, q.share_url,
+                          (SELECT COUNT(*) FROM collective_quiz_questions qq
+                           WHERE qq.quiz_id = q.id AND qq.participant_visible = TRUE)
+                   FROM collective_quizzes q
+                   WHERE q.is_active = TRUE AND q.show_in_start = TRUE
+                     AND q.participant_selects_topics = TRUE
+                   ORDER BY q.id DESC"""
+            )
+            rows = c.fetchall()
+    return {
+        "enabled": True,
+        "quizzes": [
+            {"title": row[0], "share_url": row[1], "question_count": row[2]}
+            for row in rows
+            if row[2] > 0
+        ],
     }
 
 
@@ -1943,7 +1996,8 @@ def _create_collective_quiz_attempt(
             c.execute(
                 """SELECT id, title, question_timer, delay_sec, shuffle_questions,
                           shuffle_options, is_active, written_delivery_method,
-                          participant_selects_topics, participant_configures_timing
+                          participant_selects_topics, participant_configures_timing,
+                          show_question_category
                    FROM collective_quizzes WHERE token = %s FOR SHARE""",
                 (token,),
             )
@@ -2017,7 +2071,8 @@ def _create_collective_quiz_attempt(
                 if not set(selected_categories).issubset(available_categories):
                     return None
                 c.execute(
-                    """SELECT question, options, correct_idx, explanation, q_type, written_answer
+                    """SELECT question, options, correct_idx, explanation, q_type,
+                              written_answer, COALESCE(category, '')
                        FROM collective_quiz_questions
                        WHERE quiz_id = %s AND section_id = %s
                          AND participant_visible = TRUE AND category = ANY(%s)
@@ -2026,7 +2081,8 @@ def _create_collective_quiz_attempt(
                 )
             else:
                 c.execute(
-                    """SELECT question, options, correct_idx, explanation, q_type, written_answer
+                    """SELECT question, options, correct_idx, explanation, q_type,
+                              written_answer, COALESCE(category, '')
                        FROM collective_quiz_questions
                        WHERE quiz_id = %s AND participant_visible = TRUE
                        ORDER BY position""",
@@ -2035,8 +2091,12 @@ def _create_collective_quiz_attempt(
             questions = []
             for row in c.fetchall():
                 options = row[1] if isinstance(row[1], list) else json.loads(row[1])
+                question_text = row[0]
+                category = (row[6] or "").strip()
+                if quiz[10] and category:
+                    question_text = f"[{category}] {question_text}"
                 questions.append({
-                    "question": row[0],
+                    "question": question_text,
                     "options": list(options),
                     "correct_idx": row[2],
                     "explanation": row[3] or "",
@@ -2219,6 +2279,20 @@ def _stop_latest_collective_quiz_attempt(user_id: int) -> Optional[Dict[str, Any
         "message_id": attempt[2],
         "poll_id": attempt[3],
     }
+
+
+def _latest_collective_quiz_poll(user_id: int) -> Optional[str]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT current_poll_id FROM collective_quiz_attempts
+                   WHERE telegram_user_id = %s AND status = 'started'
+                     AND current_poll_id IS NOT NULL
+                   ORDER BY started_at DESC, id DESC LIMIT 1""",
+                (user_id,),
+            )
+            row = c.fetchone()
+    return str(row[0]) if row else None
 
 
 def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Optional[tuple]:
@@ -2515,6 +2589,14 @@ async def _send_collective_quiz_question(
             poll_message.poll.id,
             poll_message.message_id,
         )
+        if timer:
+            _schedule_collective_written_question_timeout(
+                bot,
+                attempt_id,
+                position,
+                str(poll_message.poll.id),
+                timer,
+            )
         if q_type == "written" and long_answer_message:
             await _telegram_call_with_retry(
                 bot.send_message,
@@ -2586,7 +2668,12 @@ async def _handle_collective_quiz_poll(
             )
         except Exception:
             logger.info("Collective written question buttons were already removed")
-    if selected_option is not None and advanced["message_id"] and not poll_id.startswith("cqcb_"):
+    if selected_option is None and advanced["message_id"] and not poll_id.startswith("cqcb_"):
+        try:
+            await bot.stop_poll(chat_id=advanced["user_id"], message_id=advanced["message_id"])
+        except Exception:
+            logger.info("Collective quiz poll %s was already closed", poll_id)
+    elif selected_option is not None and advanced["message_id"] and not poll_id.startswith("cqcb_"):
         try:
             await bot.stop_poll(chat_id=advanced["user_id"], message_id=advanced["message_id"])
         except Exception:
@@ -2738,7 +2825,8 @@ def build_bot_app(webapp_url: str = ""):
                     return
                 await msg.reply_text(
                     f"🎯 <b>{html.escape(quiz_info['title'])}</b>\n\n"
-                    "اختر المحاضرة أو العنوان الذي تريد الاختبار عليه:",
+                    f"اختر المحاضرة أو العنوان الذي تريد الاختبار عليه. يظهر عدد الأسئلة المتاحة بجانب كل عنوان، "
+                    "وتُسجَّل نتيجة كل عنوان كاختبار مستقل. بعد اختيار العنوان ستحدد الوسوم التي تريد تضمينها:",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_collective_title_keyboard(quiz_match.group(1), sections),
                 )
@@ -2754,7 +2842,7 @@ def build_bot_app(webapp_url: str = ""):
                 f"<b>{html.escape(quiz_info['title'])}</b>\n"
                 f"عدد الأسئلة: <b>{quiz_info['question_count']}</b>\n\n"
                 "يظهر السؤال التالي بعد إجابتك. إذا انتهى الوقت دون إجابة، يُسجَّل السؤال ضمن الأسئلة التي لم تُجب عنها، ثم ينتقل الاختبار إلى السؤال التالي. "
-                "من دون مؤقت، يظل السؤال متاحاً حتى تجيب أو ترسل /stop.\n"
+                "من دون مؤقت، يظل السؤال متاحاً حتى تجيب؛ أرسل /skip لتخطي سؤال دون إجابة، أو /stop لإنهاء الاختبار.\n"
                 "أرسل /stop في أي وقت لإنهاء الاختبار؛ لن تصلك أسئلة أخرى بعد ذلك.\n\n"
                 "هل أنت مستعد؟",
                 parse_mode=ParseMode.HTML,
@@ -2770,20 +2858,37 @@ def build_bot_app(webapp_url: str = ""):
         })
 
         profile = get_actor_profile(user.id, display_name)
-        if not profile:
-            if get_owner_id() is None:
-                await update.message.reply_text(
-                    "لم يكتمل إعداد البوت بعد. يُرجى من المالك ضبط OWNER_ID في إعدادات التشغيل."
+        catalog = await run_in_threadpool(_collective_start_catalog)
+        quiz_buttons = [
+            [
+                InlineKeyboardButton(
+                    f"{quiz['title'][:45]} • {quiz['question_count']} سؤال",
+                    url=quiz["share_url"],
                 )
+            ]
+            for quiz in catalog["quizzes"]
+        ]
+        if not profile:
+            intro = "أهلاً بك في اختباراتنا الجماعية! 👋\n\n"
+            if catalog["quizzes"]:
+                intro += "اختر الاختبار الذي تريد البدء به. ستختار المحاضرة والوسوم من داخل الاختبار:"
+            elif catalog["enabled"]:
+                intro += "لا توجد اختبارات جماعية متاحة حالياً. حاول مرة أخرى لاحقاً."
             else:
-                await update.message.reply_text("عذراً، لا تملك صلاحية استخدام لوحة الإدارة.")
+                intro += "لا توجد اختبارات متاحة حالياً."
+            await update.effective_message.reply_text(
+                intro,
+                reply_markup=InlineKeyboardMarkup(quiz_buttons) if quiz_buttons else None,
+            )
             return
 
         url = webapp_url or _configured_base_url()
         keyboard = [[InlineKeyboardButton("فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))]]
-        await update.message.reply_text(
+        if quiz_buttons:
+            keyboard.extend(quiz_buttons)
+        await update.effective_message.reply_text(
             f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(profile['tag'])}).\n"
-            "اضغط على الزر أدناه لفتح لوحة الإدارة.",
+            "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(keyboard),
         )
@@ -2912,7 +3017,8 @@ def build_bot_app(webapp_url: str = ""):
             await query.edit_message_text(
                 "🚀 بدأ الاختبار! أجب عن كل سؤال للانتقال إلى السؤال التالي.\n"
                 f"⏱️ {timer_text} • ⏳ {delay_text}\n"
-                "أرسل /stop في أي وقت لإنهاء المحاولة؛ لن تصلك أسئلة أخرى."
+                "إذا انتهى المؤقت دون إجابة، ينتقل الاختبار تلقائياً ويُسجّل السؤال كتخطٍّ. "
+                "من دون مؤقت، أرسل /skip لتجاوز السؤال. أرسل /stop لإنهاء المحاولة."
             )
         except Exception:
             logger.exception("Failed to update the collective quiz selection message")
@@ -2963,7 +3069,8 @@ def build_bot_app(webapp_url: str = ""):
                 f"⏱️ <b>إعدادات اختبار {html.escape(state['section_title'])}</b>\n\n"
                 f"مدة السؤال: <b>{timer_text}</b>\n"
                 f"الفاصل بين الأسئلة: <b>{delay_text}</b>\n\n"
-                "اختر المدة والفاصل المناسبين، أو ابدأ بالقيم المحددة بعلامة ✅.",
+                "اختر المدة والفاصل المناسبين، أو ابدأ بالقيم المحددة بعلامة ✅. "
+                "عند انتهاء المؤقت ينتقل الاختبار تلقائياً؛ ومع خيار «بدون مؤقت» استخدم /skip لتجاوز سؤال.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_collective_timing_keyboard(token, state["section_id"], state),
             )
@@ -3210,6 +3317,25 @@ def build_bot_app(webapp_url: str = ""):
             "يمكنك بدء محاولة جديدة من رابط الاختبار."
         )
 
+    async def skip_collective_quiz_question_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        msg = update.effective_message
+        user = update.effective_user
+        chat = update.effective_chat
+        if not msg or not user or not chat:
+            return
+        if chat.type != "private":
+            await msg.reply_text("أرسل /skip في محادثتك الخاصة مع البوت لتخطي السؤال الحالي.")
+            return
+        poll_id = await run_in_threadpool(_latest_collective_quiz_poll, user.id)
+        if not poll_id:
+            await msg.reply_text("لا يوجد سؤال جماعي مفتوح لتخطيه.")
+            return
+        advanced = await _handle_collective_quiz_poll(context.bot, poll_id, None)
+        if advanced:
+            await msg.reply_text("تم تخطي السؤال والانتقال إلى السؤال التالي.")
+        else:
+            await msg.reply_text("انتهى السؤال بالفعل أو تعذر تخطيه.")
+
     async def collective_quiz_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer = update.poll_answer
         if not answer or not answer.user:
@@ -3333,6 +3459,7 @@ def build_bot_app(webapp_url: str = ""):
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
+    application.add_handler(CommandHandler("skip", skip_collective_quiz_question_cmd))
     application.add_handler(CommandHandler("id", id_cmd))
     application.add_handler(CallbackQueryHandler(written_answer_callback, pattern=r"^wa:(j|c):\d+:\d+:[a-f0-9]{12}$"))
     application.add_handler(CallbackQueryHandler(job_callback, pattern=r"^job:(pause|resume|cancel|refresh):\d+$"))
@@ -3371,6 +3498,7 @@ async def setup_webhook(
         await bot_app.bot.set_my_commands([
             BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
             BotCommand("stop", "إيقاف الاختبار الجاري"),
+            BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
             BotCommand("id", "عرض معرّف المحادثة"),
         ])
         await bot_app.bot.set_chat_menu_button(
@@ -4810,7 +4938,8 @@ def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
                           (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'completed'),
                           (SELECT COUNT(*) FROM collective_quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'started'),
                           q.track_responses, q.written_delivery_method,
-                          q.participant_selects_topics, q.participant_configures_timing
+                          q.participant_selects_topics, q.participant_configures_timing,
+                          q.show_in_start, q.show_question_category
                    FROM collective_quizzes q ORDER BY q.id DESC"""
             )
             rows = c.fetchall()
@@ -4835,7 +4964,45 @@ def list_collective_quizzes(x_telegram_init_data: str = Header(default="")):
         "written_delivery_method": row[17] or "classic",
         "participant_selects_topics": bool(row[18]),
         "participant_configures_timing": bool(row[19]),
+        "show_in_start": bool(row[20]),
+        "show_question_category": bool(row[21]),
     } for row in rows]
+
+
+@app.get("/api/collective_quiz_settings")
+def get_collective_quiz_settings(x_telegram_init_data: str = Header(default="")):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الاختبارات الجماعية.")
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT show_start_catalog FROM collective_quiz_settings WHERE id = 1")
+            row = c.fetchone()
+    return {"show_start_catalog": bool(row[0]) if row else True}
+
+
+@app.put("/api/collective_quiz_settings")
+def update_collective_quiz_settings(
+    req: CollectiveQuizSettingsReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_manage_collective_quizzes", "لا تملك صلاحية إدارة الاختبارات الجماعية.")
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """INSERT INTO collective_quiz_settings (id, show_start_catalog)
+                   VALUES (1, %s)
+                   ON CONFLICT (id) DO UPDATE SET show_start_catalog = EXCLUDED.show_start_catalog""",
+                (req.show_start_catalog,),
+            )
+        conn.commit()
+    write_audit_log(
+        actor,
+        "update_collective_quiz_settings",
+        "فعّل قائمة الاختبارات الجماعية في /start." if req.show_start_catalog
+        else "أوقف قائمة الاختبارات الجماعية في /start.",
+    )
+    return {"show_start_catalog": req.show_start_catalog}
 
 
 @app.get("/api/collective_quizzes/{quiz_id}")
@@ -4848,7 +5015,7 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
                 """SELECT id, title, bank_id, bank_name, delay_sec, question_timer,
                           shuffle_questions, shuffle_options, is_active, share_url, track_responses,
                           written_delivery_method, participant_selects_topics,
-                          participant_configures_timing
+                          participant_configures_timing, show_in_start, show_question_category
                    FROM collective_quizzes WHERE id = %s""",
                 (quiz_id,),
             )
@@ -4882,6 +5049,8 @@ def get_collective_quiz(quiz_id: int, x_telegram_init_data: str = Header(default
         "written_delivery_method": quiz[11] or "classic",
         "participant_selects_topics": bool(quiz[12]),
         "participant_configures_timing": bool(quiz[13]),
+        "show_in_start": bool(quiz[14]),
+        "show_question_category": bool(quiz[15]),
         "question_ids": question_ids,
         "participant_question_ids": participant_question_ids,
     }
@@ -5146,13 +5315,14 @@ async def create_collective_quiz(
                 """INSERT INTO collective_quizzes
                    (token, share_url, title, bank_id, bank_name, delay_sec, question_timer,
                     shuffle_questions, shuffle_options, track_responses, is_active, created_by,
-                    written_delivery_method, participant_selects_topics, participant_configures_timing)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                    written_delivery_method, participant_selects_topics, participant_configures_timing,
+                    show_in_start, show_question_category)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (
                     token, share_url, req.title.strip(), bank["id"], bank["name"], req.delay_sec,
                     req.question_timer, req.shuffle_questions, req.shuffle_options, req.track_responses, req.is_active,
                     actor["user_id"], delivery_method, req.participant_selects_topics,
-                    req.participant_configures_timing,
+                    req.participant_configures_timing, req.show_in_start, req.show_question_category,
                 ),
             )
             quiz_id = c.fetchone()[0]
@@ -5185,13 +5355,15 @@ def update_collective_quiz(
                        delay_sec = %s, question_timer = %s, shuffle_questions = %s,
                        shuffle_options = %s, track_responses = %s, is_active = %s,
                        written_delivery_method = %s, participant_selects_topics = %s,
-                       participant_configures_timing = %s, updated_at = NOW()
+                       participant_configures_timing = %s, show_in_start = %s,
+                       show_question_category = %s, updated_at = NOW()
                    WHERE id = %s""",
                 (
                     req.title.strip(), bank["id"], bank["name"], req.delay_sec, req.question_timer,
                     req.shuffle_questions, req.shuffle_options, req.track_responses, req.is_active,
                     delivery_method, req.participant_selects_topics,
-                    req.participant_configures_timing, quiz_id,
+                    req.participant_configures_timing, req.show_in_start,
+                    req.show_question_category, quiz_id,
                 ),
             )
             c.execute("DELETE FROM collective_quiz_questions WHERE quiz_id = %s", (quiz_id,))
@@ -5940,13 +6112,41 @@ async def _execute_publish_job(
     send_titles: bool = False,
     track_responses: bool = False,
     written_delivery_method: str = "classic",
+    show_question_category: bool = False,
+    show_section_counts: bool = False,
 ):
     started_mono = time.monotonic()
     q_map = await run_in_threadpool(_load_publish_job_rows, job_id, q_ids)
     ordered_rows = [q_map[qid] for qid in q_ids if qid in q_map]
     if shuffle_questions:
-        ordered_rows = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
-        random.shuffle(ordered_rows)
+        if send_titles:
+            sections: List[List[tuple]] = []
+            for row in ordered_rows:
+                if (row[9] or "mcq").lower() == "title" or not sections:
+                    sections.append([])
+                sections[-1].append(row)
+            shuffled_rows = []
+            for section in sections:
+                if (section[0][9] or "mcq").lower() == "title":
+                    shuffled_rows.append(section[0])
+                    section_questions = section[1:]
+                else:
+                    section_questions = section
+                random.shuffle(section_questions)
+                shuffled_rows.extend(section_questions)
+            ordered_rows = shuffled_rows
+        else:
+            ordered_rows = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
+            random.shuffle(ordered_rows)
+
+    section_counts: Dict[int, int] = {}
+    current_title_id = None
+    for row in ordered_rows:
+        if (row[9] or "mcq").lower() == "title":
+            current_title_id = row[0]
+            section_counts[current_title_id] = 0
+        elif current_title_id is not None:
+            section_counts[current_title_id] += 1
 
     question_rows_only = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
     total_requested = len(question_rows_only)
@@ -6062,13 +6262,22 @@ async def _execute_publish_job(
 
             qid, q_text, o1, o2, o3, o4, opts_json, c_idx, expl, q_type, category, written_ans = row
             q_type = (q_type or "mcq").strip().lower()
+            if show_question_category and q_type != "title" and category:
+                q_text = f"[{category}] {q_text}"
 
             if q_type == "title":
                 if send_titles and q_text:
                     try:
                         t_kwargs = {
                             "chat_id": target_chat,
-                            "text": f"📌 <b>{html.escape(q_text or '')}</b>",
+                            "text": (
+                                f"📌 <b>{html.escape(q_text or '')}</b>"
+                                + (
+                                    f"\nعدد الأسئلة: <b>{section_counts.get(qid, 0)}</b>"
+                                    if show_section_counts
+                                    else ""
+                                )
+                            ),
                             "parse_mode": ParseMode.HTML,
                         }
                         if topic_id:
@@ -6334,12 +6543,13 @@ async def publish_batch(
                 raise HTTPException(status_code=400, detail="نوع الوجهة غير مدعوم.")
 
             ordered_valid_ids = [qid for qid in q_ids if qid in type_map]
+            send_titles = req.send_titles or req.show_section_counts
             if req.limit_count and req.limit_count > 0:
                 limited = []
                 q_seen = 0
                 for qid in ordered_valid_ids:
                     if type_map[qid] == "title":
-                        if req.send_titles:
+                        if send_titles:
                             limited.append(qid)
                     else:
                         if q_seen < req.limit_count:
@@ -6356,9 +6566,10 @@ async def publish_batch(
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
                     delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses,
-                    open_period, written_delivery_method, status)
+                    open_period, written_delivery_method, show_question_category,
+                    show_section_counts, send_titles, status)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb,
-                           %s, %s, %s, %s, %s, %s, %s, 'queued')
+                           %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -6377,6 +6588,9 @@ async def publish_batch(
                     bool(req.track_responses),
                     req.open_period,
                     written_delivery_method,
+                    req.show_question_category,
+                    req.show_section_counts,
+                    send_titles,
                 ),
             )
             job_id = c.fetchone()[0]
@@ -6398,9 +6612,11 @@ async def publish_batch(
         req.quiz_title,
         actor,
         False,
-        bool(req.send_titles),
+        bool(send_titles),
         bool(req.track_responses),
         written_delivery_method,
+        req.show_question_category,
+        req.show_section_counts,
     )
     return {
         "status": "queued",
@@ -6574,7 +6790,8 @@ async def retry_failed_questions(
                 """SELECT id, actor_id, bank_id, target_type, comm_id, target_label,
                           quiz_title, failed_question_ids, delay_sec, shuffle_options,
                           open_period, shuffle_questions, is_anonymous, track_responses,
-                          written_delivery_method
+                          written_delivery_method, show_question_category, show_section_counts,
+                          send_titles
                    FROM publish_jobs WHERE id = %s""",
                 (req.job_id,),
             )
@@ -6640,9 +6857,10 @@ async def retry_failed_questions(
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
                     delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses,
-                    open_period, written_delivery_method, status)
+                     open_period, written_delivery_method, show_question_category,
+                     show_section_counts, send_titles, status)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb,
-                           %s, %s, %s, %s, %s, %s, %s, 'queued')
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -6661,6 +6879,9 @@ async def retry_failed_questions(
                     track_responses,
                     row[10],
                     written_delivery_method,
+                    bool(row[15]),
+                    bool(row[16]),
+                    bool(row[17]),
                 ),
             )
             new_job_id = c.fetchone()[0]
@@ -6682,9 +6903,11 @@ async def retry_failed_questions(
         row[6] or "",
         actor,
         True,
-        False,
+        bool(row[17]) or bool(row[16]),
         track_responses,
         written_delivery_method,
+        bool(row[15]),
+        bool(row[16]),
     )
     return {
         "status": "queued",
