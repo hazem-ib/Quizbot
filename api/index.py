@@ -2170,19 +2170,31 @@ def _create_collective_quiz_attempt(
 
 
 def _advance_collective_quiz_attempt(
-    poll_id: str,
+    poll_id: Optional[str],
     selected_option: Optional[int],
+    attempt_id: Optional[int] = None,
+    expected_position: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute(
-                """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
-                          current_message_id
-                   FROM collective_quiz_attempts
-                   WHERE current_poll_id = %s AND status = 'started'
-                   FOR UPDATE""",
-                (str(poll_id),),
-            )
+            if attempt_id is not None and expected_position is not None:
+                c.execute(
+                    """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
+                              current_message_id
+                       FROM collective_quiz_attempts
+                       WHERE id = %s AND current_position = %s AND status = 'started'
+                       FOR UPDATE""",
+                    (attempt_id, expected_position),
+                )
+            else:
+                c.execute(
+                    """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
+                              current_message_id
+                       FROM collective_quiz_attempts
+                       WHERE current_poll_id = %s AND status = 'started'
+                       FOR UPDATE""",
+                    (str(poll_id),),
+                )
             attempt = c.fetchone()
             if not attempt:
                 return None
@@ -2651,8 +2663,16 @@ async def _handle_collective_quiz_poll(
     poll_id: str,
     selected_option: Optional[int],
     callback_query=None,
+    attempt_id: Optional[int] = None,
+    expected_position: Optional[int] = None,
 ):
-    advanced = await run_in_threadpool(_advance_collective_quiz_attempt, poll_id, selected_option)
+    advanced = await run_in_threadpool(
+        _advance_collective_quiz_attempt,
+        poll_id,
+        selected_option,
+        attempt_id,
+        expected_position,
+    )
     if not advanced:
         if callback_query:
             await callback_query.answer("هذا السؤال انتهى أو تمت الإجابة عنه.", show_alert=True)
@@ -2710,7 +2730,13 @@ async def _expire_collective_written_question(bot, attempt_id: int, position: in
     await asyncio.sleep(timer + 2)
     for attempt in range(3):
         try:
-            await _handle_collective_quiz_poll(bot, poll_id, None)
+            await _handle_collective_quiz_poll(
+                bot,
+                poll_id,
+                None,
+                attempt_id=attempt_id,
+                expected_position=position,
+            )
             return
         except Exception:
             logger.exception(

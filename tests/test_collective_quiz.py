@@ -117,6 +117,22 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(cursor.queries[3][1][2], 1)
         self.assertEqual(cursor.queries[3][1][3], 1)
 
+    def test_timeout_advances_only_the_expected_active_question(self):
+        cursor = _ScriptedCursor(
+            [(11, 4, 42, 0, 2, 123), (0, ["A", "B"])],
+        )
+        with patch("api.index.PooledConn", return_value=_Connection(cursor)):
+            result = _advance_collective_quiz_attempt(
+                "stale-poll-id",
+                None,
+                attempt_id=11,
+                expected_position=0,
+            )
+
+        self.assertEqual(result["position"], 1)
+        self.assertIn("WHERE id = %s AND current_position = %s", cursor.queries[0][0])
+        self.assertEqual(cursor.queries[0][1], (11, 0))
+
     def test_collective_timeout_retries_transient_advance_error(self):
         with (
             patch("api.index.asyncio.sleep", new_callable=AsyncMock) as sleep,
@@ -132,6 +148,10 @@ class CollectiveQuizTests(unittest.TestCase):
         self.assertEqual(sleep.await_args_list[0].args, (62,))
         self.assertEqual(sleep.await_args_list[1].args, (1,))
         self.assertEqual(advance.await_count, 2)
+        self.assertEqual(advance.await_args.kwargs, {
+            "attempt_id": 11,
+            "expected_position": 0,
+        })
 
     def test_written_questions_get_self_assessment_options(self):
         rows = [
