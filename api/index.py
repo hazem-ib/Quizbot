@@ -34,7 +34,7 @@ from telegram import (
     WebAppInfo,
 )
 from telegram.constants import ParseMode
-from telegram.error import RetryAfter
+from telegram.error import BadRequest, NetworkError, RetryAfter, TelegramError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -372,6 +372,8 @@ def init_db():
                         sent_count INTEGER DEFAULT 0,
                         failed_count INTEGER DEFAULT 0,
                         failed_question_ids JSONB DEFAULT '[]'::jsonb,
+                        uncertain_count INTEGER NOT NULL DEFAULT 0,
+                        uncertain_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
                         delay_sec REAL DEFAULT 0.0,
                         shuffle_options BOOLEAN DEFAULT FALSE,
                         shuffle_questions BOOLEAN DEFAULT FALSE,
@@ -384,6 +386,11 @@ def init_db():
                     )
                 """)
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT FALSE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS uncertain_count INTEGER NOT NULL DEFAULT 0")
+                c.execute(
+                    """ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS
+                       uncertain_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb"""
+                )
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN DEFAULT TRUE")
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS track_responses BOOLEAN NOT NULL DEFAULT FALSE")
                 c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS show_question_category BOOLEAN NOT NULL DEFAULT FALSE")
@@ -1427,8 +1434,9 @@ def _format_live_job_card(
     open_period: Optional[int],
     delay_sec: float,
     elapsed_sec: float,
+    uncertain_count: int = 0,
 ) -> tuple[str, Optional[InlineKeyboardMarkup]]:
-    done_count = sent_count + failed_count
+    done_count = sent_count + failed_count + uncertain_count
     pct = round((done_count / total_count) * 100, 1) if total_count > 0 else 0.0
     filled = int(round((pct / 100.0) * 10))
     bar = ("■" * max(0, min(10, filled))) + ("□" * max(0, 10 - max(0, min(10, filled))))
@@ -1440,6 +1448,8 @@ def _format_live_job_card(
         "cancelled": "ملغي",
         "completed": "مكتمل بنجاح",
         "partial_failed": "مكتمل مع أسئلة متعذرة",
+        "partial_uncertain": "اكتمل مع نتائج غير مؤكدة",
+        "uncertain": "تعذر تأكيد نتيجة الإرسال",
         "failed": "فشل الإرسال",
     }
     status_ar = html.escape(str(status_map.get(status, status)))
@@ -1457,6 +1467,7 @@ def _format_live_job_card(
         f"• الوجهة: <b>{safe_target_label}</b>\n"
         f"• التقدم: <code>[{bar}]</code> <b>{pct}%</b> ({done_count}/{total_count})\n"
         f"• تم إرسالها: <b>{sent_count}</b> | متعذرة: <b>{failed_count}</b>\n"
+        f"• نتيجة غير مؤكدة: <b>{uncertain_count}</b>\n"
         f"• الوقت المنقضي: <code>{int(elapsed_sec)}s</code> | التأخير: <code>{delay_sec}s</code>\n"
         f"• نوع الاختبار: <b>{anon_label}</b> | المؤقت: <b>{timer_label}</b>\n"
         f"• خلط الأسئلة: <b>{shuffle_q_lbl}</b> | خلط الخيارات: <b>{shuffle_o_lbl}</b>"
@@ -1491,7 +1502,7 @@ def _read_job_snapshot(job_id: int) -> Optional[Dict[str, Any]]:
         with conn.cursor() as c:
             c.execute(
                 """SELECT id, actor_id, target_label, quiz_title, total_count, sent_count,
-                          failed_count, status, shuffle_questions, shuffle_options,
+                          failed_count, uncertain_count, status, shuffle_questions, shuffle_options,
                           is_anonymous, open_period, delay_sec, created_at
                    FROM publish_jobs WHERE id = %s""",
                 (job_id,),
@@ -1499,7 +1510,7 @@ def _read_job_snapshot(job_id: int) -> Optional[Dict[str, Any]]:
             r = c.fetchone()
     if not r:
         return None
-    created_at = r[13]
+    created_at = r[14]
     elapsed = (datetime.now(timezone.utc) - created_at).total_seconds() if created_at else 0.0
     return {
         "id": r[0],
@@ -1509,12 +1520,13 @@ def _read_job_snapshot(job_id: int) -> Optional[Dict[str, Any]]:
         "total_count": r[4] or 0,
         "sent_count": r[5] or 0,
         "failed_count": r[6] or 0,
-        "status": r[7] or "queued",
-        "shuffle_questions": bool(r[8]),
-        "shuffle_options": bool(r[9]),
-        "is_anonymous": bool(r[10]) if r[10] is not None else True,
-        "open_period": r[11],
-        "delay_sec": float(r[12] or 0.0),
+        "uncertain_count": r[7] or 0,
+        "status": r[8] or "queued",
+        "shuffle_questions": bool(r[9]),
+        "shuffle_options": bool(r[10]),
+        "is_anonymous": bool(r[11]) if r[11] is not None else True,
+        "open_period": r[12],
+        "delay_sec": float(r[13] or 0.0),
         "elapsed_sec": max(0.0, elapsed),
     }
 
@@ -3068,6 +3080,7 @@ def build_bot_app(webapp_url: str = ""):
             quiz_title=fresh["quiz_title"],
             sent_count=fresh["sent_count"],
             failed_count=fresh["failed_count"],
+            uncertain_count=fresh["uncertain_count"],
             total_count=fresh["total_count"],
             status=fresh["status"],
             shuffle_questions=fresh["shuffle_questions"],
@@ -6138,27 +6151,57 @@ def _load_publish_job_rows(job_id: int, q_ids: List[int]):
     return q_map
 
 
-def _persist_publish_progress(job_id: int, sent_count: int, failed_count: int, failed_ids: List[int]):
+def _persist_publish_progress(
+    job_id: int,
+    sent_count: int,
+    failed_count: int,
+    failed_ids: List[int],
+    uncertain_ids: List[int],
+):
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE publish_jobs
-                   SET sent_count = %s, failed_count = %s, failed_question_ids = %s::jsonb
+                   SET sent_count = %s, failed_count = %s, failed_question_ids = %s::jsonb,
+                       uncertain_count = %s, uncertain_question_ids = %s::jsonb
                    WHERE id = %s""",
-                (sent_count, failed_count, json.dumps(failed_ids), job_id),
+                (
+                    sent_count,
+                    failed_count,
+                    json.dumps(failed_ids),
+                    len(uncertain_ids),
+                    json.dumps(uncertain_ids),
+                    job_id,
+                ),
             )
         conn.commit()
 
 
-def _finalize_publish_job(job_id: int, status: str, sent_count: int, failed_count: int, failed_ids: List[int]):
+def _finalize_publish_job(
+    job_id: int,
+    status: str,
+    sent_count: int,
+    failed_count: int,
+    failed_ids: List[int],
+    uncertain_ids: List[int],
+):
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE publish_jobs
                    SET status = %s, sent_count = %s, failed_count = %s,
-                       failed_question_ids = %s::jsonb, completed_at = NOW()
+                       failed_question_ids = %s::jsonb, uncertain_count = %s,
+                       uncertain_question_ids = %s::jsonb, completed_at = NOW()
                    WHERE id = %s""",
-                (status, sent_count, failed_count, json.dumps(failed_ids), job_id),
+                (
+                    status,
+                    sent_count,
+                    failed_count,
+                    json.dumps(failed_ids),
+                    len(uncertain_ids),
+                    json.dumps(uncertain_ids),
+                    job_id,
+                ),
             )
         conn.commit()
 
@@ -6251,6 +6294,7 @@ async def _execute_publish_job(
     sent_count = 0
     failed_count = 0
     failed_ids: List[int] = []
+    uncertain_ids: List[int] = []
     admin_id = actor["user_id"]
     clean_title = (quiz_title or "").strip()
 
@@ -6280,6 +6324,7 @@ async def _execute_publish_job(
             open_period=open_period,
             delay_sec=delay_sec,
             elapsed_sec=0.0,
+            uncertain_count=0,
         )
         try:
             live_msg = await bot_app.bot.send_message(
@@ -6314,6 +6359,7 @@ async def _execute_publish_job(
                 open_period=open_period,
                 delay_sec=delay_sec,
                 elapsed_sec=max(0.0, now_m - started_mono),
+                uncertain_count=len(uncertain_ids),
             )
             try:
                 await bot_app.bot.edit_message_text(
@@ -6415,35 +6461,75 @@ async def _execute_publish_job(
                     if question_details_message and getattr(question_details_message, "message_id", None):
                         written_poll_kwargs["reply_to_message_id"] = question_details_message.message_id
                     poll_message = await bot_app.bot.send_poll(**written_poll_kwargs)
-                    if track_responses:
-                        await run_in_threadpool(
-                            _register_publish_job_poll,
-                            job_id,
-                            qid,
-                            poll_message.poll.id,
-                            q_text,
-                            ["Yes, I solved it", "No, I did not"],
-                            "written",
-                            0,
-                        )
-                    if long_answer_message:
-                        await bot_app.bot.send_message(
-                            chat_id=target_chat,
-                            text=_format_written_answer_message(long_answer_message),
-                            parse_mode=ParseMode.HTML,
-                            **({"message_thread_id": topic_id} if topic_id else {}),
-                        )
-                    sent_count += 1
-                except Exception:
-                    logger.exception("Failed to publish written question %s for job %s", qid, job_id)
+                except RetryAfter:
+                    logger.exception("Telegram rate-limited written question %s for job %s", qid, job_id)
                     failed_count += 1
                     failed_ids.append(qid)
+                except BadRequest:
+                    logger.exception("Telegram rejected written question %s for job %s", qid, job_id)
+                    failed_count += 1
+                    failed_ids.append(qid)
+                except NetworkError:
+                    logger.exception("Delivery outcome is unknown for written question %s in job %s", qid, job_id)
+                    uncertain_ids.append(qid)
+                except TelegramError:
+                    logger.exception("Telegram failed to publish written question %s for job %s", qid, job_id)
+                    failed_count += 1
+                    failed_ids.append(qid)
+                except Exception:
+                    logger.exception("Delivery outcome is unknown for written question %s in job %s", qid, job_id)
+                    uncertain_ids.append(qid)
+                else:
+                    sent_count += 1
+                    if track_responses:
+                        try:
+                            await run_in_threadpool(
+                                _register_publish_job_poll,
+                                job_id,
+                                qid,
+                                poll_message.poll.id,
+                                q_text,
+                                ["Yes, I solved it", "No, I did not"],
+                                "written",
+                                0,
+                            )
+                        except Exception:
+                            logger.exception("Failed to register written poll %s for job %s", qid, job_id)
+                    if long_answer_message:
+                        try:
+                            await bot_app.bot.send_message(
+                                chat_id=target_chat,
+                                text=_format_written_answer_message(long_answer_message),
+                                parse_mode=ParseMode.HTML,
+                                **({"message_thread_id": topic_id} if topic_id else {}),
+                            )
+                        except Exception:
+                            logger.exception("Failed to send answer for written question %s in job %s", qid, job_id)
+
+                await run_in_threadpool(
+                    _persist_publish_progress,
+                    job_id,
+                    sent_count,
+                    failed_count,
+                    failed_ids,
+                    uncertain_ids,
+                )
+                await _push_live_update("running", force=False)
                 continue
 
             raw_opts = unpack_row_options((o1, o2, o3, o4, opts_json))
             if len(raw_opts) < 2:
                 failed_count += 1
                 failed_ids.append(qid)
+                await run_in_threadpool(
+                    _persist_publish_progress,
+                    job_id,
+                    sent_count,
+                    failed_count,
+                    failed_ids,
+                    uncertain_ids,
+                )
+                await _push_live_update("running", force=False)
                 continue
 
             opts = [x[:98] for x in raw_opts[:10]]
@@ -6471,6 +6557,8 @@ async def _execute_publish_job(
                 kwargs["open_period"] = open_period
 
             delivered = False
+            delivery_uncertain = False
+            poll_message = None
             attempts = 0
             while attempts < 4:
                 if _get_job_control(job_id) == "cancelled":
@@ -6479,7 +6567,37 @@ async def _execute_publish_job(
                 attempts += 1
                 try:
                     poll_message = await bot_app.bot.send_poll(**kwargs)
-                    if track_responses:
+                    delivered = True
+                    break
+                except RetryAfter as e:
+                    await asyncio.sleep(int(e.retry_after) + 1)
+                except BadRequest:
+                    logger.exception("Telegram rejected question %s for job %s", qid, job_id)
+                    break
+                except NetworkError:
+                    logger.exception("Delivery outcome is unknown for question %s in job %s", qid, job_id)
+                    delivery_uncertain = True
+                    break
+                except TelegramError:
+                    logger.exception("Telegram failed to publish question %s for job %s", qid, job_id)
+                    break
+                except Exception as e:
+                    err_msg = str(e)
+                    if "retry after" in err_msg.lower() or "too many requests" in err_msg.lower():
+                        m = re.search(r"(\d+)", err_msg)
+                        await asyncio.sleep(int(m.group(1)) + 1 if m else 10)
+                    else:
+                        logger.exception("Delivery outcome is unknown for question %s in job %s", qid, job_id)
+                        delivery_uncertain = True
+                        break
+
+            if cancelled_early:
+                break
+
+            if delivered:
+                sent_count += 1
+                if track_responses:
+                    try:
                         await run_in_threadpool(
                             _register_publish_job_poll,
                             job_id,
@@ -6490,23 +6608,11 @@ async def _execute_publish_job(
                             "mcq",
                             current_correct,
                         )
-                    sent_count += 1
-                    delivered = True
-                    break
-                except RetryAfter as e:
-                    await asyncio.sleep(int(e.retry_after) + 1)
-                except Exception as e:
-                    err_msg = str(e)
-                    if "retry after" in err_msg.lower() or "too many requests" in err_msg.lower():
-                        m = re.search(r"(\d+)", err_msg)
-                        await asyncio.sleep(int(m.group(1)) + 1 if m else 10)
-                    else:
-                        break
-
-            if cancelled_early:
-                break
-
-            if not delivered:
+                    except Exception:
+                        logger.exception("Failed to register poll for question %s in job %s", qid, job_id)
+            elif delivery_uncertain:
+                uncertain_ids.append(qid)
+            else:
                 failed_count += 1
                 failed_ids.append(qid)
 
@@ -6522,6 +6628,7 @@ async def _execute_publish_job(
                     sent_count,
                     failed_count,
                     failed_ids,
+                    uncertain_ids,
                 )
                 await _push_live_update("running", force=False)
 
@@ -6530,6 +6637,10 @@ async def _execute_publish_job(
 
         if cancelled_early:
             final_status = "cancelled"
+        elif uncertain_ids and failed_count > 0:
+            final_status = "partial_failed"
+        elif uncertain_ids:
+            final_status = "partial_uncertain" if sent_count > 0 else "uncertain"
         else:
             final_status = "completed" if failed_count == 0 else ("partial_failed" if sent_count > 0 else "failed")
 
@@ -6540,11 +6651,16 @@ async def _execute_publish_job(
             sent_count,
             failed_count,
             failed_ids,
+            uncertain_ids,
         )
         await _push_live_update(final_status, force=True)
 
         target_name = target_label or "المحادثة الخاصة"
-        finish_msg = f"تمت عملية إرسال الاختبار إلى «{target_name}» (الحالة: {final_status}، تم إرسال {sent_count} من {total_requested})."
+        finish_msg = (
+            f"تمت عملية إرسال الاختبار إلى «{target_name}» (الحالة: {final_status}، "
+            f"تم إرسال {sent_count} من {total_requested}، متعذر مؤكد {failed_count}، "
+            f"نتيجة غير مؤكدة {len(uncertain_ids)})."
+        )
 
     await run_in_threadpool(
         write_audit_log,
@@ -6765,6 +6881,7 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
                 c.execute("""
                     SELECT id, actor_name, actor_tag, target_label, quiz_title,
                            total_count, sent_count, failed_count, failed_question_ids,
+                           uncertain_count, uncertain_question_ids,
                            status, created_at, completed_at, shuffle_questions, is_anonymous,
                            track_responses, written_delivery_method
                     FROM publish_jobs ORDER BY id DESC LIMIT 15
@@ -6773,6 +6890,7 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
                 c.execute("""
                     SELECT id, actor_name, actor_tag, target_label, quiz_title,
                            total_count, sent_count, failed_count, failed_question_ids,
+                           uncertain_count, uncertain_question_ids,
                            status, created_at, completed_at, shuffle_questions, is_anonymous,
                            track_responses, written_delivery_method
                     FROM publish_jobs WHERE actor_id = %s ORDER BY id DESC LIMIT 15
@@ -6782,6 +6900,7 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
     jobs = []
     for r in rows:
         f_ids = r[8] if isinstance(r[8], list) else (json.loads(r[8]) if r[8] else [])
+        uncertain_ids = r[10] if isinstance(r[10], list) else (json.loads(r[10]) if r[10] else [])
         total_c = r[5] or 0
         sent_c = r[6] or 0
         failed_c = r[7] or 0
@@ -6796,14 +6915,16 @@ def get_publish_jobs(x_telegram_init_data: str = Header(default="")):
             "sent_count": sent_c,
             "failed_count": failed_c,
             "failed_question_ids": f_ids,
+            "uncertain_count": r[9] or 0,
+            "uncertain_question_ids": uncertain_ids,
             "success_rate": rate,
-            "status": r[9],
-            "created_at": r[10].isoformat() if r[10] else None,
-            "completed_at": r[11].isoformat() if r[11] else None,
-            "shuffle_questions": bool(r[12]),
-            "is_anonymous": bool(r[13]) if r[13] is not None else True,
-            "track_responses": bool(r[14]) if r[14] is not None else False,
-            "written_delivery_method": r[15] or "classic",
+            "status": r[11],
+            "created_at": r[12].isoformat() if r[12] else None,
+            "completed_at": r[13].isoformat() if r[13] else None,
+            "shuffle_questions": bool(r[14]),
+            "is_anonymous": bool(r[15]) if r[15] is not None else True,
+            "track_responses": bool(r[16]) if r[16] is not None else False,
+            "written_delivery_method": r[17] or "classic",
         })
     return jobs
 

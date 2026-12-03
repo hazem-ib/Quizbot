@@ -4372,6 +4372,8 @@ input:focus, select:focus, textarea:focus {
         cancelled: "ملغي",
         completed: "مكتمل",
         partial_failed: "اكتمل مع تعذر بعض الأسئلة",
+        partial_uncertain: "اكتمل مع نتائج غير مؤكدة",
+        uncertain: "تعذر تأكيد نتيجة الإرسال",
         failed: "فشل النشر",
       };
       jobs.forEach(j => {
@@ -4390,6 +4392,7 @@ input:focus, select:focus, textarea:focus {
             </div>
             <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)} •
               سؤال مقالي مع إجابة مخفية وتقييم مشاركة</div>
+            <div class="log-desc">تم الإرسال: ${j.sent_count} • متعذر مؤكد: ${j.failed_count} • نتيجة غير مؤكدة: ${j.uncertain_count || 0}</div>
             ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
             ${responsesBtn ? `<div id="publishResponses-${j.id}" style="display:none; margin-top:10px;"></div>` : ""}
           </div>`;

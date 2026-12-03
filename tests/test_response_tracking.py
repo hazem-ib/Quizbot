@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from telegram import Poll
+from telegram.error import TimedOut
 
 from api.index import (
     _answer_written_callback,
@@ -288,6 +289,180 @@ class PublishResponseTrackingTests(unittest.TestCase):
         self.assertEqual(registrations[0][2], "poll-mcq")
         self.assertEqual(registrations[0][4], ["First", "Second"])
         self.assertEqual(registrations[0][6], 1)
+
+    def test_sent_question_is_not_counted_failed_when_tracking_storage_fails(self):
+        question_row = (
+            8, "MCQ prompt", "First", "Second", "-", "-", None, 1, "",
+            "mcq", "", "",
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=10)),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-mcq"),
+                message_id=15,
+            )),
+            edit_message_text=AsyncMock(),
+        )
+
+        class BotApplication:
+            def __init__(self):
+                self.bot = bot
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        finalized = []
+
+        async def threadpool_stub(function, *args, **kwargs):
+            if function.__name__ == "_load_publish_job_rows":
+                return {8: question_row}
+            if function.__name__ == "_register_publish_job_poll":
+                raise RuntimeError("database unavailable")
+            if function.__name__ == "_finalize_publish_job":
+                finalized.append(args)
+
+        async def run_publish():
+            with (
+                patch("api.index.build_bot_app", return_value=BotApplication()),
+                patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+            ):
+                await _execute_publish_job(
+                    103,
+                    [8],
+                    -123,
+                    "Test group",
+                    None,
+                    0,
+                    False,
+                    False,
+                    True,
+                    None,
+                    "",
+                    {"user_id": 42, "name": "Owner", "tag": "Owner"},
+                    track_responses=True,
+                )
+
+        asyncio.run(run_publish())
+
+        self.assertEqual(finalized[0][1:6], ("completed", 1, 0, [], []))
+
+    def test_timed_out_poll_is_uncertain_and_not_added_to_retry_failures(self):
+        question_row = (
+            8, "MCQ prompt", "First", "Second", "-", "-", None, 1, "",
+            "mcq", "", "",
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=10)),
+            send_poll=AsyncMock(side_effect=TimedOut("request timed out")),
+            edit_message_text=AsyncMock(),
+        )
+
+        class BotApplication:
+            def __init__(self):
+                self.bot = bot
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        finalized = []
+
+        async def threadpool_stub(function, *args, **kwargs):
+            if function.__name__ == "_load_publish_job_rows":
+                return {8: question_row}
+            if function.__name__ == "_finalize_publish_job":
+                finalized.append(args)
+
+        async def run_publish():
+            with (
+                patch("api.index.build_bot_app", return_value=BotApplication()),
+                patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+            ):
+                await _execute_publish_job(
+                    104,
+                    [8],
+                    -123,
+                    "Test group",
+                    None,
+                    0,
+                    False,
+                    False,
+                    True,
+                    None,
+                    "",
+                    {"user_id": 42, "name": "Owner", "tag": "Owner"},
+                )
+
+        asyncio.run(run_publish())
+
+        self.assertEqual(finalized[0][1:6], ("uncertain", 0, 0, [], [8]))
+
+    def test_sent_written_poll_is_not_failed_when_followup_answer_message_fails(self):
+        question_row = (
+            9, "Essay prompt", "-", "-", "-", "-", None, 0, "",
+            "written", "", "Reference answer " * 100,
+        )
+
+        async def send_message(**kwargs):
+            if kwargs["chat_id"] == 42:
+                return SimpleNamespace(message_id=10)
+            raise RuntimeError("destination unavailable")
+
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=send_message),
+            send_poll=AsyncMock(return_value=SimpleNamespace(
+                poll=SimpleNamespace(id="poll-written"),
+                message_id=15,
+            )),
+            edit_message_text=AsyncMock(),
+        )
+
+        class BotApplication:
+            def __init__(self):
+                self.bot = bot
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        finalized = []
+
+        async def threadpool_stub(function, *args, **kwargs):
+            if function.__name__ == "_load_publish_job_rows":
+                return {9: question_row}
+            if function.__name__ == "_finalize_publish_job":
+                finalized.append(args)
+
+        async def run_publish():
+            with (
+                patch("api.index.build_bot_app", return_value=BotApplication()),
+                patch("api.index.run_in_threadpool", new=AsyncMock(side_effect=threadpool_stub)),
+            ):
+                await _execute_publish_job(
+                    105,
+                    [9],
+                    -123,
+                    "Test group",
+                    None,
+                    0,
+                    False,
+                    False,
+                    True,
+                    None,
+                    "",
+                    {"user_id": 42, "name": "Owner", "tag": "Owner"},
+                )
+
+        asyncio.run(run_publish())
+
+        self.assertEqual(finalized[0][1:6], ("completed", 1, 0, [], []))
 
 
 if __name__ == "__main__":
