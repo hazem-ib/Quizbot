@@ -1,17 +1,111 @@
 import unittest
 from unittest.mock import patch
 
+from fastapi import BackgroundTasks, HTTPException
+
 from api.index import (
+    RetryFailedReq,
     _job_controls,
     _format_live_job_card,
     _format_written_question,
     _can_control_publish_job,
+    _prepare_failed_publish_retry,
     _set_job_control,
+    retry_failed_questions,
     execute_publish_job,
 )
 
 
+class _RetryCursor:
+    def __init__(self, job_row, question_rows):
+        self.job_row = job_row
+        self.question_rows = question_rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+    def execute(self, query, params=None):
+        pass
+
+    def fetchone(self):
+        return self.job_row
+
+    def fetchall(self):
+        return self.question_rows
+
+
+class _RetryConnection:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+    def cursor(self):
+        return self._cursor
+
+
 class PublishJobControlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_endpoint_offloads_database_work_and_queues_job(self):
+        actor = {
+            "role": "admin",
+            "user_id": 25,
+            "name": "Admin",
+            "tag": "مشرف",
+            "can_publish": True,
+        }
+        retry = {
+            "bank_id": 4,
+            "target_type": "private",
+            "comm_id": None,
+            "target_label": "المحادثة الخاصة",
+            "topic_id": None,
+            "target_chat": 25,
+            "quiz_title": "مراجعة",
+            "valid_failed_ids": [31],
+            "delay_sec": 0,
+            "shuffle_options": False,
+            "open_period": None,
+            "shuffle_questions": False,
+            "is_anonymous": True,
+            "track_responses": False,
+            "written_delivery_method": "classic",
+            "show_question_category": False,
+            "show_section_counts": False,
+            "send_titles": False,
+        }
+        offloaded_calls = []
+
+        async def run_in_threadpool_stub(function, *args):
+            offloaded_calls.append(function)
+            return function(*args)
+
+        background_tasks = BackgroundTasks()
+        with (
+            patch("api.index.verify_actor", return_value=actor),
+            patch("api.index._prepare_failed_publish_retry", return_value=retry),
+            patch("api.index._create_failed_publish_retry_job", return_value=99),
+            patch("api.index.run_in_threadpool", side_effect=run_in_threadpool_stub),
+            patch("api.index._set_job_control") as set_job_control,
+        ):
+            result = await retry_failed_questions(
+                RetryFailedReq(job_id=12),
+                background_tasks,
+                "valid-init-data",
+            )
+
+        self.assertEqual(result["job_id"], 99)
+        self.assertEqual(result["retried_count"], 1)
+        self.assertEqual(len(offloaded_calls), 3)
+        self.assertEqual(len(background_tasks.tasks), 1)
+        set_job_control.assert_called_once_with(99, "running")
+
     async def test_worker_preserves_early_pause_and_clears_control_state(self):
         job_id = 912345
         _set_job_control(job_id, "paused")
@@ -37,6 +131,36 @@ class PublishJobControlTests(unittest.IsolatedAsyncioTestCase):
                 await execute_publish_job(job_id, [])
 
         self.assertNotIn(job_id, _job_controls)
+
+    def test_retry_job_preparation_keeps_only_failed_questions_that_still_exist(self):
+        job_row = (
+            12, 25, 4, "private", None, "المحادثة الخاصة", "مراجعة",
+            [31, 32], 0, False, None, False, True, False, "classic",
+            False, False, False,
+        )
+        cursor = _RetryCursor(job_row, [(31,)])
+        actor = {"role": "admin", "user_id": 25}
+
+        with patch("api.index.PooledConn", return_value=_RetryConnection(cursor)):
+            retry = _prepare_failed_publish_retry(12, actor)
+
+        self.assertEqual(retry["valid_failed_ids"], [31])
+        self.assertEqual(retry["target_chat"], 25)
+        self.assertEqual(retry["target_label"], "المحادثة الخاصة")
+        self.assertFalse(retry["track_responses"])
+
+    def test_retry_job_preparation_rejects_missing_failed_questions(self):
+        job_row = (
+            12, 25, 4, "private", None, "المحادثة الخاصة", "مراجعة",
+            [31], 0, False, None, False, True, False, "classic",
+            False, False, False,
+        )
+        cursor = _RetryCursor(job_row, [])
+        actor = {"role": "admin", "user_id": 25}
+
+        with patch("api.index.PooledConn", return_value=_RetryConnection(cursor)):
+            with self.assertRaisesRegex(HTTPException, "لم تعد موجودة"):
+                _prepare_failed_publish_retry(12, actor)
 
 
 class WrittenQuestionFormattingTests(unittest.TestCase):

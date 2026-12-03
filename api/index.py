@@ -6872,16 +6872,7 @@ def get_publish_job_responses(job_id: int, x_telegram_init_data: str = Header(de
     }
 
 
-@app.post("/api/publish_jobs/retry_failed")
-@app.post("/publish_jobs/retry_failed")
-async def retry_failed_questions(
-    req: RetryFailedReq,
-    background_tasks: BackgroundTasks,
-    x_telegram_init_data: str = Header(default=""),
-):
-    actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية إرسال الاختبارات.")
-
+def _prepare_failed_publish_retry(job_id: int, actor: Dict[str, Any]) -> Dict[str, Any]:
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
@@ -6891,7 +6882,7 @@ async def retry_failed_questions(
                           written_delivery_method, show_question_category, show_section_counts,
                           send_titles
                    FROM publish_jobs WHERE id = %s""",
-                (req.job_id,),
+                (job_id,),
             )
             row = c.fetchone()
             if not row:
@@ -6928,26 +6919,36 @@ async def retry_failed_questions(
             if not valid_failed_ids:
                 raise HTTPException(status_code=400, detail="الأسئلة المتعذرة لم تعد موجودة في قاعدة البيانات.")
 
-            shuf_q = bool(row[11])
-            is_anon = bool(row[12]) if row[12] is not None else True
-            track_responses = bool(row[13])
-            written_delivery_method = row[14] or "classic"
-            if written_delivery_method not in ("classic", "reveal"):
-                raise HTTPException(status_code=500, detail="طريقة إرسال الأسئلة المقالية في العملية غير صالحة.")
+    shuf_q = bool(row[11])
+    is_anon = bool(row[12]) if row[12] is not None else True
+    track_responses = bool(row[13])
+    written_delivery_method = row[14] or "classic"
+    if written_delivery_method not in ("classic", "reveal"):
+        raise HTTPException(status_code=500, detail="طريقة إرسال الأسئلة المقالية في العملية غير صالحة.")
 
-    if track_responses and target_type == "saved_comm":
-        bot_app = build_bot_app()
-        try:
-            async with bot_app:
-                target_info = await bot_app.bot.get_chat(target_chat)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"تعذر التحقق من نوع الوجهة لتسجيل الإجابات. ({exc})",
-            ) from exc
-        if target_info.type == "channel":
-            raise HTTPException(status_code=400, detail="لا يمكن تسجيل الإجابات في القنوات.")
+    return {
+        "bank_id": row[2],
+        "target_type": target_type,
+        "comm_id": comm_id,
+        "target_label": target_label,
+        "topic_id": topic_id,
+        "target_chat": target_chat,
+        "quiz_title": row[6] or "",
+        "valid_failed_ids": valid_failed_ids,
+        "delay_sec": row[8] or 0.0,
+        "shuffle_options": bool(row[9]),
+        "open_period": row[10],
+        "shuffle_questions": shuf_q,
+        "is_anonymous": is_anon,
+        "track_responses": track_responses,
+        "written_delivery_method": written_delivery_method,
+        "show_question_category": bool(row[15]),
+        "show_section_counts": bool(row[16]),
+        "send_titles": bool(row[17]),
+    }
 
+
+def _create_failed_publish_retry_job(actor: Dict[str, Any], retry: Dict[str, Any]) -> int:
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
@@ -6964,54 +6965,82 @@ async def retry_failed_questions(
                     actor["user_id"],
                     actor["name"],
                     actor["tag"],
-                    row[2],
-                    target_type,
-                    comm_id,
-                    target_label,
-                    row[6] or "",
-                    len(valid_failed_ids),
-                    row[8] or 0.0,
-                    bool(row[9]),
-                    shuf_q,
-                    is_anon and not track_responses,
-                    track_responses,
-                    row[10],
-                    written_delivery_method,
-                    bool(row[15]),
-                    bool(row[16]),
-                    bool(row[17]),
+                    retry["bank_id"],
+                    retry["target_type"],
+                    retry["comm_id"],
+                    retry["target_label"],
+                    retry["quiz_title"],
+                    len(retry["valid_failed_ids"]),
+                    retry["delay_sec"],
+                    retry["shuffle_options"],
+                    retry["shuffle_questions"],
+                    retry["is_anonymous"] and not retry["track_responses"],
+                    retry["track_responses"],
+                    retry["open_period"],
+                    retry["written_delivery_method"],
+                    retry["show_question_category"],
+                    retry["show_section_counts"],
+                    retry["send_titles"],
                 ),
             )
-            new_job_id = c.fetchone()[0]
+            job_id = c.fetchone()[0]
         conn.commit()
+    return job_id
+
+
+@app.post("/api/publish_jobs/retry_failed")
+@app.post("/publish_jobs/retry_failed")
+async def retry_failed_questions(
+    req: RetryFailedReq,
+    background_tasks: BackgroundTasks,
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = await run_in_threadpool(verify_actor, x_telegram_init_data)
+    require_perm(actor, "can_publish", "لا تملك صلاحية إرسال الاختبارات.")
+    retry = await run_in_threadpool(_prepare_failed_publish_retry, req.job_id, actor)
+
+    if retry["track_responses"] and retry["target_type"] == "saved_comm":
+        bot_app = build_bot_app()
+        try:
+            async with bot_app:
+                target_info = await bot_app.bot.get_chat(retry["target_chat"])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"تعذر التحقق من نوع الوجهة لتسجيل الإجابات. ({exc})",
+            ) from exc
+        if target_info.type == "channel":
+            raise HTTPException(status_code=400, detail="لا يمكن تسجيل الإجابات في القنوات.")
+
+    new_job_id = await run_in_threadpool(_create_failed_publish_retry_job, actor, retry)
 
     _set_job_control(new_job_id, "running")
     background_tasks.add_task(
         execute_publish_job,
         new_job_id,
-        valid_failed_ids,
-        target_chat,
-        target_label,
-        topic_id,
-        row[8] or 0.0,
-        bool(row[9]),
-        shuf_q,
-        is_anon,
-        row[10],
-        row[6] or "",
+        retry["valid_failed_ids"],
+        retry["target_chat"],
+        retry["target_label"],
+        retry["topic_id"],
+        retry["delay_sec"],
+        retry["shuffle_options"],
+        retry["shuffle_questions"],
+        retry["is_anonymous"],
+        retry["open_period"],
+        retry["quiz_title"],
         actor,
         True,
-        bool(row[17]) or bool(row[16]),
-        track_responses,
-        written_delivery_method,
-        bool(row[15]),
-        bool(row[16]),
+        retry["send_titles"] or retry["show_section_counts"],
+        retry["track_responses"],
+        retry["written_delivery_method"],
+        retry["show_question_category"],
+        retry["show_section_counts"],
     )
     return {
         "status": "queued",
         "job_id": new_job_id,
-        "retried_count": len(valid_failed_ids),
-        "target_label": target_label,
+        "retried_count": len(retry["valid_failed_ids"]),
+        "target_label": retry["target_label"],
     }
 
 

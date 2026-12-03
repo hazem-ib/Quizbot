@@ -4437,11 +4437,24 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function retryJob(jobId) {
+      const button = document.querySelector(`#publishJobsList button[onclick="retryJob(${jobId})"]`);
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
       try {
         const res = await api("/api/publish_jobs/retry_failed", { method: "POST", body: JSON.stringify({ job_id: jobId }) });
         showToast(`تمت جدولة إعادة إرسال ${res.retried_count} سؤال.`);
-        await loadPublishJobs(true);
-      } catch (e) { showToast(e.message); }
+      } catch (e) {
+        showToast(e.message);
+        if (button) button.disabled = false;
+        return;
+      }
+
+      if (button) button.textContent = "تمت الجدولة";
+      try {
+        await loadPublishJobs();
+      } catch (e) {
+        showToast("تمت جدولة إعادة الإرسال، لكن تعذر تحديث القائمة. اضغط «تحديث» للتحقق من الحالة.");
+      }
     }
 
     function ensureCollectiveQuestionWindow() {
