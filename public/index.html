@@ -6,19 +6,68 @@
   <title>منظومة إدارة الاختبارات والنشر</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>
-    window.addEventListener("error", function (event) {
-      const msg = (event && event.message) || "خطأ غير متوقع في الواجهة";
-      const line = (event && event.lineno) || "";
-      const box = document.getElementById("authScreen") || document.body;
-      if (box) {
-        box.style.display = "flex";
-        box.innerHTML =
-          "<div style='max-width:480px;text-align:right;background:#111318;border:1px solid rgba(239,68,68,0.35);padding:18px;border-radius:16px;color:#fca5a5;font-family:monospace;white-space:pre-wrap;direction:ltr;'>" +
-          "Runtime Error: " + String(msg).replace(/</g, "&lt;") +
-          (line ? "\nLine: " + line : "") +
-          "</div>";
+    // قبل إتمام المصادقة فقط نعرض شاشة خطأ كاملة؛ بعدها أي خطأ عابر
+    // يظهر كتنبيه قابل للإغلاق ولا يمسح واجهة التطبيق أو حالة المستخدم.
+    window.__quizbotAuthDone = false;
+    (function () {
+      function escText(value) {
+        return String(value == null ? "" : value)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       }
-    });
+      function showRuntimeProblem(message, line) {
+        try {
+          var text = String(message || "خطأ غير متوقع في الواجهة");
+          if (!window.__quizbotAuthDone) {
+            var box = document.getElementById("authScreen");
+            if (box) {
+              box.style.display = "flex";
+              box.innerHTML =
+                "<div style='max-width:480px;text-align:right;background:#111318;border:1px solid rgba(239,68,68,0.35);padding:18px;border-radius:16px;color:#fca5a5;font-family:monospace;white-space:pre-wrap;direction:ltr;'>" +
+                "Runtime Error: " + escText(text) +
+                (line ? "\nLine: " + escText(line) : "") +
+                "</div>";
+              return;
+            }
+            // الخطأ حدث قبل بناء DOM: أعد المحاولة بعد اكتمال التحليل.
+            if (document.readyState === "loading") {
+              document.addEventListener("DOMContentLoaded", function () {
+                showRuntimeProblem(text, line);
+              }, { once: true });
+              return;
+            }
+          }
+          var banner = document.getElementById("runtimeErrorBanner");
+          if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "runtimeErrorBanner";
+            banner.className = "runtime-error-banner";
+            banner.setAttribute("role", "alert");
+            var label = document.createElement("span");
+            label.id = "runtimeErrorBannerText";
+            var closeBtn = document.createElement("button");
+            closeBtn.type = "button";
+            closeBtn.className = "runtime-error-close";
+            closeBtn.textContent = "إغلاق";
+            closeBtn.addEventListener("click", function () { banner.remove(); });
+            banner.appendChild(label);
+            banner.appendChild(closeBtn);
+            document.body.appendChild(banner);
+          }
+          var labelEl = document.getElementById("runtimeErrorBannerText");
+          if (labelEl) {
+            labelEl.textContent = "حدث خطأ غير متوقع، لكن يمكنك متابعة العمل: " + text;
+          }
+        } catch (_) { /* معالج الأخطاء نفسه يجب ألا يرمي أبداً */ }
+      }
+      window.addEventListener("error", function (event) {
+        showRuntimeProblem(event && event.message, event && event.lineno);
+      });
+      window.addEventListener("unhandledrejection", function (event) {
+        var reason = event && event.reason;
+        var message = reason && reason.message ? reason.message : String(reason || "");
+        showRuntimeProblem(message || "تعذر إكمال عملية غير متزامنة");
+      });
+    })();
   </script>
   <style>:root {
   --bg: #000000;
@@ -499,6 +548,27 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .toast { max-width:520px; padding:12px 18px; border-radius:22px; font-size:.88rem; line-height:1.5; color:#fff; text-align:center;
   background:rgba(44,44,46,.82); backdrop-filter:blur(26px) saturate(170%); -webkit-backdrop-filter:blur(26px) saturate(170%);
   border:.5px solid rgba(255,255,255,.16); box-shadow: 0 14px 34px rgba(0,0,0,.55); }
+.sound-toggle-btn {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  background: rgba(255,255,255,.07); color: #e4e4e7;
+  padding: 5px 10px; border: 1px solid rgba(255,255,255,.08); border-radius: 999px;
+  font-size: .72rem; font-weight: 650; line-height: 1.4;
+}
+.sound-toggle-btn:active { opacity: .65; }
+.sound-toggle-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.runtime-error-banner {
+  position: fixed; top: 12px; left: 14px; right: 14px; z-index: 99998;
+  max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; border-radius: 16px; font-size: .84rem; line-height: 1.5;
+  color: #fecaca; background: rgba(60, 18, 18, .92);
+  border: 1px solid rgba(255, 69, 58, .4); box-shadow: 0 14px 34px rgba(0,0,0,.55);
+}
+.runtime-error-banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.runtime-error-close {
+  flex-shrink: 0; cursor: pointer; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(255,255,255,.08); color: #fff; border-radius: 999px;
+  padding: 4px 12px; font-size: .78rem; font-weight: 650;
+}
 
 :root {
   --bg: #090a0d;
@@ -797,6 +867,9 @@ input:focus, select:focus, textarea:focus {
       </div>
       <div class="header-meta">
         <span id="tagBadge" class="badge-tag">...</span>
+        <button type="button" id="soundToggleBtn" class="sound-toggle-btn"
+          aria-pressed="true" aria-label="كتم المؤثرات الصوتية" title="المؤثرات الصوتية"
+          onclick="toggleSoundEffects()">🔊 الصوت</button>
       </div>
     </div>
     <div id="startupLoadError" class="card startup-load-error" hidden role="alert">
@@ -975,7 +1048,7 @@ input:focus, select:focus, textarea:focus {
         </div>
 
         <div class="row-actions" style="margin-top:4px;">
-          <button type="button" class="btn btn-sm btn-success" onclick="saveAsNewTemplate()">
+          <button type="button" class="btn btn-sm btn-success" id="btnSaveTemplate" onclick="saveAsNewTemplate()">
             <svg class="ico ico-sm"><use href="#i-save"/></svg> حفظ كقالب جديد
           </button>
           <button type="button" class="btn btn-sm btn-primary-glass" id="btnUpdateTemplate" disabled onclick="updateSelectedTemplate()">
@@ -1492,7 +1565,7 @@ input:focus, select:focus, textarea:focus {
 
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('qModal')">إلغاء</button>
-        <button class="btn btn-primary-glass" onclick="saveQuestion()">حفظ</button>
+        <button class="btn btn-primary-glass" id="btnSaveQuestion" onclick="saveQuestion()">حفظ</button>
       </div>
     </div>
   </div>
@@ -1505,7 +1578,7 @@ input:focus, select:focus, textarea:focus {
       <select id="transferTargetBank"></select>
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('transferModal')">إلغاء</button>
-        <button class="btn btn-primary-glass" onclick="confirmTransferQuestion()">تأكيد</button>
+        <button class="btn btn-primary-glass" id="btnConfirmTransfer" onclick="confirmTransferQuestion()">تأكيد</button>
       </div>
     </div>
   </div>
@@ -1517,7 +1590,7 @@ input:focus, select:focus, textarea:focus {
       <input type="text" id="newBankName" placeholder="اسم البنك" />
       <div style="display:flex; gap:8px;">
         <button class="btn btn-outline" onclick="closeModal('newBankModal')">إلغاء</button>
-        <button class="btn btn-primary-glass" onclick="createBank()">إنشاء</button>
+        <button class="btn btn-primary-glass" id="btnCreateBank" onclick="createBank()">إنشاء</button>
       </div>
     </div>
   </div>
@@ -1823,6 +1896,7 @@ input:focus, select:focus, textarea:focus {
     let adminsCache = [];
     let questionsCache = [];
     let publishQuestionsCache = [];
+    let publishQuestionsBankId = null;
     let collectiveQuestionsCache = [];
     let selectedCollectiveQuestionIds = new Set();
     let participantQuestionIds = new Set();
@@ -1851,6 +1925,7 @@ input:focus, select:focus, textarea:focus {
     let pdfStudioItems = [];
     let pdfAvailableCategories = [];
     let pdfSelectedCategories = new Set();
+    let pdfVisibleItems = [];
     let pdfCustomHeadings = [];
     let jobsPollTimer = null;
     let csvUploadRequestId = "";
@@ -2064,13 +2139,13 @@ input:focus, select:focus, textarea:focus {
         const rangeEnd = Math.min(items.length, rangeStart + SW_MAX_ITEMS);
         busy = true;
         renderRange(rangeStart, rangeEnd);
-        const target = containerEl.querySelector(`[data-sw-idx="${index}"]`);
+        const target = containerEl.querySelector(`[data-sw-idx="${Number(index)}"]`);
         const targetHeight = target?.offsetHeight || getAvgHeight();
         heights.set(index, targetHeight + 12);
         syncSpacers();
         busy = false;
         requestAnimationFrame(() => {
-          containerEl.querySelector(`[data-sw-idx="${index}"]`)
+          containerEl.querySelector(`[data-sw-idx="${Number(index)}"]`)
             ?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
         return true;
@@ -2095,11 +2170,13 @@ input:focus, select:focus, textarea:focus {
     let pubSelectedIdsSet = new Set();
 
     function escHtml(str) {
-      return String(str || "")
+      if (str === null || str === undefined) return "";
+      return String(str)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function questionTypeBadgeHtml(type) {
@@ -2134,9 +2211,9 @@ input:focus, select:focus, textarea:focus {
         return;
       }
       list.innerHTML = orderedQuestions.map((question, index) => `
-        <div class="question-order-item" data-question-id="${question.id}">
-          <span class="question-order-position">${index + 1}</span>
-          <button type="button" class="question-order-grip" aria-label="ترتيب سؤال البنك ${question._bankNumber}"
+        <div class="question-order-item" data-question-id="${escHtml(question.id)}">
+          <span class="question-order-position">${escHtml(index + 1)}</span>
+          <button type="button" class="question-order-grip" aria-label="ترتيب سؤال البنك ${escHtml(question._bankNumber)}"
             title="اسحب لتغيير الترتيب" onpointerdown="startCollectiveQuestionDrag(event, this)"
             onkeydown="moveCollectiveQuestionWithKeyboard(event, this)">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -2146,7 +2223,7 @@ input:focus, select:focus, textarea:focus {
             </svg>
           </button>
           <div class="question-order-copy">
-            <small>سؤال البنك ${question._bankNumber} · ${questionTypeBadgeHtml(question.q_type)}</small>
+            <small>سؤال البنك ${escHtml(question._bankNumber)} · ${questionTypeBadgeHtml(question.q_type)}</small>
             <span title="${escHtml(question.question)}">${escHtml(question.question)}</span>
           </div>
         </div>`).join("");
@@ -2184,7 +2261,7 @@ input:focus, select:focus, textarea:focus {
       else list.insertBefore(sibling, item);
       const questionId = item.dataset.questionId;
       syncCollectiveQuestionOrderFromList();
-      document.querySelector(`#cqQuestionOrderList [data-question-id="${questionId}"] .question-order-grip`)?.focus();
+      document.querySelector(`#cqQuestionOrderList [data-question-id="${CSS.escape(String(questionId))}"] .question-order-grip`)?.focus();
     }
 
     document.addEventListener("pointermove", event => {
@@ -2217,6 +2294,174 @@ input:focus, select:focus, textarea:focus {
         .replace(/\u2029/g, "\\u2029");
       return escHtml(literal);
     }
+
+    // معرّف آمن داخل معالج inline: الأعداد الصحيحة تبقى أعداداً (للمقارنات
+    // الصارمة === في الكود)، وأي قيمة أخرى تُمرَّر كنص مُهرَّب بالكامل
+    // حتى لا تتحول إلى كود منفَّذ لو تغيّر نوع المعرّف القادم من API.
+    function safeIdArg(value) {
+      if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+      const text = String(value === null || value === undefined ? "" : value).trim();
+      if (/^-?(0|[1-9]\d*)$/.test(text)) {
+        const num = Number(text);
+        if (Number.isSafeInteger(num)) return String(num);
+      }
+      return inlineJsString(value === null || value === undefined ? "" : value);
+    }
+
+    function safeIdListArg(values) {
+      return "[" + (values || []).map(safeIdArg).join(",") + "]";
+    }
+
+    // ---- رموز تحميل لمنع سباقات الطلبات: كل مورد له عدّاد متزايد،
+    // والاستجابة القديمة (stale) تُتجاهل بدل أن ترسم فوق بيانات أحدث.
+    const loadTokens = Object.create(null);
+    function nextLoadToken(key) {
+      loadTokens[key] = (loadTokens[key] || 0) + 1;
+      return loadTokens[key];
+    }
+    function isCurrentLoad(key, token) {
+      return loadTokens[key] === token;
+    }
+
+    // إعادة قيمة <select> بعد إعادة بنائه إن كانت ما تزال موجودة.
+    function restoreSelectValue(select, previousValue) {
+      if (!select || previousValue === null || previousValue === undefined || previousValue === "") {
+        return false;
+      }
+      const wanted = String(previousValue);
+      const exists = Array.from(select.options).some(option => option.value === wanted);
+      if (exists) select.value = wanted;
+      return exists;
+    }
+
+    // ---- منع الإرسال المزدوج: علم in-flight + تعطيل الزر حتى الانتهاء.
+    const inFlightActions = new Set();
+    function beginSubmit(actionKey, buttonId) {
+      if (inFlightActions.has(actionKey)) return null;
+      inFlightActions.add(actionKey);
+      const button = buttonId ? document.getElementById(buttonId) : null;
+      const wasDisabled = button ? button.disabled : false;
+      if (button) button.disabled = true;
+      let released = false;
+      return function releaseSubmit() {
+        if (released) return;
+        released = true;
+        inFlightActions.delete(actionKey);
+        if (button && document.contains(button)) button.disabled = wasDisabled;
+      };
+    }
+
+    // فصل نجاح العملية عن فشل تحديث القوائم بعدها: فشل التحديث لا يعني
+    // فشل الحفظ/النشر، ورسالته تقول ذلك صراحة حتى لا يُعاد الإرسال.
+    async function refreshAfterMutation(refreshFn, failureLabel) {
+      try {
+        const result = await refreshFn();
+        if (result === false) throw new Error("تعذر إكمال التحديث");
+        return true;
+      } catch (e) {
+        showToast(
+          `تم تنفيذ العملية بنجاح، لكن تعذر ${failureLabel || "تحديث القائمة"}: ${e.message} — لا حاجة لإعادة الإرسال.`,
+          4600, "warning"
+        );
+        return false;
+      }
+    }
+
+    // ================= المؤثرات الصوتية (WebAudio، بدون ملفات خارجية) =================
+    // نغمات قصيرة هادئة مولّدة برمجياً. السياق يُنشأ كسولاً عند أول تفاعل
+    // من المستخدم (سياسة autoplay)، وكل شيء ملفوف بـ try/catch حتى لا
+    // يعطّل الصوت أي تدفق في التطبيق أبداً.
+    const SOUND_STORAGE_KEY = "quizbot_sound_enabled";
+    let soundEnabled = true;
+    try {
+      soundEnabled = localStorage.getItem(SOUND_STORAGE_KEY) !== "0";
+    } catch (_) { soundEnabled = true; }
+    let audioCtx = null;
+
+    function ensureAudioContext() {
+      try {
+        if (!audioCtx) {
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          if (!Ctor) return null;
+          audioCtx = new Ctor();
+        }
+        if (audioCtx.state === "suspended") {
+          const resumed = audioCtx.resume();
+          if (resumed && resumed.catch) resumed.catch(() => {});
+        }
+        return audioCtx;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    // نغمة واحدة: مذبذب + مغلف كسب باضمحلال أسي.
+    function playTone(ctx, { freq, endFreq, type = "sine", startAt = 0, duration = 0.15, gain = 0.06 }) {
+      const t0 = ctx.currentTime + startAt;
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + duration);
+      amp.gain.setValueAtTime(0.0001, t0);
+      amp.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+      amp.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(amp).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    }
+
+    function playSound(kind) {
+      if (!soundEnabled) return;
+      try {
+        const ctx = ensureAudioContext();
+        if (!ctx) return;
+        if (kind === "tap") {
+          playTone(ctx, { freq: 740, endFreq: 620, type: "triangle", duration: 0.05, gain: 0.035 });
+        } else if (kind === "success") {
+          playTone(ctx, { freq: 659.25, duration: 0.16, gain: 0.065 });
+          playTone(ctx, { freq: 880, startAt: 0.09, duration: 0.22, gain: 0.055 });
+        } else if (kind === "complete") {
+          [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+            playTone(ctx, { freq, startAt: i * 0.07, duration: 0.18, gain: 0.05 });
+          });
+        } else if (kind === "error") {
+          playTone(ctx, { freq: 220, type: "triangle", duration: 0.16, gain: 0.055 });
+          playTone(ctx, { freq: 174.61, startAt: 0.11, type: "triangle", duration: 0.2, gain: 0.05 });
+        } else if (kind === "warning") {
+          playTone(ctx, { freq: 293.66, type: "triangle", duration: 0.14, gain: 0.05 });
+          playTone(ctx, { freq: 220, startAt: 0.1, type: "triangle", duration: 0.18, gain: 0.045 });
+        }
+      } catch (_) { /* الصوت اختياري دائماً */ }
+    }
+
+    function updateSoundToggleUI() {
+      const btn = document.getElementById("soundToggleBtn");
+      if (!btn) return;
+      btn.textContent = soundEnabled ? "🔊 الصوت" : "🔇 الصوت";
+      btn.setAttribute("aria-pressed", soundEnabled ? "true" : "false");
+      btn.setAttribute("aria-label", soundEnabled ? "كتم المؤثرات الصوتية" : "تشغيل المؤثرات الصوتية");
+    }
+
+    function toggleSoundEffects() {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem(SOUND_STORAGE_KEY, soundEnabled ? "1" : "0"); } catch (_) {}
+      updateSoundToggleUI();
+      if (soundEnabled) playSound("success");
+      showToast(soundEnabled ? "تم تشغيل المؤثرات الصوتية." : "تم كتم المؤثرات الصوتية.");
+    }
+
+    // تهيئة الصوت عند أول إيماءة + صوت نقرة خفيف للأزرار الرئيسية فقط.
+    document.addEventListener("pointerdown", () => { if (soundEnabled) ensureAudioContext(); }, { passive: true });
+    document.addEventListener("click", event => {
+      try {
+        const btn = event.target && event.target.closest
+          ? event.target.closest(".btn-primary-glass, .btn-success")
+          : null;
+        if (!btn || btn.disabled) return;
+        playSound("tap");
+      } catch (_) {}
+    });
 
     function sanitizeTelegramHtml(markup) {
       const allowedTags = new Set([
@@ -2262,7 +2507,9 @@ input:focus, select:focus, textarea:focus {
       return fragment;
     }
 
-    function showToast(msg, ms = 3200) {
+    // kind: "success" | "complete" | "error" | "warning" | undefined (محايد)
+    // الصوت والاهتزاز يتبعان النوع؛ المحايد بلا صوت حتى لا نزعج المستخدم.
+    function showToast(msg, ms = 3200, kind) {
       let stack = document.getElementById("toastStack");
       if (!stack) {
         stack = document.createElement("div");
@@ -2274,8 +2521,14 @@ input:focus, select:focus, textarea:focus {
       el.className = "toast";
       el.textContent = msg;
       stack.appendChild(el);
+      if (kind) playSound(kind);
       if (tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred) {
-        try { tg.HapticFeedback.notificationOccurred("success"); } catch (_) {}
+        const haptic = kind === "error" ? "error"
+          : kind === "warning" ? "warning"
+          : (kind === "success" || kind === "complete") ? "success" : null;
+        if (haptic) {
+          try { tg.HapticFeedback.notificationOccurred(haptic); } catch (_) {}
+        }
       }
       setTimeout(() => {
         el.style.transition = "opacity .25s, transform .25s";
@@ -2285,17 +2538,104 @@ input:focus, select:focus, textarea:focus {
       }, ms);
     }
 
+    // تنسيق detail القادم من FastAPI: نص، أو قائمة أخطاء تحقق (422)
+    // فيها msg/loc، أو كائن — بدل "[object Object]" في التنبيهات.
+    function formatApiDetail(detail) {
+      if (detail === null || detail === undefined || detail === "") return "";
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) {
+        return detail.map(item => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object") {
+            const msg = item.msg || item.message || item.detail || "";
+            const loc = Array.isArray(item.loc)
+              ? item.loc.filter(part => part !== "body").join(".")
+              : "";
+            if (msg) return loc ? `${loc}: ${msg}` : String(msg);
+            try { return JSON.stringify(item); } catch (_) { return ""; }
+          }
+          return String(item);
+        }).filter(Boolean).join("؛ ");
+      }
+      if (typeof detail === "object") {
+        const msg = detail.msg || detail.message || detail.detail || detail.error;
+        if (msg) return formatApiDetail(msg);
+        try { return JSON.stringify(detail); } catch (_) { return ""; }
+      }
+      return String(detail);
+    }
+
+    // options.timeoutMs اختياري؛ الافتراضي 30 ثانية، ورفع الملفات أطول.
     async function api(url, options = {}) {
-      const headers = options.headers || {};
+      const { timeoutMs, signal: externalSignal, ...fetchOptions } = options;
+      const headers = { ...(options.headers || {}) };
       headers["X-Telegram-Init-Data"] = initData;
-      if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-      const res = await fetch(url, { ...options, headers });
-      const rawText = await res.text();
+      const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+      if (options.body !== undefined && !isFormData && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+      const effectiveTimeout = timeoutMs || (isFormData ? 180000 : 30000);
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let timedOut = false;
+      let timer = null;
+      let onExternalAbort = null;
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; controller.abort(); }, effectiveTimeout);
+        if (externalSignal) {
+          if (externalSignal.aborted) controller.abort();
+          else {
+            onExternalAbort = () => controller.abort();
+            externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+          }
+        }
+      }
+      let res;
+      let rawText;
+      try {
+        res = await fetch(url, {
+          ...fetchOptions,
+          headers,
+          signal: controller ? controller.signal : externalSignal,
+        });
+        rawText = await res.text();
+      } catch (err) {
+        if (timedOut) {
+          const timeoutError = new Error(
+            "انتهت مهلة الطلب؛ تحقق من الاتصال ثم حاول مرة أخرى. قد تكون العملية قد اكتملت على الخادم رغم انقطاع الرد."
+          );
+          timeoutError.code = "timeout";
+          throw timeoutError;
+        }
+        if (err && err.name === "AbortError") throw err;
+        const networkError = new Error("تعذر الاتصال بالخادم؛ تحقق من الإنترنت ثم حاول مرة أخرى.");
+        networkError.cause = err;
+        throw networkError;
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (externalSignal && onExternalAbort) {
+          externalSignal.removeEventListener("abort", onExternalAbort);
+        }
+      }
       let data = {};
-      try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
+      let parsed = true;
+      if (rawText) {
+        try { data = JSON.parse(rawText); } catch (_) { parsed = false; }
+      }
       if (!res.ok) {
-        const error = new Error(data.detail || `فشل الطلب (${res.status})`);
+        const detail = parsed && data && typeof data === "object"
+          ? formatApiDetail(data.detail !== undefined ? data.detail : data.message)
+          : "";
+        const fallback = !parsed && rawText
+          ? rawText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
+          : "";
+        const error = new Error(detail || fallback || `فشل الطلب (${res.status})`);
         error.status = res.status;
+        throw error;
+      }
+      if (!parsed) {
+        const error = new Error("وصل رد غير متوقع من الخادم (ليس JSON)؛ حدّث الصفحة وحاول مرة أخرى.");
+        error.status = res.status;
+        error.code = "non_json_response";
         throw error;
       }
       return data;
@@ -2308,7 +2648,7 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("userSubHandle").textContent = subHandle;
 
       const avatarBox = document.getElementById("userAvatar");
-      if (tgUser.photo_url) {
+      if (tgUser.photo_url && /^https?:\/\//i.test(tgUser.photo_url)) {
         avatarBox.innerHTML = `<img src="${escHtml(tgUser.photo_url)}" alt="" />`;
       } else {
         const initials = fullName.split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "U";
@@ -2362,9 +2702,13 @@ input:focus, select:focus, textarea:focus {
         let lastError;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const requests = [loadBanks(), loadCommunities(), loadPublishJobs(false), loadTemplates()];
+            const startupOpts = { silent: true, rethrow: true };
+            const requests = [
+              loadBanks(startupOpts), loadCommunities(startupOpts),
+              loadPublishJobs(false, startupOpts), loadTemplates(startupOpts),
+            ];
             if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
-              requests.push(loadCollectiveQuizzes(), loadCollectiveQuizSettings());
+              requests.push(loadCollectiveQuizzes(startupOpts), loadCollectiveQuizSettings(startupOpts));
             }
             const results = await Promise.allSettled(requests);
             const failedRequest = results.find(result => result.status === "rejected");
@@ -2400,6 +2744,8 @@ input:focus, select:focus, textarea:focus {
         return;
       }
 
+      window.__quizbotAuthDone = true;
+      updateSoundToggleUI();
       renderUserHeader(currentActor);
       applyPermissionsToUI(currentActor);
       document.getElementById("authScreen").style.display = "none";
@@ -2524,18 +2870,18 @@ input:focus, select:focus, textarea:focus {
 
     function switchTab(tabName, navEl = null) {
       if (tabName === "diagnostics" && (!currentActor || (currentActor.role !== "owner" && !currentActor.can_view_diagnostics))) {
-        showToast("لا تملك صلاحية الوصول إلى صفحة الفحوصات.");
+        showToast("لا تملك صلاحية الوصول إلى صفحة الفحوصات.", 3200, "warning");
         return;
       }
       if (tabName === "collective-quizzes" &&
           (!currentActor || (currentActor.role !== "owner" && !currentActor.can_manage_collective_quizzes))) {
-        showToast("لا تملك صلاحية إدارة الاختبارات الجماعية.");
+        showToast("لا تملك صلاحية إدارة الاختبارات الجماعية.", 3200, "warning");
         return;
       }
       document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
       document.getElementById("tab-" + tabName).classList.add("active");
       document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
-      const targetNav = navEl || document.querySelector(`.nav-item[data-tab="${tabName}"]`);
+      const targetNav = navEl || document.querySelector(`.nav-item[data-tab="${CSS.escape(String(tabName))}"]`);
       if (targetNav) {
         targetNav.classList.add("active");
         updateNavLens(targetNav, true);
@@ -2612,6 +2958,7 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("swipeConfirmLabel").textContent = "اسحب للنهاية للتأكيد";
       handle.setAttribute("aria-label", `اسحب لتأكيد: ${actionLabel}`);
       content.toggleAttribute("data-danger", danger);
+      if (danger) playSound("warning");
       track.removeAttribute("data-dragging");
       track.removeAttribute("data-complete");
       setSwipeConfirmOffset(0);
@@ -2683,29 +3030,36 @@ input:focus, select:focus, textarea:focus {
       }
     });
 
-    async function loadBanks() {
-      banksCache = await api("/api/banks");
+    async function loadBanks(options = {}) {
+      const token = nextLoadToken("banks");
       const list = document.getElementById("banksList");
       const pubSelect = document.getElementById("pubBankSelect");
       const collectiveBankSelect = document.getElementById("cqBankSelect");
-      list.innerHTML = "";
-      pubSelect.innerHTML = "";
-      collectiveBankSelect.innerHTML = "";
-      collectiveQuestionsLoadedBankId = null;
+      const previousPubBank = pubSelect ? pubSelect.value : "";
+      const previousCollectiveBank = collectiveBankSelect ? collectiveBankSelect.value : "";
+      try {
+        const banks = await api("/api/banks");
+        if (!isCurrentLoad("banks", token)) return null;
+        banksCache = Array.isArray(banks) ? banks : [];
+        collectiveQuestionsLoadedBankId = null;
 
-      if (banksCache.length === 0) {
-        list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد بنوك أسئلة بعد.</div>`;
-        return;
-      }
+        if (banksCache.length === 0) {
+          list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد بنوك أسئلة بعد.</div>`;
+          pubSelect.innerHTML = "";
+          collectiveBankSelect.innerHTML = "";
+          publishQuestionsCache = [];
+          publishQuestionsBankId = null;
+          return true;
+        }
 
-      const listFrag = [];
-      const selFrag = [];
-      banksCache.forEach(b => {
-        const subMeta = [];
-        if (b.mcq_count) subMeta.push(`اختيار من متعدد: ${b.mcq_count}`);
-        if (b.written_count) subMeta.push(`مقالي: ${b.written_count}`);
-        if (b.title_count) subMeta.push(`عناوين: ${b.title_count}`);
-        const subLine = subMeta.length ? ` • ${subMeta.join(" | ")}` : "";
+        const listFrag = [];
+        const selFrag = [];
+        banksCache.forEach(b => {
+          const subMeta = [];
+          if (b.mcq_count) subMeta.push(`اختيار من متعدد: ${escHtml(b.mcq_count)}`);
+          if (b.written_count) subMeta.push(`مقالي: ${escHtml(b.written_count)}`);
+          if (b.title_count) subMeta.push(`عناوين: ${escHtml(b.title_count)}`);
+          const subLine = subMeta.length ? ` • ${subMeta.join(" | ")}` : "";
 
         listFrag.push(`
           <div class="card">
@@ -2714,31 +3068,50 @@ input:focus, select:focus, textarea:focus {
                 <strong style="font-size:1rem;">${escHtml(b.name)}</strong>
                 <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">بواسطة: ${escHtml(b.owner_name)}${subLine}</div>
               </div>
-              <span class="badge">${b.count} سؤال</span>
+              <span class="badge">${escHtml(b.count)} سؤال</span>
             </div>
             <div class="bank-actions-grid">
-              <button class="btn btn-sm btn-primary-glass" onclick="openBankQuestions(${b.id}, ${inlineJsString(b.name)}, ${b.can_edit}, ${b.can_delete})">
+              <button class="btn btn-sm btn-primary-glass" onclick="openBankQuestions(${safeIdArg(b.id)}, ${inlineJsString(b.name)}, ${Boolean(b.can_edit)}, ${Boolean(b.can_delete)})">
                 <svg class="ico ico-sm"><use href="#i-folder"/></svg> عرض المحتوى
               </button>
-              <button class="btn btn-sm btn-outline" onclick="openPdfStudioModal(${b.id}, ${inlineJsString(b.name)})">
+              <button class="btn btn-sm btn-outline" onclick="openPdfStudioModal(${safeIdArg(b.id)}, ${inlineJsString(b.name)})">
                 <svg class="ico ico-sm"><use href="#i-download"/></svg> تصدير PDF
               </button>
             </div>
             <div class="bank-secondary-bar">
-              <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(${b.id}, ${inlineJsString(b.name)})">
+              <button class="btn btn-sm btn-outline" onclick="openExportCsvModal(${safeIdArg(b.id)}, ${inlineJsString(b.name)})">
                 <svg class="ico ico-sm"><use href="#i-download"/></svg> CSV
               </button>
-              ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${b.id}, ${inlineJsString(b.name)})"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
-              ${b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${b.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+              ${b.can_edit ? `<button class="btn btn-sm btn-success" onclick="openAppendCsvModal(${safeIdArg(b.id)}, ${inlineJsString(b.name)})"><svg class="ico ico-sm"><use href="#i-upload"/></svg> دمج</button>` : ""}
+              ${b.can_delete ? `<button class="btn btn-sm btn-danger" onclick="deleteBank(${safeIdArg(b.id)})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
             </div>
           </div>`);
-        selFrag.push(`<option value="${b.id}">${escHtml(b.name)} (${b.count} سؤال)</option>`);
-      });
-      list.innerHTML = listFrag.join("");
-      pubSelect.innerHTML = selFrag.join("");
-      collectiveBankSelect.innerHTML = banksCache
-        .map(bank => `<option value="${bank.id}">${escHtml(bank.name)} (${bank.mcq_count + bank.written_count} سؤال)</option>`)
-        .join("");
+          selFrag.push(`<option value="${escHtml(b.id)}">${escHtml(b.name)} (${escHtml(b.count)} سؤال)</option>`);
+        });
+        list.innerHTML = listFrag.join("");
+        pubSelect.innerHTML = selFrag.join("");
+        collectiveBankSelect.innerHTML = banksCache
+          .map(bank => `<option value="${escHtml(bank.id)}">${escHtml(bank.name)} (${escHtml((bank.mcq_count || 0) + (bank.written_count || 0))} سؤال)</option>`)
+          .join("");
+        // الحفاظ على اختيار بنك النشر/الاختبار الجماعي عبر التحديثات
+        // حتى لا ينشر المستخدم من بنك مختلف عن المقصود.
+        const pubRestored = restoreSelectValue(pubSelect, previousPubBank);
+        restoreSelectValue(collectiveBankSelect, previousCollectiveBank);
+        if (!pubRestored && previousPubBank) {
+          publishQuestionsCache = [];
+          publishQuestionsBankId = null;
+          pubSelectedIdsSet = new Set();
+        }
+        return true;
+      } catch (e) {
+        if (!isCurrentLoad("banks", token)) return null;
+        if (!list.innerHTML.trim()) {
+          list.innerHTML = `<div class="card warn-box">تعذر تحميل بنوك الأسئلة: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل قائمة البنوك: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
     }
 
     async function syncCollectiveQuizBankData() {
@@ -2748,19 +3121,23 @@ input:focus, select:focus, textarea:focus {
         return;
       }
       const bankId = Number(bankSelect.value);
-      if (collectiveQuestionsLoadedBankId !== bankId || !collectiveQuestionsCache.length) {
-        await loadCollectiveQuestionOptions();
-      } else {
-        renderCollectiveQuestionOptions();
+      try {
+        if (collectiveQuestionsLoadedBankId !== bankId || !collectiveQuestionsCache.length) {
+          await loadCollectiveQuestionOptions();
+        } else {
+          renderCollectiveQuestionOptions();
+        }
+      } catch (e) {
+        showToast(`تعذر تحميل أسئلة بنك الاختبار الجماعي: ${e.message}`, 3800, "error");
       }
     }
 
     async function refreshBanksList() {
       try {
-        await loadBanks();
-        showToast("تم تحديث قائمة البنوك.");
+        await loadBanks({ silent: true, rethrow: true });
+        showToast("تم تحديث قائمة البنوك.", 3200, "success");
       } catch (e) {
-        showToast(`تعذر تحميل قائمة البنوك: ${e.message}`);
+        showToast(`تعذر تحميل قائمة البنوك: ${e.message}`, 3800, "error");
       }
     }
 
@@ -2768,12 +3145,17 @@ input:focus, select:focus, textarea:focus {
 
     async function createBank() {
       const name = document.getElementById("newBankName").value.trim();
-      if (!name) return showToast("يرجى إدخال اسم البنك.");
+      if (!name) return showToast("يرجى إدخال اسم البنك.", 3200, "warning");
+      const release = beginSubmit("createBank", "btnCreateBank");
+      if (!release) return;
       try {
         await api("/api/banks", { method: "POST", body: JSON.stringify({ name }) });
         closeModal("newBankModal");
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast("تم إنشاء البنك.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadBanks({ silent: true, rethrow: true }), "تحديث قائمة البنوك"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function deleteBank(id) {
@@ -2784,13 +3166,23 @@ input:focus, select:focus, textarea:focus {
         danger: true,
       });
       if (!confirmed) return;
+      const release = beginSubmit(`deleteBank:${id}`, null);
+      if (!release) return;
       try {
         await api(`/api/banks/${id}`, { method: "DELETE" });
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast("تم حذف البنك.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadBanks({ silent: true, rethrow: true }), "تحديث قائمة البنوك"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
-    async function openBankQuestions(bankId, bankName, canEdit, canDelete) {
+    async function openBankQuestions(bankId, bankName, canEdit, canDelete, options = {}) {
+      const token = nextLoadToken("bankQuestions");
+      const isSameBank = currentBankId !== null && String(currentBankId) === String(bankId);
+      const previousSearch = isSameBank ? document.getElementById("searchQ").value : "";
+      const previousType = isSameBank ? document.getElementById("filterQType").value : "all";
+      const previousCategory = isSameBank ? document.getElementById("filterQCategory").value : "all";
       currentBankId = bankId;
       currentBankName = bankName;
       currentBankCanEdit = Boolean(canEdit);
@@ -2805,28 +3197,48 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("bankMainActions").style.display = "grid";
       document.getElementById("bankOrderSaveControls").style.display = "none";
       document.getElementById("questionFiltersWrap").style.display = "";
-      document.getElementById("searchQ").value = "";
-      document.getElementById("filterQType").value = "all";
+      document.getElementById("searchQ").value = previousSearch;
+      document.getElementById("filterQType").value = previousType;
 
       switchTab("questions");
-      questionsCache = await api(`/api/banks/${bankId}/questions`);
+      const listEl = document.getElementById("questionsList");
+      if (!isSameBank) {
+        questionsCache = [];
+        listEl.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">جارٍ تحميل أسئلة البنك...</div>`;
+      }
+      try {
+        const questions = await api(`/api/banks/${bankId}/questions`);
+        // تجاهل استجابة بنك سابق وصلت متأخرة حتى لا تُرسم تحت عنوان بنك آخر
+        // ولا تُضاف أسئلة جديدة إلى بنك غير المعروض.
+        if (!isCurrentLoad("bankQuestions", token)) return null;
+        questionsCache = Array.isArray(questions) ? questions : [];
 
-      const catSel = document.getElementById("filterQCategory");
-      const cats = Array.from(new Set(questionsCache.map(q => (q.category || "").trim()).filter(Boolean)));
-      catSel.innerHTML = `<option value="all">كل التصنيفات (${cats.length})</option>` +
-        cats.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join("");
+        const catSel = document.getElementById("filterQCategory");
+        const cats = Array.from(new Set(questionsCache.map(q => (q.category || "").trim()).filter(Boolean)));
+        catSel.innerHTML = `<option value="all">كل التصنيفات (${escHtml(cats.length)})</option>` +
+          cats.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join("");
+        restoreSelectValue(catSel, previousCategory);
 
-      renderQuestions();
+        renderQuestions();
+        return true;
+      } catch (e) {
+        if (!isCurrentLoad("bankQuestions", token)) return null;
+        if (isSameBank && questionsCache.length) renderQuestions();
+        else listEl.innerHTML = `<div class="card warn-box">تعذر تحميل أسئلة هذا البنك: ${escHtml(e.message)}</div>`;
+        if (!options.silent) showToast(`تعذر تحميل أسئلة البنك: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
     }
 
     function buildSingleQuestionCardHtml(q) {
       const qt = (q.q_type || "mcq").toLowerCase();
       const actionsHtml = `
         <div class="row-actions" style="justify-content:center;">
-          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-          <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-          ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
+          ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
+          <button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+          ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
         </div>
       `;
 
@@ -2852,35 +3264,40 @@ input:focus, select:focus, textarea:focus {
               <span class="badge-written">سؤال مقالي</span>
               ${catBadge}
             </div>
-            <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
+            <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
             ${ansBlock}
             ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">المصدر / الشرح: ${escHtml(q.explanation)}</small>` : ""}
             <div class="row-actions">
-              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-              <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-              ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
+              ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
+              <button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+              ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
             </div>
           </div>`;
       }
 
-      const opts = (q.options && q.options.length >= 2) ? q.options : [q.opt1, q.opt2, q.opt3, q.opt4].filter(o => o && o !== "-");
-      const optsHtml = opts.map((opt, oIdx) => {
-        const letter = String.fromCharCode(65 + oIdx);
-        return `<div class="opt-item ${q.correct_idx === oIdx ? 'correct' : ''}">${letter}. ${escHtml(opt)}</div>`;
+      const rawOpts = (q.options && q.options.length >= 2)
+        ? q.options
+        : [q.opt1, q.opt2, q.opt3, q.opt4];
+      const optEntries = rawOpts
+        .map((value, idx) => ({ value, idx }))
+        .filter(entry => entry.value && entry.value !== "-");
+      const optsHtml = optEntries.map((entry, displayIdx) => {
+        const letter = String.fromCharCode(65 + displayIdx);
+        return `<div class="opt-item ${q.correct_idx === entry.idx ? 'correct' : ''}">${letter}. ${escHtml(entry.value)}</div>`;
       }).join("");
 
       return `
         <div class="card">
           ${catBadge ? `<div style="margin-bottom:8px;">${catBadge}</div>` : ""}
-          <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${q._displayNum}. ${escHtml(q.question)}</div>
+          <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
           ${optsHtml}
           ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">الشرح: ${escHtml(q.explanation)}</small>` : ""}
           <div class="row-actions">
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${q.id})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
-            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
-            <button class="btn btn-sm btn-outline" onclick="openTransferModal(${q.id}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
-            ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
+            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openQuestionModal(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل</button>` : ""}
+            ${currentBankCanEdit ? `<button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'move')"><svg class="ico ico-sm"><use href="#i-move"/></svg> نقل</button>` : ""}
+            <button class="btn btn-sm btn-outline" onclick="openTransferModal(${safeIdArg(q.id)}, 'copy')"><svg class="ico ico-sm"><use href="#i-copy"/></svg> نسخ</button>
+            ${currentBankCanDelete ? `<button class="btn btn-sm btn-danger" onclick="deleteQuestion(${safeIdArg(q.id)})"><svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف</button>` : ""}
           </div>
         </div>`;
     }
@@ -2898,8 +3315,8 @@ input:focus, select:focus, textarea:focus {
             return { ...question, _displayNum: questionNumber };
           });
         orderList.innerHTML = orderedItems.map(question => `
-          <div class="bank-order-item" data-question-id="${question.id}">
-            <button type="button" class="bank-order-grip" aria-label="ترتيب العنصر ${question.id}"
+          <div class="bank-order-item" data-question-id="${escHtml(question.id)}">
+            <button type="button" class="bank-order-grip" aria-label="ترتيب العنصر ${escHtml(question.id)}"
               title="اسحب لتغيير الترتيب" onpointerdown="startBankQuestionDrag(event, this)"
               onkeydown="moveBankQuestionWithKeyboard(event, this)">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -2977,7 +3394,7 @@ input:focus, select:focus, textarea:focus {
         item._displayNum === questionNumber
       );
       if (!question || !mainQuestionsSW) {
-        showToast("رقم السؤال غير موجود ضمن النتائج الحالية.");
+        showToast("رقم السؤال غير موجود ضمن النتائج الحالية.", 3200, "warning");
         return;
       }
       const index = displayedQuestionsCache.findIndex(item => item.id === question.id);
@@ -3095,7 +3512,7 @@ input:focus, select:focus, textarea:focus {
       syncBankQuestionOrderFromList();
       const questionId = item.dataset.questionId;
       renderQuestions();
-      document.querySelector(`#questionsList [data-question-id="${questionId}"] .bank-order-grip`)?.focus();
+      document.querySelector(`#questionsList [data-question-id="${CSS.escape(String(questionId))}"] .bank-order-grip`)?.focus();
     }
 
     document.addEventListener("pointermove", event => {
@@ -3126,6 +3543,8 @@ input:focus, select:focus, textarea:focus {
 
     async function saveQuestionOrder() {
       if (!questionOrderMode) return;
+      const release = beginSubmit("saveQuestionOrder", null);
+      if (!release) return;
       const button = document.querySelector("#bankOrderSaveControls .btn-success");
       button.disabled = true;
       try {
@@ -3137,23 +3556,29 @@ input:focus, select:focus, textarea:focus {
         const orderedQuestions = new Map(questionsCache.map(question => [question.id, question]));
         questionsCache = questionOrderDraftIds.map(id => orderedQuestions.get(id)).filter(Boolean);
         toggleQuestionOrderMode(false);
-        showToast("تم حفظ ترتيب عناصر البنك.");
+        showToast("تم حفظ ترتيب عناصر البنك.", 3200, "success");
       } catch (e) {
-        showToast(e.message);
+        showToast(e.message, 3800, "error");
       } finally {
         button.disabled = false;
+        release();
       }
     }
 
     async function renameCurrentBank() {
       const newName = prompt("أدخل الاسم الجديد للبنك:", currentBankName);
       if (!newName || newName.trim() === currentBankName) return;
+      const release = beginSubmit("renameCurrentBank", "btnRenameBank");
+      if (!release) return;
       try {
         await api(`/api/banks/${currentBankId}`, { method: "PUT", body: JSON.stringify({ name: newName.trim() }) });
         currentBankName = newName.trim();
         document.getElementById("currentBankTitle").textContent = currentBankName;
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast("تم تغيير اسم البنك.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadBanks({ silent: true, rethrow: true }), "تحديث قائمة البنوك"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     function toggleQuestionModalFields() {
@@ -3186,7 +3611,7 @@ input:focus, select:focus, textarea:focus {
       select.innerHTML = `<option value="">آخر البنك</option><option value="0">بداية البنك</option>` +
         questionsCache.map((question, index) => {
           const itemType = (question.q_type || "mcq").toLowerCase() === "title" ? "عنوان" : "سؤال";
-          return `<option value="${question.id}">بعد ${index + 1}. ${itemType}: ${escHtml(question.question)}</option>`;
+          return `<option value="${escHtml(question.id)}">بعد ${index + 1}. ${itemType}: ${escHtml(question.question)}</option>`;
         }).join("");
       select.value = String(selectedValue);
     }
@@ -3195,6 +3620,9 @@ input:focus, select:focus, textarea:focus {
       const box = document.getElementById("dynamicOptionsBox");
       const sel = document.getElementById("qCorrect");
       const rows = Array.from(box.querySelectorAll(".dyn-opt-row"));
+      const clampedIdx = rows.length
+        ? Math.max(0, Math.min(Number(selectedIdx) || 0, rows.length - 1))
+        : 0;
       sel.innerHTML = "";
       rows.forEach((row, idx) => {
         const letter = String.fromCharCode(65 + idx);
@@ -3202,7 +3630,7 @@ input:focus, select:focus, textarea:focus {
         if (badge) badge.textContent = letter;
         const delBtn = row.querySelector(".dyn-del-btn");
         if (delBtn) delBtn.style.visibility = rows.length > 2 ? "visible" : "hidden";
-        sel.innerHTML += `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>الخيار ${letter}</option>`;
+        sel.innerHTML += `<option value="${idx}" ${idx === clampedIdx ? "selected" : ""}>الخيار ${letter}</option>`;
       });
       document.getElementById("btnAddDynOpt").disabled = rows.length >= 10;
     }
@@ -3211,7 +3639,8 @@ input:focus, select:focus, textarea:focus {
       const box = document.getElementById("dynamicOptionsBox");
       const currentRows = box.querySelectorAll(".dyn-opt-row").length;
       if (currentRows >= 10) return;
-      const curSel = preserveSelected ? (parseInt(document.getElementById("qCorrect").value, 10) || 0) : 0;
+      const parsedSel = parseInt(document.getElementById("qCorrect").value, 10);
+      const curSel = preserveSelected && !Number.isNaN(parsedSel) ? parsedSel : 0;
 
       const row = document.createElement("div");
       row.className = "dyn-opt-row";
@@ -3228,11 +3657,19 @@ input:focus, select:focus, textarea:focus {
 
     function removeDynamicOptionRow(btn) {
       const box = document.getElementById("dynamicOptionsBox");
-      if (box.querySelectorAll(".dyn-opt-row").length <= 2) return;
-      const curSel = parseInt(document.getElementById("qCorrect").value, 10) || 0;
-      btn.closest(".dyn-opt-row").remove();
+      const rows = Array.from(box.querySelectorAll(".dyn-opt-row"));
+      if (rows.length <= 2) return;
+      const rowEl = btn.closest(".dyn-opt-row");
+      const removedIdx = rows.indexOf(rowEl);
+      const parsedSel = parseInt(document.getElementById("qCorrect").value, 10);
+      const curSel = Number.isNaN(parsedSel) ? 0 : parsedSel;
+      rowEl.remove();
       const remaining = box.querySelectorAll(".dyn-opt-row").length;
-      refreshDynamicOptionsUI(Math.min(curSel, remaining - 1));
+      // حذف صف قبل الصحيح يزيح فهرسه واحداً لأسفل؛ حذف الصحيح نفسه
+      // يبقي الفهرس (الخيار التالي) مقصوصاً ضمن المتبقي.
+      let nextSel = curSel;
+      if (removedIdx >= 0 && removedIdx < curSel) nextSel = curSel - 1;
+      refreshDynamicOptionsUI(Math.min(nextSel, remaining - 1));
     }
 
     function openQuestionModal(qId = null) {
@@ -3246,7 +3683,7 @@ input:focus, select:focus, textarea:focus {
 
       if (qId) {
         const q = questionsCache.find(x => x.id === qId);
-        if (!q) return showToast("تعذر العثور على العنصر المطلوب تعديله.");
+        if (!q) return showToast("تعذر العثور على العنصر المطلوب تعديله.", 3200, "error");
         const bankNumber = questionItems.findIndex(question => question.id === qId) + 1;
         const itemType = (q.q_type || "mcq").toLowerCase();
         context.textContent = itemType === "title"
@@ -3258,10 +3695,16 @@ input:focus, select:focus, textarea:focus {
         document.getElementById("qText").value = q.question || "";
         document.getElementById("qWrittenAnswer").value = q.written_answer || "";
         document.getElementById("qExpl").value = q.explanation || "";
-        const opts = (q.options && q.options.length >= 2) ? q.options : [q.opt1, q.opt2, q.opt3, q.opt4].filter(o => o && o !== "-");
-        if (opts.length >= 2) {
-          opts.forEach(o => addDynamicOptionRow(o, false));
-          refreshDynamicOptionsUI(q.correct_idx || 0);
+        const rawOpts = (q.options && q.options.length >= 2)
+          ? q.options
+          : [q.opt1, q.opt2, q.opt3, q.opt4];
+        const optEntries = rawOpts
+          .map((value, idx) => ({ value, idx }))
+          .filter(entry => entry.value && entry.value !== "-");
+        if (optEntries.length >= 2) {
+          optEntries.forEach(entry => addDynamicOptionRow(entry.value, false));
+          const remappedCorrect = optEntries.findIndex(entry => entry.idx === (q.correct_idx || 0));
+          refreshDynamicOptionsUI(remappedCorrect >= 0 ? remappedCorrect : 0);
         } else {
           ["", "", "", ""].forEach(o => addDynamicOptionRow(o, false));
           refreshDynamicOptionsUI(0);
@@ -3287,7 +3730,7 @@ input:focus, select:focus, textarea:focus {
       const written_answer = document.getElementById("qWrittenAnswer").value.trim();
       const explanation = document.getElementById("qExpl").value.trim();
 
-      if (!question) return showToast("يرجى إدخال النص.");
+      if (!question) return showToast("يرجى إدخال النص.", 3200, "warning");
 
       let payload = {
         bank_id: currentBankId,
@@ -3307,10 +3750,19 @@ input:focus, select:focus, textarea:focus {
 
       if (q_type === "mcq") {
         const inputs = Array.from(document.querySelectorAll("#dynamicOptionsBox .dyn-opt-input"));
-        const options = inputs.map(inp => inp.value.trim()).filter(v => v !== "");
-        const correct_idx = parseInt(document.getElementById("qCorrect").value, 10) || 0;
-        if (options.length < 2) return showToast("يرجى إدخال خيارين على الأقل.");
-        if (correct_idx >= options.length) return showToast("يرجى اختيار الإجابة الصحيحة.");
+        // تتبّع كل خيار بفهرسه الأصلي قبل حذف الفارغات، ثم إعادة تعيين
+        // فهرس الإجابة الصحيحة حتى لا تنزاح عند وجود خيار فارغ قبلها.
+        const entries = inputs
+          .map((inp, idx) => ({ value: inp.value.trim(), idx }))
+          .filter(entry => entry.value !== "");
+        const options = entries.map(entry => entry.value);
+        const parsedCorrect = parseInt(document.getElementById("qCorrect").value, 10);
+        const rawCorrectIdx = Number.isNaN(parsedCorrect) ? 0 : parsedCorrect;
+        const correct_idx = entries.findIndex(entry => entry.idx === rawCorrectIdx);
+        if (options.length < 2) return showToast("يرجى إدخال خيارين على الأقل.", 3200, "warning");
+        if (correct_idx < 0) {
+          return showToast("الخيار المحدد كإجابة صحيحة فارغ؛ املأه أو اختر إجابة صحيحة أخرى.", 3800, "warning");
+        }
         payload.options = options;
         payload.opt1 = options[0] || "-";
         payload.opt2 = options[1] || "-";
@@ -3319,6 +3771,12 @@ input:focus, select:focus, textarea:focus {
         payload.correct_idx = correct_idx;
       }
 
+      const release = beginSubmit("saveQuestion", "btnSaveQuestion");
+      if (!release) return;
+      const bankSnapshot = {
+        id: currentBankId, name: currentBankName,
+        canEdit: currentBankCanEdit, canDelete: currentBankCanDelete,
+      };
       try {
         if (editingQuestionId) {
           await api(`/api/questions/${editingQuestionId}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -3326,9 +3784,16 @@ input:focus, select:focus, textarea:focus {
           await api("/api/questions", { method: "POST", body: JSON.stringify(payload) });
         }
         closeModal("qModal");
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast(editingQuestionId ? "تم حفظ تعديلات العنصر." : "تمت إضافة العنصر إلى البنك.", 3200, "success");
+        await refreshAfterMutation(async () => {
+          const reopened = await openBankQuestions(
+            bankSnapshot.id, bankSnapshot.name, bankSnapshot.canEdit, bankSnapshot.canDelete,
+            { silent: true, rethrow: true }
+          );
+          if (reopened === false) throw new Error("تعذر إعادة تحميل أسئلة البنك");
+          await loadBanks({ silent: true, rethrow: true });
+        }, "تحديث قائمة الأسئلة والبنوك");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     function openTransferModal(qId, mode) {
@@ -3338,24 +3803,38 @@ input:focus, select:focus, textarea:focus {
       const select = document.getElementById("transferTargetBank");
       select.innerHTML = "";
       banksCache.filter(b => b.id !== currentBankId).forEach(b => {
-        select.innerHTML += `<option value="${b.id}">${escHtml(b.name)}</option>`;
+        select.innerHTML += `<option value="${escHtml(b.id)}">${escHtml(b.name)}</option>`;
       });
-      if (!select.options.length) return showToast("لا يوجد بنك آخر متاح.");
+      if (!select.options.length) return showToast("لا يوجد بنك آخر متاح.", 3200, "warning");
       openModal("transferModal");
     }
 
     async function confirmTransferQuestion() {
-      const target_bank_id = parseInt(document.getElementById("transferTargetBank").value);
+      const target_bank_id = parseInt(document.getElementById("transferTargetBank").value, 10);
+      if (!target_bank_id) return showToast("يرجى اختيار البنك المستهدف.", 3200, "warning");
       const endpoint = transferMode === "move" ? "move" : "copy";
+      const release = beginSubmit("confirmTransferQuestion", "btnConfirmTransfer");
+      if (!release) return;
+      const bankSnapshot = {
+        id: currentBankId, name: currentBankName,
+        canEdit: currentBankCanEdit, canDelete: currentBankCanDelete,
+      };
       try {
         await api(`/api/questions/${transferringQuestionId}/${endpoint}`, {
           method: "POST",
           body: JSON.stringify({ target_bank_id })
         });
         closeModal("transferModal");
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast(endpoint === "move" ? "تم نقل العنصر إلى البنك المستهدف." : "تم نسخ العنصر إلى البنك المستهدف.", 3200, "success");
+        await refreshAfterMutation(async () => {
+          const reopened = await openBankQuestions(
+            bankSnapshot.id, bankSnapshot.name, bankSnapshot.canEdit, bankSnapshot.canDelete,
+            { silent: true, rethrow: true }
+          );
+          if (reopened === false) throw new Error("تعذر إعادة تحميل أسئلة البنك");
+          await loadBanks({ silent: true, rethrow: true });
+        }, "تحديث قائمة الأسئلة والبنوك");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function deleteQuestion(qId) {
@@ -3366,11 +3845,24 @@ input:focus, select:focus, textarea:focus {
         danger: true,
       });
       if (!confirmed) return;
+      const release = beginSubmit(`deleteQuestion:${qId}`, null);
+      if (!release) return;
+      const bankSnapshot = {
+        id: currentBankId, name: currentBankName,
+        canEdit: currentBankCanEdit, canDelete: currentBankCanDelete,
+      };
       try {
         await api(`/api/questions/${qId}`, { method: "DELETE" });
-        await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
-        await loadBanks();
-      } catch (e) { showToast(e.message); }
+        showToast("تم حذف العنصر.", 3200, "success");
+        await refreshAfterMutation(async () => {
+          const reopened = await openBankQuestions(
+            bankSnapshot.id, bankSnapshot.name, bankSnapshot.canEdit, bankSnapshot.canDelete,
+            { silent: true, rethrow: true }
+          );
+          if (reopened === false) throw new Error("تعذر إعادة تحميل أسئلة البنك");
+          await loadBanks({ silent: true, rethrow: true });
+        }, "تحديث قائمة الأسئلة والبنوك");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     function openAppendCsvModal(bankId = currentBankId, bankName = currentBankName) {
@@ -3383,7 +3875,7 @@ input:focus, select:focus, textarea:focus {
 
     async function submitAppendCsv() {
       const fileInput = document.getElementById("appendCsvFile");
-      if (!fileInput.files.length) return showToast("يرجى اختيار ملف CSV أولاً.");
+      if (!fileInput.files.length) return showToast("يرجى اختيار ملف CSV أولاً.", 3200, "warning");
       const formData = new FormData();
       formData.append("bank_id", appendTargetBankId);
       formData.append("structure", document.getElementById("appendCsvStructure").value);
@@ -3391,28 +3883,36 @@ input:focus, select:focus, textarea:focus {
       formData.append("request_id", appendCsvRequestId);
       formData.append("file", fileInput.files[0]);
 
+      const release = beginSubmit("submitAppendCsv", "btnConfirmAppendCsv");
+      if (!release) return;
       const btn = document.getElementById("btnConfirmAppendCsv");
-      btn.disabled = true; btn.textContent = "جاري الدمج...";
+      btn.textContent = "جاري الدمج...";
       let res;
       try {
         res = await api("/api/upload_csv", { method: "POST", body: formData });
       } catch (e) {
-        showToast(e.message);
-        btn.disabled = false; btn.textContent = "دمج وحفظ";
+        showToast(e.message, 3800, "error");
+        btn.textContent = "دمج وحفظ";
+        release();
         return;
       }
       appendCsvRequestId = "";
       closeModal("appendCsvModal");
-      showToast(`تم دمج ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
+      showToast(`تم دمج ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`, 3800, "complete");
       try {
-        await loadBanks();
-        if (currentBankId === appendTargetBankId && document.getElementById("tab-questions").classList.contains("active")) {
-          await openBankQuestions(currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete);
+        await loadBanks({ silent: true, rethrow: true });
+        if (String(currentBankId) === String(appendTargetBankId) && document.getElementById("tab-questions").classList.contains("active")) {
+          const reopened = await openBankQuestions(
+            currentBankId, currentBankName, currentBankCanEdit, currentBankCanDelete,
+            { silent: true, rethrow: true }
+          );
+          if (reopened === false) throw new Error("تعذر إعادة تحميل أسئلة البنك");
         }
       } catch (e) {
-        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث القوائم: ${e.message}`);
+        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث القوائم: ${e.message} — لا حاجة لإعادة الدمج.`, 4600, "warning");
       } finally {
-        btn.disabled = false; btn.textContent = "دمج وحفظ";
+        btn.textContent = "دمج وحفظ";
+        release();
       }
     }
 
@@ -3433,6 +3933,7 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function openExportCsvModal(bankId, bankName, preloadedQuestions = null) {
+      const token = nextLoadToken("exportCsvModal");
       exportTargetBankId = bankId;
       document.getElementById("exportCsvModalTitle").textContent = `تصدير CSV — ${bankName}`;
       const listEl = document.getElementById("csvExportQuestionsList");
@@ -3440,7 +3941,19 @@ input:focus, select:focus, textarea:focus {
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
       openModal("exportCsvModal");
 
-      exportBankQuestions = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      let loadedQuestions;
+      try {
+        loadedQuestions = preloadedQuestions
+          ? [...preloadedQuestions]
+          : await api(`/api/banks/${bankId}/questions`);
+      } catch (e) {
+        if (!isCurrentLoad("exportCsvModal", token)) return;
+        parts.body.innerHTML = `<div class="warn-box">تعذر تحميل عناصر البنك: ${escHtml(e.message)}</div>`;
+        showToast(`تعذر تحميل عناصر البنك للتصدير: ${e.message}`, 3800, "error");
+        return;
+      }
+      if (!isCurrentLoad("exportCsvModal", token)) return;
+      exportBankQuestions = Array.isArray(loadedQuestions) ? loadedQuestions : [];
       csvSelectedIdsSet = new Set(exportBankQuestions.map(q => q.id));
 
       if (!csvExportSW) {
@@ -3455,8 +3968,8 @@ input:focus, select:focus, textarea:focus {
               : `${idx + 1}. ${questionTypeBadgeHtml(q.q_type)}`;
             const checked = csvSelectedIdsSet.has(q.id);
             return `
-              <label class="select-q-item ${checked ? "" : "excluded"}" id="csv_exp_row_${q.id}" style="cursor:pointer;">
-                <input type="checkbox" class="csv-exp-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onCsvItemToggle(${q.id}, this)" />
+              <label class="select-q-item ${checked ? "" : "excluded"}" id="csv_exp_row_${escHtml(q.id)}" style="cursor:pointer;">
+                <input type="checkbox" class="csv-exp-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onCsvItemToggle(${safeIdArg(q.id)}, this)" />
                 <span style="line-height:1.4;">${labelPrefix} ${escHtml(q.question)}</span>
               </label>`;
           },
@@ -3502,17 +4015,17 @@ input:focus, select:focus, textarea:focus {
 
     async function submitExportCsv() {
       const selectedIds = exportBankQuestions.filter(q => csvSelectedIdsSet.has(q.id)).map(q => q.id);
-      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
-      const btn = document.getElementById("btnConfirmExportCsv");
-      btn.disabled = true;
+      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.", 3200, "warning");
+      const release = beginSubmit("submitExportCsv", "btnConfirmExportCsv");
+      if (!release) return;
       try {
         const res = await api("/api/export_csv", {
           method: "POST",
           body: JSON.stringify({ bank_id: exportTargetBankId, question_ids: selectedIds })
         });
-        showToast(`تم إرسال ملف ${res.filename} (${res.exported_count} عنصر) إلى محادثتك الخاصة.`);
+        showToast(`تم إرسال ملف ${res.filename} (${res.exported_count} عنصر) إلى محادثتك الخاصة.`, 3800, "complete");
         closeModal("exportCsvModal");
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     const PDF_THEMES = {
@@ -3540,20 +4053,20 @@ input:focus, select:focus, textarea:focus {
       }
       box.innerHTML = pdfCustomHeadings.map((h, i) => `
         <div style="background:#3a3a3c; border-radius:12px; padding:9px; margin-bottom:8px;">
-          <input type="text" placeholder="نص العنوان الإضافي..." value="${escHtml(h.text)}" oninput="pdfCustomHeadings[${i}].text=this.value" style="margin-bottom:6px;" />
+          <input type="text" placeholder="نص العنوان الإضافي..." value="${escHtml(h.text)}" oninput="pdfCustomHeadings[${Number(i)}].text=this.value" style="margin-bottom:6px;" />
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
-            <select onchange="pdfCustomHeadings[${i}].placement=this.value" style="margin-bottom:0;">
+            <select onchange="pdfCustomHeadings[${Number(i)}].placement=this.value" style="margin-bottom:0;">
               <option value="before_q_1" ${h.placement==='before_q_1'?'selected':''}>قبل السؤال رقم 1</option>
               <option value="running_header" ${h.placement==='running_header'?'selected':''}>رأس علوي ثابت بكل صفحة</option>
             </select>
-            <input type="number" min="1" placeholder="قبل سؤال رقم..." value="${h.q_num || ''}" oninput="pdfCustomHeadings[${i}].q_num=this.value; pdfCustomHeadings[${i}].placement='before_q_'+(this.value||1)" style="margin-bottom:0;" />
+            <input type="number" min="1" placeholder="قبل سؤال رقم..." value="${escHtml(h.q_num || '')}" oninput="pdfCustomHeadings[${Number(i)}].q_num=this.value; pdfCustomHeadings[${Number(i)}].placement='before_q_'+(this.value||1)" style="margin-bottom:0;" />
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-            <input type="color" value="${h.color || '#66533f'}" onchange="pdfCustomHeadings[${i}].color=this.value" />
+            <input type="color" value="${escHtml(h.color || '#66533f')}" onchange="pdfCustomHeadings[${Number(i)}].color=this.value" />
             <label style="display:flex; align-items:center; gap:4px; margin:0; font-size:0.75rem; color:var(--text);">
-              <input type="checkbox" ${h.bordered ? 'checked' : ''} onchange="pdfCustomHeadings[${i}].bordered=this.checked" /> إطار
+              <input type="checkbox" ${h.bordered ? 'checked' : ''} onchange="pdfCustomHeadings[${Number(i)}].bordered=this.checked" /> إطار
             </label>
-            <button type="button" class="btn btn-sm btn-danger" onclick="pdfCustomHeadings.splice(${i},1); renderPdfCustomHeadings();">حذف</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="pdfCustomHeadings.splice(${Number(i)},1); renderPdfCustomHeadings();">حذف</button>
           </div>
         </div>
       `).join("");
@@ -3592,35 +4105,36 @@ input:focus, select:focus, textarea:focus {
       applyPdfStudioFilters();
     }
 
-    function applyPdfStudioFilters() {
+    // الفلتر يتحكم في الظهور فقط ولا يمسّ حالة التحديد: إخفاء عنصر
+    // (بنوعه أو تصنيفه أو لأنه بلا تصنيف) لا يلغي تحديده بصمت.
+    function getPdfVisibleItems() {
       const typeFilter = document.getElementById("pdfQuestionTypeFilter").value;
       const includeTitles = document.getElementById("pdfIncludeTitles").checked;
       const hasCatFilter = pdfAvailableCategories.length > 0;
-
-      pdfStudioItems.forEach(q => {
+      return pdfStudioItems.filter(q => {
         const qt = (q.q_type || "mcq").toLowerCase();
-        let match = true;
-        if (qt === "title") {
-          match = includeTitles;
-        } else {
-          if (typeFilter !== "all" && qt !== typeFilter) match = false;
-          if (hasCatFilter && !pdfSelectedCategories.has(q.category || "")) match = false;
-        }
-        if (match) pdfSelectedIdsSet.add(q.id);
-        else pdfSelectedIdsSet.delete(q.id);
+        if (qt === "title") return includeTitles;
+        if (typeFilter !== "all" && qt !== typeFilter) return false;
+        const category = (q.category || "").trim();
+        // بلا تصنيف: يبقى ظاهراً دائماً حتى يلغيه المستخدم بنفسه.
+        if (hasCatFilter && category && !pdfSelectedCategories.has(category)) return false;
+        return true;
       });
+    }
 
-      document.querySelectorAll(".pdf-stu-chk").forEach(c => {
-        const qId = parseInt(c.value);
-        const isChecked = pdfSelectedIdsSet.has(qId);
-        c.checked = isChecked;
-        const row = document.getElementById("pdf_stu_row_" + qId);
-        if (row) row.classList.toggle("excluded", !isChecked);
-      });
+    function applyPdfStudioFilters() {
+      pdfVisibleItems = getPdfVisibleItems();
+      if (pdfStudioSW) {
+        pdfStudioSW.setItems(
+          pdfVisibleItems,
+          `<div style="padding:12px; color:var(--hint); text-align:center;">لا توجد عناصر مطابقة للفلتر الحالي. تحديدك السابق محفوظ.</div>`
+        );
+      }
       updatePdfStudioCounter();
     }
 
     async function openPdfStudioModal(bankId, bankName, preloadedQuestions = null) {
+      const token = nextLoadToken("pdfStudioModal");
       pdfStudioBankId = bankId;
       pdfStudioBankName = bankName;
       pdfCustomHeadings = [];
@@ -3635,7 +4149,19 @@ input:focus, select:focus, textarea:focus {
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري تحميل العناصر...</div>`;
       openModal("pdfStudioModal");
 
-      const rawItems = preloadedQuestions ? [...preloadedQuestions] : await api(`/api/banks/${bankId}/questions`);
+      let rawItems;
+      try {
+        rawItems = preloadedQuestions
+          ? [...preloadedQuestions]
+          : await api(`/api/banks/${bankId}/questions`);
+      } catch (e) {
+        if (!isCurrentLoad("pdfStudioModal", token)) return;
+        parts.body.innerHTML = `<div class="warn-box">تعذر تحميل عناصر البنك: ${escHtml(e.message)}</div>`;
+        showToast(`تعذر تحميل عناصر البنك لاستوديو PDF: ${e.message}`, 3800, "error");
+        return;
+      }
+      if (!isCurrentLoad("pdfStudioModal", token)) return;
+      if (!Array.isArray(rawItems)) rawItems = [];
       let qIdx = 0;
       pdfStudioItems = rawItems.map(q => {
         const qt = (q.q_type || "mcq").toLowerCase();
@@ -3658,12 +4184,12 @@ input:focus, select:focus, textarea:focus {
             const qt = (q.q_type || "mcq").toLowerCase();
             const checked = pdfSelectedIdsSet.has(q.id);
             return `
-              <label class="question-picker-row ${checked ? "" : "excluded"}" id="pdf_stu_row_${q.id}" title="${escHtml(q.question)}">
-                <input type="checkbox" class="pdf-stu-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPdfItemToggle(${q.id}, this)" />
+              <label class="question-picker-row ${checked ? "" : "excluded"}" id="pdf_stu_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
+                <input type="checkbox" class="pdf-stu-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onPdfItemToggle(${safeIdArg(q.id)}, this)" />
                 <span class="question-picker-content">
                   <span class="question-picker-meta">
-                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${q._bankNumber}</span>` : ""}
-                    <span class="question-db-id">المعرّف ${q.id}</span>
+                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${escHtml(q._bankNumber)}</span>` : ""}
+                    <span class="question-db-id">المعرّف ${escHtml(q.id)}</span>
                     ${questionTypeBadgeHtml(qt)}
                     ${q.category ? `<span class="question-category">${escHtml(q.category)}</span>` : ""}
                   </span>
@@ -3677,8 +4203,7 @@ input:focus, select:focus, textarea:focus {
       }
 
       listEl.scrollTop = 0;
-      pdfStudioSW.setItems(pdfStudioItems);
-      updatePdfStudioCounter();
+      applyPdfStudioFilters();
     }
 
     function onPdfItemToggle(qId, chkEl) {
@@ -3694,15 +4219,22 @@ input:focus, select:focus, textarea:focus {
     }
 
     function updatePdfStudioCounter() {
-      document.getElementById("pdfStudioCountBadge").textContent = `العناصر المحددة: ${pdfSelectedIdsSet.size} من ${pdfStudioItems.length}`;
+      const visibleNote = pdfVisibleItems.length !== pdfStudioItems.length
+        ? ` • الظاهر بالفلتر: ${pdfVisibleItems.length}`
+        : "";
+      document.getElementById("pdfStudioCountBadge").textContent =
+        `العناصر المحددة: ${pdfSelectedIdsSet.size} من ${pdfStudioItems.length}${visibleNote}`;
     }
 
     function toggleAllPdfItems(state) {
-      if (state) {
-        pdfSelectedIdsSet = new Set(pdfStudioItems.map(q => q.id));
-      } else {
-        pdfSelectedIdsSet.clear();
-      }
+      // يعمل على العناصر الظاهرة بالفلتر فقط؛ تحديد المخفية يبقى كما هو.
+      const targets = pdfVisibleItems.length || pdfStudioItems.length
+        ? pdfVisibleItems
+        : pdfStudioItems;
+      targets.forEach(q => {
+        if (state) pdfSelectedIdsSet.add(q.id);
+        else pdfSelectedIdsSet.delete(q.id);
+      });
       document.querySelectorAll(".pdf-stu-chk").forEach(c => {
         c.checked = state;
         const row = document.getElementById("pdf_stu_row_" + c.value);
@@ -3749,7 +4281,7 @@ input:focus, select:focus, textarea:focus {
 
     async function submitExportPdfPair() {
       const selectedIds = pdfStudioItems.filter(q => pdfSelectedIdsSet.has(q.id)).map(q => q.id);
-      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.");
+      if (!selectedIds.length) return showToast("يرجى تحديد عنصر واحد على الأقل.", 3200, "warning");
 
       const settings = {
         question_type_filter: document.getElementById("pdfQuestionTypeFilter").value,
@@ -3784,15 +4316,17 @@ input:focus, select:focus, textarea:focus {
         custom_headings: pdfCustomHeadings.filter(h => (h.text || "").trim() !== ""),
       };
 
+      const release = beginSubmit("submitExportPdfPair", "btnConfirmExportPdf");
+      if (!release) return;
       const btn = document.getElementById("btnConfirmExportPdf");
       const progress = document.getElementById("pdfExportProgress");
-      btn.disabled = true;
       btn.textContent = "جاري تجهيز الملفات...";
       progress.hidden = false;
       updatePdfExportProgress({ progress: 0, message: "جارٍ بدء عملية التصدير..." });
       try {
         const job = await api("/api/export_pdf_pair", {
           method: "POST",
+          timeoutMs: 120000,
           body: JSON.stringify({
             bank_id: pdfStudioBankId,
             question_ids: selectedIds,
@@ -3802,11 +4336,11 @@ input:focus, select:focus, textarea:focus {
           })
         });
         const result = await waitForPdfExport(job.job_id);
-        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${result.exported_count} سؤال إلى محادثتك الخاصة.`);
+        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${result.exported_count} سؤال إلى محادثتك الخاصة.`, 4200, "complete");
         closeModal("pdfStudioModal");
-      } catch (e) { showToast(e.message); } finally {
+      } catch (e) { showToast(e.message, 4200, "error"); } finally {
         progress.hidden = true;
-        btn.disabled = false;
+        release();
         btn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> توليد وإرسال PDF للخاص`;
       }
     }
@@ -3814,30 +4348,35 @@ input:focus, select:focus, textarea:focus {
     async function uploadPDF() {
       const bankName = document.getElementById("pdfBankName").value.trim();
       const fileInput = document.getElementById("pdfFile");
-      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف PDF.");
+      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف PDF.", 3200, "warning");
 
       const formData = new FormData();
       formData.append("bank_name", bankName);
       formData.append("file", fileInput.files[0]);
 
+      const release = beginSubmit("uploadPDF", "uploadPdfBtn");
+      if (!release) return;
       const btn = document.getElementById("uploadPdfBtn");
-      btn.disabled = true; btn.textContent = "جاري الاستخراج والتحليل...";
+      btn.textContent = "جاري الاستخراج والتحليل...";
       try {
-        const res = await api("/api/upload_pdf", { method: "POST", body: formData });
+        const res = await api("/api/upload_pdf", { method: "POST", body: formData, timeoutMs: 300000 });
         document.getElementById("pdfBankName").value = "";
         fileInput.value = "";
         const rep = document.getElementById("pdfReviewReport");
         rep.style.display = "block";
-        rep.innerHTML = `<div class="warn-box">تم استخراج <b>${res.added}</b> سؤال من ${res.scanned_pages} صفحة (مؤكد تلقائياً: ${res.verified_count} | يحتاج مراجعة: ${res.needs_review_count} | مقالي معزول: ${res.essay_count}).</div>`;
-        await loadBanks();
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; btn.textContent = "استخراج وحفظ أسئلة PDF"; }
+        rep.innerHTML = `<div class="warn-box">تم استخراج <b>${escHtml(res.added)}</b> سؤال من ${escHtml(res.scanned_pages)} صفحة (مؤكد تلقائياً: ${escHtml(res.verified_count)} | يحتاج مراجعة: ${escHtml(res.needs_review_count)} | مقالي معزول: ${escHtml(res.essay_count)}).</div>`;
+        showToast("تم استخراج أسئلة PDF وحفظها.", 3800, "complete");
+        await refreshAfterMutation(
+          () => loadBanks({ silent: true, rethrow: true }), "تحديث قائمة البنوك"
+        );
+      } catch (e) { showToast(e.message, 4200, "error"); } finally { release(); btn.textContent = "استخراج وحفظ أسئلة PDF"; }
     }
 
     async function uploadCSV() {
       const bankName = document.getElementById("csvBankName").value.trim();
       const structure = document.getElementById("csvStructure").value;
       const fileInput = document.getElementById("csvFile");
-      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف CSV.");
+      if (!bankName || !fileInput.files.length) return showToast("يرجى إدخال اسم البنك واختيار ملف CSV.", 3200, "warning");
 
       const formData = new FormData();
       formData.append("bank_name", bankName);
@@ -3846,41 +4385,47 @@ input:focus, select:focus, textarea:focus {
       formData.append("request_id", csvUploadRequestId);
       formData.append("file", fileInput.files[0]);
 
+      const release = beginSubmit("uploadCSV", "uploadCsvBtn");
+      if (!release) return;
       const btn = document.getElementById("uploadCsvBtn");
-      btn.disabled = true; btn.textContent = "جاري الاستيراد...";
+      btn.textContent = "جاري الاستيراد...";
       let res;
       try {
         res = await api("/api/upload_csv", { method: "POST", body: formData });
       } catch (e) {
-        showToast(e.message);
-        btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة";
-        if (e.status === 409) {
-          try {
-            await loadBanks();
-            switchTab("banks");
-          } catch (refreshError) {
-            showToast(`الاسم مستخدم بالفعل، لكن تعذر تحديث قائمة البنوك: ${refreshError.message}`);
+        showToast(e.message, 4200, "error");
+        btn.textContent = "إنشاء البنك واستيراد الأسئلة";
+        try {
+          if (e.status === 409) {
+            try {
+              await loadBanks({ silent: true, rethrow: true });
+              switchTab("banks");
+            } catch (refreshError) {
+              showToast(`الاسم مستخدم بالفعل، لكن تعذر تحديث قائمة البنوك: ${refreshError.message}`, 4600, "warning");
+            }
+          } else if (!e.status || e.status >= 500) {
+            try {
+              await loadBanks({ silent: true, rethrow: true });
+              switchTab("banks");
+              showToast("قد يكون الاستيراد قد اكتمل رغم انقطاع الرد؛ جرّب الملف نفسه أولاً قبل إعادة اختيار ملف جديد.", 4600, "warning");
+            } catch (refreshError) {
+              showToast(`تعذر تأكيد نتيجة الاستيراد أو تحديث البنوك: ${refreshError.message}`, 4600, "warning");
+            }
           }
-        } else if (!e.status || e.status >= 500) {
-          try {
-            await loadBanks();
-            switchTab("banks");
-            showToast("قد يكون الاستيراد قد اكتمل رغم انقطاع الرد؛ جرّب الملف نفسه أولاً قبل إعادة اختيار ملف جديد.");
-          } catch (refreshError) {
-            showToast(`تعذر تأكيد نتيجة الاستيراد أو تحديث البنوك: ${refreshError.message}`);
-          }
+        } finally {
+          release();
         }
         return;
       }
       csvUploadRequestId = "";
       document.getElementById("csvBankName").value = "";
       fileInput.value = "";
-      showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`);
+      showToast(`تم إنشاء البنك واستيراد ${res.added} عنصر: ${res.mcq_added || 0} اختيار من متعدد، ${res.written_added || 0} مقالي، ${res.titles_added || 0} عنوان.`, 4200, "complete");
       try {
         let lastError;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            await loadBanks();
+            await loadBanks({ silent: true, rethrow: true });
             lastError = null;
             break;
           } catch (e) {
@@ -3891,46 +4436,66 @@ input:focus, select:focus, textarea:focus {
         if (lastError) throw lastError;
         switchTab("banks");
       } catch (e) {
-        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث قائمة البنوك: ${e.message}`);
+        showToast(`تم حفظ الاستيراد، لكن تعذر تحديث قائمة البنوك: ${e.message} — لا حاجة لإعادة الاستيراد.`, 4600, "warning");
       } finally {
-        btn.disabled = false; btn.textContent = "إنشاء البنك واستيراد الأسئلة";
+        release(); btn.textContent = "إنشاء البنك واستيراد الأسئلة";
       }
     }
 
-    async function loadCommunities() {
-      communitiesCache = await api("/api/communities");
+    async function loadCommunities(options = {}) {
+      const token = nextLoadToken("communities");
       const list = document.getElementById("communitiesList");
       const pubSelect = document.getElementById("pubSavedCommSelect");
       const bcSelect = document.getElementById("bcCommSelect");
-      const canManageDestinations = currentActor.role === "owner" || currentActor.can_manage_destinations;
-      const canDeleteDestinations = currentActor.role === "owner" || currentActor.can_delete;
-      list.innerHTML = "";
-      pubSelect.innerHTML = "";
-      if (bcSelect) bcSelect.innerHTML = "";
-
-      communitiesCache.forEach(c => {
-        list.innerHTML += `
+      const previousPubDest = pubSelect ? pubSelect.value : "";
+      const previousBcDest = bcSelect ? bcSelect.value : "";
+      try {
+        const communities = await api("/api/communities");
+        if (!isCurrentLoad("communities", token)) return null;
+        communitiesCache = Array.isArray(communities) ? communities : [];
+        const canManageDestinations = currentActor.role === "owner" || currentActor.can_manage_destinations;
+        const canDeleteDestinations = currentActor.role === "owner" || currentActor.can_delete;
+        const listFrag = [];
+        const optionsFrag = [];
+        communitiesCache.forEach(c => {
+          listFrag.push(`
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div>
                 <strong>${escHtml(c.title)}</strong>
-                ${canManageDestinations ? `<div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${c.topic_id}` : ""}</div>` : ""}
+                ${canManageDestinations ? `<div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${escHtml(c.topic_id)}` : ""}</div>` : ""}
               </div>
             </div>
             <div class="row-actions">
-              ${canManageDestinations ? `<button class="btn btn-sm btn-outline" onclick="testCommunity(${c.id})">اختبار الاتصال</button><button class="btn btn-sm btn-outline" onclick="editCommunity(${c.id})">تعديل</button>` : ""}
-              ${canDeleteDestinations && canManageDestinations ? `<button class="btn btn-sm btn-danger" onclick="deleteCommunity(${c.id})">حذف</button>` : ""}
+              ${canManageDestinations ? `<button class="btn btn-sm btn-outline" onclick="testCommunity(${safeIdArg(c.id)})">اختبار الاتصال</button><button class="btn btn-sm btn-outline" onclick="editCommunity(${safeIdArg(c.id)})">تعديل</button>` : ""}
+              ${canDeleteDestinations && canManageDestinations ? `<button class="btn btn-sm btn-danger" onclick="deleteCommunity(${safeIdArg(c.id)})">حذف</button>` : ""}
             </div>
-          </div>`;
-        const optHtml = `<option value="${c.id}">${escHtml(c.title)}</option>`;
-        pubSelect.innerHTML += optHtml;
-        if (bcSelect) bcSelect.innerHTML += optHtml;
-      });
+          </div>`);
+          optionsFrag.push(`<option value="${escHtml(c.id)}">${escHtml(c.title)}</option>`);
+        });
+        list.innerHTML = listFrag.length
+          ? listFrag.join("")
+          : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد وجهات محفوظة بعد.</div>`;
+        pubSelect.innerHTML = optionsFrag.join("");
+        if (bcSelect) bcSelect.innerHTML = optionsFrag.join("");
+        // الحفاظ على وجهة النشر/الإذاعة المختارة عبر التحديثات.
+        restoreSelectValue(pubSelect, previousPubDest);
+        if (bcSelect) restoreSelectValue(bcSelect, previousBcDest);
+        return true;
+      } catch (e) {
+        if (!isCurrentLoad("communities", token)) return null;
+        if (!list.innerHTML.trim()) {
+          list.innerHTML = `<div class="card warn-box">تعذر تحميل الوجهات المحفوظة: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل الوجهات المحفوظة: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
     }
 
     function editCommunity(id) {
       const community = communitiesCache.find(item => item.id === id);
-      if (!community) return showToast("الوجهة غير موجودة.");
+      if (!community) return showToast("الوجهة غير موجودة.", 3200, "warning");
       editingCommunityId = community.id;
       document.getElementById("commTitle").value = community.title;
       document.getElementById("commChatId").value = community.chat_id;
@@ -3952,17 +4517,21 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function testCommunity(commId) {
+      const release = beginSubmit(`testCommunity:${commId}`, null);
+      if (!release) return;
       try {
-        await api("/api/test_community", { method: "POST", body: JSON.stringify({ comm_id: commId }) });
-        showToast("تم الاتصال بالوجهة وإرسال رسالة التحقق بنجاح.");
-      } catch (e) { showToast(e.message); }
+        await api("/api/test_community", { method: "POST", body: JSON.stringify({ comm_id: commId }), timeoutMs: 60000 });
+        showToast("تم الاتصال بالوجهة وإرسال رسالة التحقق بنجاح.", 3200, "success");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function saveCommunity() {
       const title = document.getElementById("commTitle").value.trim();
       const chat_id = document.getElementById("commChatId").value.trim();
       const topicRaw = document.getElementById("commTopicId").value.trim();
-      if (!title || !chat_id) return showToast("يرجى إدخال اسم الوجهة ومعرّفها.");
+      if (!title || !chat_id) return showToast("يرجى إدخال اسم الوجهة ومعرّفها.", 3200, "warning");
+      const release = beginSubmit("saveCommunity", "saveCommunityBtn");
+      if (!release) return;
       try {
         const method = editingCommunityId ? "PUT" : "POST";
         const endpoint = editingCommunityId ? `/api/communities/${editingCommunityId}` : "/api/communities";
@@ -3970,15 +4539,26 @@ input:focus, select:focus, textarea:focus {
           method,
           body: JSON.stringify({ title, chat_id, topic_id: topicRaw ? parseInt(topicRaw) : null }),
         });
-        showToast(editingCommunityId ? "تم تحديث الوجهة المحفوظة." : "تمت إضافة الوجهة المحفوظة.");
+        showToast(editingCommunityId ? "تم تحديث الوجهة المحفوظة." : "تمت إضافة الوجهة المحفوظة.", 3200, "success");
         resetCommunityForm();
-        await loadCommunities();
-      } catch (e) { showToast(e.message); }
+        await refreshAfterMutation(
+          () => loadCommunities({ silent: true, rethrow: true }), "تحديث قائمة الوجهات"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function deleteCommunity(id) {
+      playSound("warning");
       if (!confirm("حذف هذه الوجهة؟")) return;
-      try { await api(`/api/communities/${id}`, { method: "DELETE" }); await loadCommunities(); } catch (e) { showToast(e.message); }
+      const release = beginSubmit(`deleteCommunity:${id}`, null);
+      if (!release) return;
+      try {
+        await api(`/api/communities/${id}`, { method: "DELETE" });
+        showToast("تم حذف الوجهة المحفوظة.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadCommunities({ silent: true, rethrow: true }), "تحديث قائمة الوجهات"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     function initBroadcastComposer() {
@@ -4029,18 +4609,18 @@ input:focus, select:focus, textarea:focus {
       bcButtonRows.forEach((row, rIdx) => {
         const btnsHtml = row.map((b, bIdx) => `
           <div class="grid-btn-slot">
-            <input type="text" placeholder="عنوان الزر" value="${escHtml(b.text)}" oninput="bcButtonRows[${rIdx}][${bIdx}].text=this.value; renderBroadcastPreview();" />
-            <input type="url" placeholder="https://..." value="${escHtml(b.url)}" oninput="bcButtonRows[${rIdx}][${bIdx}].url=this.value; renderBroadcastPreview();" />
-            <button type="button" class="btn btn-sm btn-danger" style="padding:8px 10px;" onclick="bcButtonRows[${rIdx}].splice(${bIdx},1); renderBcButtonsEditor(); renderBroadcastPreview();">✕</button>
+            <input type="text" placeholder="عنوان الزر" value="${escHtml(b.text)}" oninput="bcButtonRows[${Number(rIdx)}][${Number(bIdx)}].text=this.value; renderBroadcastPreview();" />
+            <input type="url" placeholder="https://..." value="${escHtml(b.url)}" oninput="bcButtonRows[${Number(rIdx)}][${Number(bIdx)}].url=this.value; renderBroadcastPreview();" />
+            <button type="button" class="btn btn-sm btn-danger" style="padding:8px 10px;" onclick="bcButtonRows[${Number(rIdx)}].splice(${Number(bIdx)},1); renderBcButtonsEditor(); renderBroadcastPreview();">✕</button>
           </div>
         `).join("");
         box.innerHTML += `
           <div class="grid-row-card">
             <div class="grid-row-head">
-              <span>صف أزرار #${rIdx + 1}</span>
+              <span>صف أزرار #${Number(rIdx) + 1}</span>
               <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px; font-size:0.72rem;" onclick="addBroadcastBtnToRow(${rIdx})">+ زر بالصف</button>
-                ${bcButtonRows.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:4px 8px; font-size:0.72rem;" onclick="bcButtonRows.splice(${rIdx},1); renderBcButtonsEditor(); renderBroadcastPreview();">حذف الصف</button>` : ""}
+                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px; font-size:0.72rem;" onclick="addBroadcastBtnToRow(${Number(rIdx)})">+ زر بالصف</button>
+                ${bcButtonRows.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:4px 8px; font-size:0.72rem;" onclick="bcButtonRows.splice(${Number(rIdx)},1); renderBcButtonsEditor(); renderBroadcastPreview();">حذف الصف</button>` : ""}
               </div>
             </div>
             ${btnsHtml}
@@ -4074,24 +4654,42 @@ input:focus, select:focus, textarea:focus {
         .filter(row => row.length > 0);
     }
 
-    async function loadTemplates() {
-      templatesCache = await api("/api/templates");
+    function updateTemplateButtons() {
+      const hasTpl = Boolean(document.getElementById("tplSelect").value);
+      document.getElementById("btnUpdateTemplate").disabled = !hasTpl;
+      document.getElementById("btnDeleteTemplate").disabled = !hasTpl;
+    }
+
+    // إعادة تحميل القوالب تحدّث القائمة فقط ولا تلمس مسودة الإذاعة
+    // الحالية (النص والأزرار والاسم)؛ تطبيق قالب يحدث فقط عند اختيار
+    // المستخدم له صراحة في onTemplateSelected.
+    async function loadTemplates(options = {}) {
+      const token = nextLoadToken("templates");
       const sel = document.getElementById("tplSelect");
       const curVal = sel.value;
-      sel.innerHTML = `<option value="">رسالة جديدة (من دون قالب)</option>`;
-      templatesCache.forEach(t => {
-        sel.innerHTML += `<option value="${t.id}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`;
-      });
-      if (curVal) sel.value = curVal;
-      onTemplateSelected();
+      try {
+        const templates = await api("/api/templates");
+        if (!isCurrentLoad("templates", token)) return null;
+        templatesCache = Array.isArray(templates) ? templates : [];
+        sel.innerHTML = `<option value="">رسالة جديدة (من دون قالب)</option>` +
+          templatesCache.map(t =>
+            `<option value="${escHtml(t.id)}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`
+          ).join("");
+        restoreSelectValue(sel, curVal);
+        updateTemplateButtons();
+        return true;
+      } catch (e) {
+        if (!isCurrentLoad("templates", token)) return null;
+        if (!options.silent) showToast(`تعذر تحميل قوالب الرسائل: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
     }
 
     function onTemplateSelected() {
-      const id = parseInt(document.getElementById("tplSelect").value);
-      const hasTpl = Boolean(id);
-      document.getElementById("btnUpdateTemplate").disabled = !hasTpl;
-      document.getElementById("btnDeleteTemplate").disabled = !hasTpl;
-      if (!hasTpl) return;
+      const id = parseInt(document.getElementById("tplSelect").value, 10);
+      updateTemplateButtons();
+      if (!id) return;
       const tpl = templatesCache.find(t => t.id === id);
       if (!tpl) return;
       document.getElementById("tplNameInput").value = tpl.name;
@@ -4116,7 +4714,9 @@ input:focus, select:focus, textarea:focus {
 
     async function saveAsNewTemplate() {
       const name = document.getElementById("tplNameInput").value.trim();
-      if (!name) return showToast("يرجى إدخال اسم القالب.");
+      if (!name) return showToast("يرجى إدخال اسم القالب.", 3200, "warning");
+      const release = beginSubmit("saveAsNewTemplate", "btnSaveTemplate");
+      if (!release) return;
       try {
         const res = await api("/api/templates", {
           method: "POST",
@@ -4128,16 +4728,22 @@ input:focus, select:focus, textarea:focus {
             disable_preview: document.getElementById("bcDisablePreview").checked,
           })
         });
-        await loadTemplates();
-        document.getElementById("tplSelect").value = res.id;
-        onTemplateSelected();
-        showToast("تم حفظ القالب بنجاح.");
-      } catch (e) { showToast(e.message); }
+        showToast("تم حفظ القالب بنجاح.", 3200, "success");
+        const refreshed = await refreshAfterMutation(
+          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
+        );
+        if (refreshed && res && res.id !== undefined) {
+          document.getElementById("tplSelect").value = res.id;
+          updateTemplateButtons();
+        }
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function updateSelectedTemplate() {
-      const id = parseInt(document.getElementById("tplSelect").value);
+      const id = parseInt(document.getElementById("tplSelect").value, 10);
       if (!id) return;
+      const release = beginSubmit("updateSelectedTemplate", "btnUpdateTemplate");
+      if (!release) return;
       try {
         await api(`/api/templates/${id}`, {
           method: "PUT",
@@ -4149,19 +4755,34 @@ input:focus, select:focus, textarea:focus {
             disable_preview: document.getElementById("bcDisablePreview").checked,
           })
         });
-        await loadTemplates();
-        showToast("تم تحديث القالب.");
-      } catch (e) { showToast(e.message); }
+        showToast("تم تحديث القالب.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally {
+        release();
+        updateTemplateButtons();
+      }
     }
 
     async function deleteSelectedTemplate() {
-      const id = parseInt(document.getElementById("tplSelect").value);
-      if (!id || !confirm("هل تريد حذف هذا القالب؟")) return;
+      const id = parseInt(document.getElementById("tplSelect").value, 10);
+      if (!id) return;
+      playSound("warning");
+      if (!confirm("هل تريد حذف هذا القالب؟")) return;
+      const release = beginSubmit("deleteSelectedTemplate", "btnDeleteTemplate");
+      if (!release) return;
       try {
         await api(`/api/templates/${id}`, { method: "DELETE" });
         clearBroadcastDraft();
-        await loadTemplates();
-      } catch (e) { showToast(e.message); }
+        showToast("تم حذف القالب.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally {
+        release();
+        updateTemplateButtons();
+      }
     }
 
     async function sendBroadcastMessage() {
@@ -4170,11 +4791,14 @@ input:focus, select:focus, textarea:focus {
       const tplId = parseInt(document.getElementById("tplSelect").value);
       const tpl = templatesCache.find(t => t.id === tplId);
 
+      const release = beginSubmit("sendBroadcastMessage", "btnSendBroadcast");
+      if (!release) return;
       const btn = document.getElementById("btnSendBroadcast");
-      btn.disabled = true; btn.textContent = "جاري الإرسال...";
+      btn.textContent = "جاري الإرسال...";
       try {
         const res = await api("/api/broadcast_message", {
           method: "POST",
+          timeoutMs: 60000,
           body: JSON.stringify({
             target_type,
             comm_id,
@@ -4186,9 +4810,9 @@ input:focus, select:focus, textarea:focus {
             template_name: tpl ? tpl.name : null,
           })
         });
-        showToast(`تم إرسال الرسالة بنجاح إلى «${res.target_label}».`);
-      } catch (e) { showToast(e.message); } finally {
-        btn.disabled = false;
+        showToast(`تم إرسال الرسالة بنجاح إلى «${res.target_label}».`, 3800, "complete");
+      } catch (e) { showToast(e.message, 4200, "error"); } finally {
+        release();
         btn.innerHTML = `<svg class="ico"><use href="#i-send"/></svg> إرسال الرسالة الآن`;
       }
     }
@@ -4200,6 +4824,8 @@ input:focus, select:focus, textarea:focus {
 
     async function onPublishBankChange() {
       publishQuestionsCache = [];
+      publishQuestionsBankId = null;
+      pubSelectedIdsSet = new Set();
       if (document.getElementById("enableSelectiveMode").checked) {
         await loadSelectiveQuestions();
       }
@@ -4212,14 +4838,36 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function loadSelectiveQuestions() {
-      const bankId = parseInt(document.getElementById("pubBankSelect").value);
-      if (!bankId) return;
+      const bankId = parseInt(document.getElementById("pubBankSelect").value, 10);
+      const token = nextLoadToken("selectiveQuestions");
+      if (!bankId) {
+        publishQuestionsCache = [];
+        publishQuestionsBankId = null;
+        pubSelectedIdsSet = new Set();
+        updateSelectedCounter();
+        return false;
+      }
       const listEl = document.getElementById("selectiveQuestionsList");
       const parts = ensureModalListStructure(listEl, "pub_sw");
       parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
 
-      const rawItems = await api(`/api/banks/${bankId}/questions`);
+      let rawItems;
+      try {
+        rawItems = await api(`/api/banks/${bankId}/questions`);
+      } catch (e) {
+        if (!isCurrentLoad("selectiveQuestions", token)) return null;
+        publishQuestionsCache = [];
+        publishQuestionsBankId = null;
+        pubSelectedIdsSet = new Set();
+        parts.body.innerHTML = `<div class="warn-box">تعذر تحميل أسئلة البنك: ${escHtml(e.message)}</div>`;
+        updateSelectedCounter();
+        showToast(`تعذر تحميل أسئلة بنك النشر: ${e.message}`, 3800, "error");
+        return false;
+      }
+      if (!isCurrentLoad("selectiveQuestions", token)) return null;
+      if (!Array.isArray(rawItems)) rawItems = [];
       let qIdx = 0;
+      publishQuestionsBankId = bankId;
       publishQuestionsCache = rawItems.map(q => {
         const bankNumber = q.q_type === "title" ? null : ++qIdx;
         return { ...q, _bankNumber: bankNumber };
@@ -4235,12 +4883,12 @@ input:focus, select:focus, textarea:focus {
           renderItem: (q) => {
             const checked = pubSelectedIdsSet.has(q.id);
             return `
-              <label class="question-picker-row ${checked ? "" : "excluded"}" id="sel_row_${q.id}" title="${escHtml(q.question)}">
-                <input type="checkbox" class="sel-q-chk" value="${q.id}" ${checked ? "checked" : ""} onchange="onPubItemToggle(${q.id}, this)" />
+              <label class="question-picker-row ${checked ? "" : "excluded"}" id="sel_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
+                <input type="checkbox" class="sel-q-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onPubItemToggle(${safeIdArg(q.id)}, this)" />
                 <span class="question-picker-content">
                   <span class="question-picker-meta">
-                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${q._bankNumber}</span>` : ""}
-                    <span class="question-db-id">المعرّف ${q.id}</span>
+                    ${q._bankNumber ? `<span class="question-bank-number">سؤال البنك ${escHtml(q._bankNumber)}</span>` : ""}
+                    <span class="question-db-id">المعرّف ${escHtml(q.id)}</span>
                     ${questionTypeBadgeHtml(q.q_type)}
                     ${q.category ? `<span class="question-category">${escHtml(q.category)}</span>` : ""}
                   </span>
@@ -4256,6 +4904,7 @@ input:focus, select:focus, textarea:focus {
       listEl.scrollTop = 0;
       selectivePubSW.setItems(publishQuestionsCache);
       updateSelectedCounter();
+      return true;
     }
 
     function onPubItemToggle(qId, chkEl) {
@@ -4290,30 +4939,35 @@ input:focus, select:focus, textarea:focus {
 
     async function startBatchPublish() {
       if (currentActor.role !== "owner" && !currentActor.can_publish) {
-        return showToast("لا تملك صلاحية نشر الاختبارات. اطلب من المالك تفعيلها لحسابك.");
+        return showToast("لا تملك صلاحية نشر الاختبارات. اطلب من المالك تفعيلها لحسابك.", 3800, "warning");
       }
-      const btn = document.getElementById("startPublishBtn");
-      if (btn.disabled) return;
-      btn.disabled = true;
+      const release = beginSubmit("startBatchPublish", "startPublishBtn");
+      if (!release) return;
       try {
-        const bankId = parseInt(document.getElementById("pubBankSelect").value);
-        if (!bankId) return showToast("يرجى اختيار بنك أسئلة.");
+        const bankId = parseInt(document.getElementById("pubBankSelect").value, 10);
+        if (!bankId) return showToast("يرجى اختيار بنك أسئلة.", 3200, "warning");
 
         let qIds = [];
         if (document.getElementById("enableSelectiveMode").checked) {
+          if (publishQuestionsBankId !== bankId) {
+            const loaded = await loadSelectiveQuestions();
+            if (loaded === false) return;
+          }
           qIds = publishQuestionsCache.filter(q => pubSelectedIdsSet.has(q.id)).map(q => q.id);
         } else {
-          if (!publishQuestionsCache.length) {
-            publishQuestionsCache = await api(`/api/banks/${bankId}/questions`);
+          if (!publishQuestionsCache.length || publishQuestionsBankId !== bankId) {
+            const questions = await api(`/api/banks/${bankId}/questions`);
+            publishQuestionsCache = Array.isArray(questions) ? questions : [];
+            publishQuestionsBankId = bankId;
           }
           qIds = publishQuestionsCache.map(q => q.id);
         }
-        if (!qIds.length) return showToast("لا توجد أسئلة محددة للإرسال.");
+        if (!qIds.length) return showToast("لا توجد أسئلة محددة للإرسال.", 3200, "warning");
 
         const target_type = document.getElementById("pubTargetType").value;
-        const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("pubSavedCommSelect").value) : null;
-        const limit_count = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value) : null;
-        const open_period = document.getElementById("enableTimer").checked ? parseInt(document.getElementById("pubTimer").value) : null;
+        const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("pubSavedCommSelect").value, 10) : null;
+        const limit_count = document.getElementById("enableLimit").checked ? parseInt(document.getElementById("pubLimit").value, 10) : null;
+        const open_period = document.getElementById("enableTimer").checked ? parseInt(document.getElementById("pubTimer").value, 10) : null;
         const targetLabel = target_type === "saved_comm"
           ? document.getElementById("pubSavedCommSelect").selectedOptions[0]?.textContent.trim()
           : "المحادثة الخاصة مع البوت";
@@ -4326,6 +4980,7 @@ input:focus, select:focus, textarea:focus {
 
         const res = await api("/api/publish_batch", {
           method: "POST",
+          timeoutMs: 60000,
           body: JSON.stringify({
             bank_id: bankId,
             question_ids: qIds,
@@ -4345,9 +5000,13 @@ input:focus, select:focus, textarea:focus {
             written_delivery_method: "reveal",
           })
         });
-        showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`);
-        await loadPublishJobs(true);
-      } catch (e) { showToast(e.message); } finally { btn.disabled = false; }
+        showToast(`بدأ نشر الاختبار (#${res.job_id}) إلى «${res.target_label}» (${res.queued_count} سؤال).`, 4200, "complete");
+        // فشل تحديث قائمة العمليات لا يعني فشل النشر؛ لا تُعد النشر.
+        await refreshAfterMutation(
+          () => loadPublishJobs(true, { silent: true, rethrow: true }),
+          "تحديث حالة عمليات النشر"
+        );
+      } catch (e) { showToast(e.message, 4200, "error"); } finally { release(); }
     }
 
     function togglePublishResponseTracking(enabled) {
@@ -4356,14 +5015,28 @@ input:focus, select:focus, textarea:focus {
       anonymous.disabled = enabled;
     }
 
-    async function loadPublishJobs(showLoading = false) {
+    async function loadPublishJobs(showLoading = false, options = {}) {
+      const token = nextLoadToken("publishJobs");
       const list = document.getElementById("publishJobsList");
       if (showLoading) list.innerHTML = `<div style="text-align:center; color:var(--hint);">جاري التحديث...</div>`;
-      const jobs = await api("/api/publish_jobs");
+      let jobs;
+      try {
+        jobs = await api("/api/publish_jobs");
+      } catch (e) {
+        if (!isCurrentLoad("publishJobs", token)) return null;
+        if (showLoading || !list.innerHTML.trim()) {
+          list.innerHTML = `<div class="warn-box">تعذر تحميل عمليات النشر: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل عمليات النشر: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
+      if (!isCurrentLoad("publishJobs", token)) return null;
+      if (!Array.isArray(jobs)) jobs = [];
       list.innerHTML = "";
       if (!jobs.length) {
         list.innerHTML = `<div style="text-align:center; color:var(--hint); font-size:0.85rem;">لا توجد عمليات نشر حديثة.</div>`;
-        return;
+        return true;
       }
       const statusLabels = {
         queued: "في الانتظار",
@@ -4378,38 +5051,43 @@ input:focus, select:focus, textarea:focus {
       };
       jobs.forEach(j => {
         const retryBtn = j.failed_count > 0
-          ? `<button class="btn btn-sm btn-outline" onclick="retryJob(${j.id})">إعادة نشر الأسئلة المتعذرة (${j.failed_count})</button>`
+          ? `<button class="btn btn-sm btn-outline" data-retry-job-id="${escHtml(j.id)}" onclick="retryJob(${safeIdArg(j.id)})">إعادة نشر الأسئلة المتعذرة (${escHtml(j.failed_count)})</button>`
           : "";
         const responsesBtn = j.track_responses
           || j.written_delivery_method === "reveal"
-          ? `<button class="btn btn-sm btn-outline" onclick="loadPublishJobResponses(${j.id})">المشاركون والإجابات</button>`
+          ? `<button class="btn btn-sm btn-outline" onclick="loadPublishJobResponses(${safeIdArg(j.id)})">المشاركون والإجابات</button>`
           : "";
         list.innerHTML += `
           <div class="log-item">
             <div class="log-meta">
-              <span>#${j.id} • ${escHtml(j.target_label)}</span>
-              <span>${j.sent_count}/${j.total_count} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
+              <span>#${escHtml(j.id)} • ${escHtml(j.target_label)}</span>
+              <span>${escHtml(j.sent_count)}/${escHtml(j.total_count)} • ${statusLabels[j.status] || "حالة غير معروفة"}</span>
             </div>
             <div class="log-desc">${j.quiz_title ? `<b>${escHtml(j.quiz_title)}</b> — ` : ""}بواسطة ${escHtml(j.actor_name)} •
               سؤال مقالي مع إجابة مخفية وتقييم مشاركة</div>
-            <div class="log-desc">تم الإرسال: ${j.sent_count} • متعذر مؤكد: ${j.failed_count} • نتيجة غير مؤكدة: ${j.uncertain_count || 0}</div>
+            <div class="log-desc">تم الإرسال: ${escHtml(j.sent_count)} • متعذر مؤكد: ${escHtml(j.failed_count)} • نتيجة غير مؤكدة: ${escHtml(j.uncertain_count || 0)}</div>
             ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
-            ${responsesBtn ? `<div id="publishResponses-${j.id}" style="display:none; margin-top:10px;"></div>` : ""}
+            ${responsesBtn ? `<div id="publishResponses-${escHtml(j.id)}" style="display:none; margin-top:10px;"></div>` : ""}
           </div>`;
       });
+      return true;
     }
 
     async function loadPublishJobResponses(jobId) {
       const container = document.getElementById(`publishResponses-${jobId}`);
       if (!container) return;
       if (container.style.display === "block") {
+        container.dataset.loadToken = String(Number(container.dataset.loadToken || 0) + 1);
         container.style.display = "none";
         return;
       }
+      const token = Number(container.dataset.loadToken || 0) + 1;
+      container.dataset.loadToken = String(token);
       container.style.display = "block";
       container.innerHTML = `<div style="color:var(--hint);">جارٍ تحميل الإجابات...</div>`;
       try {
         const data = await api(`/api/publish_jobs/${jobId}/responses`);
+        if (!document.contains(container) || Number(container.dataset.loadToken) !== token) return;
         if (!data.track_responses) {
           container.innerHTML = `<div class="hint-box">تسجيل الإجابات غير مفعّل لهذه العملية.</div>`;
           return;
@@ -4427,36 +5105,38 @@ input:focus, select:focus, textarea:focus {
           return `
           <div class="log-item">
             <div class="log-meta"><strong>${question.q_type === "written" ? "مقالي" : "اختيار من متعدد"} • ${escHtml(question.question)}</strong>
-              <span>${responses.length} إجابة</span></div>
-            ${isPopupWritten ? `<div class="log-desc">أيوة: ${solvedCount} • لا: ${unsolvedCount} • نسبة الحل بين المشاركين: ${solvedRate}%</div>` : ""}
+              <span>${escHtml(responses.length)} إجابة</span></div>
+            ${isPopupWritten ? `<div class="log-desc">أيوة: ${escHtml(solvedCount)} • لا: ${escHtml(unsolvedCount)} • نسبة الحل بين المشاركين: ${escHtml(solvedRate)}%</div>` : ""}
             ${responses.length ? responses.map(response => `
               <div class="log-desc">${escHtml(response.name)}${response.username ? ` (@${escHtml(response.username)})` : ""}
                 — ${escHtml(response.answer)}</div>`).join("") : `<div class="log-desc">لا توجد إجابات بعد.</div>`}
           </div>`;
         }).join("") : `<div class="hint-box">لم تُرسل استطلاعات لهذه العملية بعد.</div>`;
       } catch (e) {
+        if (!document.contains(container) || Number(container.dataset.loadToken) !== token) return;
         container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
       }
     }
 
     async function retryJob(jobId) {
-      const button = document.querySelector(`#publishJobsList button[onclick="retryJob(${jobId})"]`);
+      const button = Array.from(document.querySelectorAll("#publishJobsList [data-retry-job-id]"))
+        .find(el => el.dataset.retryJobId === String(jobId));
       if (button?.disabled) return;
       if (button) button.disabled = true;
       try {
         const res = await api("/api/publish_jobs/retry_failed", { method: "POST", body: JSON.stringify({ job_id: jobId }) });
-        showToast(`تمت جدولة إعادة إرسال ${res.retried_count} سؤال.`);
+        showToast(`تمت جدولة إعادة إرسال ${res.retried_count} سؤال.`, 3800, "complete");
       } catch (e) {
-        showToast(e.message);
+        showToast(e.message, 4200, "error");
         if (button) button.disabled = false;
         return;
       }
 
       if (button) button.textContent = "تمت الجدولة";
       try {
-        await loadPublishJobs();
+        await loadPublishJobs(false, { silent: true, rethrow: true });
       } catch (e) {
-        showToast("تمت جدولة إعادة الإرسال، لكن تعذر تحديث القائمة. اضغط «تحديث» للتحقق من الحالة.");
+        showToast("تمت جدولة إعادة الإرسال، لكن تعذر تحديث القائمة. اضغط «تحديث» للتحقق من الحالة — لا حاجة لإعادة الجدولة.", 4600, "warning");
       }
     }
 
@@ -4493,12 +5173,13 @@ input:focus, select:focus, textarea:focus {
         updateCollectiveSelectionSummary();
         renderCollectiveAvailabilityOptions();
         renderCollectiveQuestionOrder();
-        return;
+        return false;
       }
       collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--hint);">جارٍ تحميل الأسئلة...</div>`);
       try {
         const questions = await api(`/api/banks/${bankId}/questions`);
-        if (loadToken !== collectiveQuestionLoadToken) return;
+        if (loadToken !== collectiveQuestionLoadToken) return null;
+        if (!Array.isArray(questions)) throw new Error("وصلت قائمة أسئلة غير متوقعة من الخادم.");
         let bankQuestionNumber = 0;
         let sectionId = 0;
         let sectionTitle = "بدون عنوان";
@@ -4544,11 +5225,14 @@ input:focus, select:focus, textarea:focus {
           participantQuestionIds = new Set(selectedCollectiveQuestionIds);
         }
         renderCollectiveQuestionOptions();
+        return true;
       } catch (e) {
-        if (loadToken !== collectiveQuestionLoadToken) return;
+        if (loadToken !== collectiveQuestionLoadToken) return null;
         collectiveQuestionsLoadedBankId = null;
         collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--danger);">${escHtml(e.message)}</div>`);
         renderCollectiveAvailabilityOptions();
+        showToast(`تعذر تحميل أسئلة بنك الاختبار الجماعي: ${e.message}`, 3800, "error");
+        return false;
       }
     }
 
@@ -4559,22 +5243,22 @@ input:focus, select:focus, textarea:focus {
       return `
         <label class="question-picker-row cq-question-row ${selected ? "" : "excluded"} ${participantMode ? "participant-mode" : ""}"
           title="${escHtml(question.question)}">
-          <input id="cq_select_${question.id}" type="checkbox" ${selected ? "checked" : ""}
-            onchange="setCollectiveQuestion(${question.id}, this.checked)" />
+          <input id="cq_select_${escHtml(question.id)}" type="checkbox" ${selected ? "checked" : ""}
+            onchange="setCollectiveQuestion(${safeIdArg(question.id)}, this.checked)" />
           <span class="question-picker-content">
             <span class="question-picker-meta">
-              <span class="question-bank-number">سؤال البنك ${question._bankNumber}</span>
-              <span class="question-db-id">المعرّف ${question.id}</span>
+              <span class="question-bank-number">سؤال البنك ${escHtml(question._bankNumber)}</span>
+              <span class="question-db-id">المعرّف ${escHtml(question.id)}</span>
               ${questionTypeBadgeHtml(question.q_type)}
               <span class="question-category">المحاضرة: ${escHtml(question._sectionTitle)}</span>
               ${question.category ? `<span class="question-category">الوسم: ${escHtml(question.category)}</span>` : ""}
             </span>
             <span class="question-picker-text">${escHtml(question.question)}</span>
             ${participantMode ? `
-              <button type="button" id="cq_visible_${question.id}"
+              <button type="button" id="cq_visible_${escHtml(question.id)}"
                 class="cq-question-availability ${available ? "active" : ""}"
-                aria-pressed="${available}" ${selected ? "" : "disabled"}
-                onclick="event.preventDefault(); event.stopPropagation(); toggleCollectiveQuestionAvailability(${question.id})">
+                aria-pressed="${Boolean(available)}" ${selected ? "" : "disabled"}
+                onclick="event.preventDefault(); event.stopPropagation(); toggleCollectiveQuestionAvailability(${safeIdArg(question.id)})">
                 ${available ? "متاح للمشارك" : "مخفي عن المشارك"}
               </button>` : ""}
           </span>
@@ -4633,14 +5317,14 @@ input:focus, select:focus, textarea:focus {
         const tagText = [...section.categories.entries()]
           .map(([tag, value]) => {
             const countText = participantMode
-              ? `${value.available}/${value.total}`
-              : `${value.selected}/${value.total}`;
+              ? `${escHtml(value.available)}/${escHtml(value.total)}`
+              : `${escHtml(value.selected)}/${escHtml(value.total)}`;
             return `${escHtml(tag)}: ${countText}`;
           })
           .join(" • ");
         const sectionCount = participantMode
-          ? `${section.available}/${section.total}`
-          : `${section.selected}/${section.total}`;
+          ? `${escHtml(section.available)}/${escHtml(section.total)}`
+          : `${escHtml(section.selected)}/${escHtml(section.total)}`;
         return `<div style="margin:2px 0;"><strong>${escHtml(section.title)}</strong>: ${sectionCount}${tagText ? ` — ${tagText}` : ""}</div>`;
       }).join("");
     }
@@ -4681,8 +5365,8 @@ input:focus, select:focus, textarea:focus {
         return `
           <label class="${className}">
             <input type="checkbox" ${checked ? "checked" : ""}
-              onchange="toggleCollectiveAvailabilityGroup(${JSON.stringify(ids)}, this.checked)" />
-            ${escHtml(label)} <small>${activeCount}/${ids.length}</small>
+              onchange="toggleCollectiveAvailabilityGroup(${safeIdListArg(ids)}, this.checked)" />
+            ${escHtml(label)} <small>${escHtml(activeCount)}/${escHtml(ids.length)}</small>
           </label>`;
       };
       list.innerHTML = [...sections.entries()].map(([id, section]) => {
@@ -4692,7 +5376,7 @@ input:focus, select:focus, textarea:focus {
           <details>
             <summary>
               <strong>${escHtml(section.title || "بدون عنوان")}</strong>
-              <small>${availableCount}/${section.ids.length} • ${section.categories.size} وسم</small>
+              <small>${escHtml(availableCount)}/${escHtml(section.ids.length)} • ${escHtml(section.categories.size)} وسم</small>
             </summary>
             <div class="cq-availability-controls">
               <div class="cq-availability-title">
@@ -4700,7 +5384,7 @@ input:focus, select:focus, textarea:focus {
               </div>
               <div class="cq-availability-tags">
                 <details>
-                  <summary>عرض الوسوم وتعديلها (${section.categories.size})</summary>
+                  <summary>عرض الوسوم وتعديلها (${escHtml(section.categories.size)})</summary>
                   <div class="cq-availability-tag-list">
                     ${[...section.categories.entries()].map(([category, ids]) =>
                       availabilityControl(ids, category || "بدون وسم")
@@ -4858,14 +5542,14 @@ input:focus, select:focus, textarea:focus {
         document.getElementById("cqParticipantSelectsTopics").value === "participant";
       const availableQuestionIds = collectiveQuestionOrder
         .filter(id => selectedCollectiveQuestionIds.has(id) && participantQuestionIds.has(id));
-      if (!title) return showToast("يرجى إدخال عنوان للاختبار.");
-      if (!bankId || !questionIds.length) return showToast("اختر البنك وحدد سؤالاً واحداً على الأقل.");
+      if (!title) return showToast("يرجى إدخال عنوان للاختبار.", 3200, "warning");
+      if (!bankId || !questionIds.length) return showToast("اختر البنك وحدد سؤالاً واحداً على الأقل.", 3200, "warning");
       if (participantSelection && !availableQuestionIds.length) {
-        return showToast("اجعل سؤالاً واحداً على الأقل متاحاً للمشاركين.");
+        return showToast("اجعل سؤالاً واحداً على الأقل متاحاً للمشاركين.", 3200, "warning");
       }
       const editId = document.getElementById("cqEditId").value;
-      const btn = document.getElementById("cqSaveBtn");
-      btn.disabled = true;
+      const release = beginSubmit("saveCollectiveQuiz", "cqSaveBtn");
+      if (!release) return;
       try {
         const isActive = document.getElementById("cqIsActive").checked;
         if (isActive && (!editId || !collectiveQuizOriginalActive)) {
@@ -4900,21 +5584,24 @@ input:focus, select:focus, textarea:focus {
             method: "PUT",
             body: JSON.stringify(payload),
           });
-          showToast("تم حفظ تعديلات الاختبار.");
+          showToast("تم حفظ تعديلات الاختبار.", 3200, "success");
         } else {
           const created = await api("/api/collective_quizzes", {
             method: "POST",
             body: JSON.stringify(payload),
           });
           const copied = await copyCollectiveLink(created.share_url, true);
-          showToast(copied ? "تم إنشاء الاختبار ونسخ رابطه." : "تم إنشاء الاختبار؛ يمكنك نسخ رابطه من القائمة.");
+          showToast(copied ? "تم إنشاء الاختبار ونسخ رابطه." : "تم إنشاء الاختبار؛ يمكنك نسخ رابطه من القائمة.", 4200, "complete");
         }
         resetCollectiveQuizForm();
-        await loadCollectiveQuizzes();
+        await refreshAfterMutation(
+          () => loadCollectiveQuizzes({ silent: true, rethrow: true }),
+          "تحديث قائمة الاختبارات الجماعية"
+        );
       } catch (e) {
-        showToast(e.message);
+        showToast(e.message, 4200, "error");
       } finally {
-        btn.disabled = false;
+        release();
       }
     }
 
@@ -4936,18 +5623,21 @@ input:focus, select:focus, textarea:focus {
           return false;
         }
       }
-      if (!quiet) showToast("تم نسخ رابط الاختبار.");
+      if (!quiet) showToast("تم نسخ رابط الاختبار.", 3200, "success");
       return true;
     }
 
-    async function loadCollectiveQuizzes() {
+    async function loadCollectiveQuizzes(options = {}) {
+      const token = nextLoadToken("collectiveQuizzes");
       const list = document.getElementById("collectiveQuizzesList");
-      if (!list) return;
+      if (!list) return false;
       try {
         const quizzes = await api("/api/collective_quizzes");
+        if (!isCurrentLoad("collectiveQuizzes", token)) return null;
+        if (!Array.isArray(quizzes)) throw new Error("وصلت قائمة اختبارات غير متوقعة من الخادم.");
         if (!quizzes.length) {
           list.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات جماعية حتى الآن.</div>`;
-          return;
+          return true;
         }
         list.innerHTML = quizzes.map(quiz => `
           <div class="card">
@@ -4955,7 +5645,7 @@ input:focus, select:focus, textarea:focus {
               <div>
                 <strong>${escHtml(quiz.title)}</strong>
                 <div style="font-size:.78rem; color:var(--hint); margin-top:4px;">
-                  ${escHtml(quiz.bank_name)} • ${quiz.question_count} سؤال •
+                  ${escHtml(quiz.bank_name)} • ${escHtml(quiz.question_count)} سؤال •
                     ${quiz.is_active ? "الرابط نشط" : "متوقف"} •
                     ${quiz.participant_selects_topics ? "اختيار المحاضرة والوسوم" : "اختيار يدوي"} •
                     ${quiz.participant_selects_topics && quiz.show_in_start ? "يظهر في /start" : "مخفي من /start"} •
@@ -4963,33 +5653,50 @@ input:focus, select:focus, textarea:focus {
                     ${quiz.track_responses ? "تفاصيل الإجابات ظاهرة" : "تفاصيل الإجابات مخفية"}
                 </div>
               </div>
-              <span class="badge">${quiz.participants_started} مشارك</span>
+              <span class="badge">${escHtml(quiz.participants_started)} مشارك</span>
             </div>
             <div class="hint-box" style="margin:10px 0;">
-              بدأوا: <b>${quiz.participants_started}</b> • أكملوا: <b>${quiz.participants_completed}</b> •
-              محاولات مكتملة: <b>${quiz.attempts_completed}</b> • جارية: <b>${quiz.attempts_active}</b>
+              بدأوا: <b>${escHtml(quiz.participants_started)}</b> • أكملوا: <b>${escHtml(quiz.participants_completed)}</b> •
+              محاولات مكتملة: <b>${escHtml(quiz.attempts_completed)}</b> • جارية: <b>${escHtml(quiz.attempts_active)}</b>
             </div>
             <input aria-label="رابط الاختبار" readonly value="${escHtml(quiz.share_url)}"
               onclick="this.select()" style="font-size:.78rem; direction:ltr; text-align:left;" />
             <div class="row-actions">
               <button class="btn btn-sm btn-success" onclick="copyCollectiveLink(${inlineJsString(quiz.share_url)})">نسخ الرابط</button>
-              <button class="btn btn-sm btn-outline" onclick="editCollectiveQuiz(${quiz.id})">تعديل الإعدادات</button>
-              <button class="btn btn-sm btn-outline" onclick="toggleCollectiveQuiz(${quiz.id}, ${!quiz.is_active})">
+              <button class="btn btn-sm btn-outline" onclick="editCollectiveQuiz(${safeIdArg(quiz.id)})">تعديل الإعدادات</button>
+              <button class="btn btn-sm btn-outline" onclick="toggleCollectiveQuiz(${safeIdArg(quiz.id)}, ${Boolean(!quiz.is_active)})">
                 ${quiz.is_active ? "إيقاف الرابط" : "تفعيل الرابط"}
               </button>
-              <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizParticipants(${quiz.id})">المشاركون والنتائج</button>
-              <button class="btn btn-sm btn-danger" onclick="deleteCollectiveQuiz(${quiz.id})">حذف</button>
+              <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizParticipants(${safeIdArg(quiz.id)})">المشاركون والنتائج</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteCollectiveQuiz(${safeIdArg(quiz.id)})">حذف</button>
             </div>
-            <div id="cqParticipants-${quiz.id}" style="display:none; margin-top:12px;"></div>
+            <div id="cqParticipants-${escHtml(quiz.id)}" style="display:none; margin-top:12px;"></div>
           </div>`).join("");
+        return true;
       } catch (e) {
-        list.innerHTML = `<div class="card warn-box">${escHtml(e.message)}</div>`;
+        if (!isCurrentLoad("collectiveQuizzes", token)) return null;
+        if (!list.innerHTML.trim()) {
+          list.innerHTML = `<div class="card warn-box">تعذر تحميل الاختبارات الجماعية: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل الاختبارات الجماعية: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
       }
     }
 
-    async function loadCollectiveQuizSettings() {
-      const settings = await api("/api/collective_quiz_settings");
-      document.getElementById("cqShowStartCatalog").checked = settings.show_start_catalog;
+    async function loadCollectiveQuizSettings(options = {}) {
+      const token = nextLoadToken("collectiveQuizSettings");
+      try {
+        const settings = await api("/api/collective_quiz_settings");
+        if (!isCurrentLoad("collectiveQuizSettings", token)) return null;
+        document.getElementById("cqShowStartCatalog").checked = Boolean(settings.show_start_catalog);
+        return true;
+      } catch (e) {
+        if (!isCurrentLoad("collectiveQuizSettings", token)) return null;
+        if (!options.silent) showToast(`تعذر تحميل إعدادات الاختبارات الجماعية: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
     }
 
     async function saveCollectiveQuizSettings() {
@@ -5004,18 +5711,20 @@ input:focus, select:focus, textarea:focus {
         checkbox.checked = settings.show_start_catalog;
         showToast(settings.show_start_catalog
           ? "تم تفعيل قائمة الاختبارات في /start."
-          : "تم إيقاف قائمة الاختبارات في /start.");
+          : "تم إيقاف قائمة الاختبارات في /start.", 3200, "success");
       } catch (e) {
         checkbox.checked = previousValue;
-        showToast(e.message);
+        showToast(e.message, 3800, "error");
       } finally {
         checkbox.disabled = false;
       }
     }
 
     async function editCollectiveQuiz(quizId) {
+      const token = nextLoadToken("editCollectiveQuiz");
       try {
         const quiz = await api(`/api/collective_quizzes/${quizId}`);
+        if (!isCurrentLoad("editCollectiveQuiz", token)) return;
         const bankSelect = document.getElementById("cqBankSelect");
         document.getElementById("cqEditId").value = quiz.id;
         document.getElementById("cqTitle").value = quiz.title;
@@ -5043,8 +5752,11 @@ input:focus, select:focus, textarea:focus {
         document.getElementById("cqSaveBtn").textContent = "حفظ تعديلات الاختبار";
         document.getElementById("cqCancelEditBtn").style.display = "inline-flex";
         await loadCollectiveQuestionOptions(quiz.question_ids, quiz.participant_question_ids);
+        if (!isCurrentLoad("editCollectiveQuiz", token)) return;
         document.getElementById("tab-collective-quizzes").scrollIntoView({ behavior: "smooth", block: "start" });
-      } catch (e) { showToast(e.message); }
+      } catch (e) {
+        if (isCurrentLoad("editCollectiveQuiz", token)) showToast(e.message, 3800, "error");
+      }
     }
 
     async function toggleCollectiveQuiz(quizId, isActive) {
@@ -5056,23 +5768,31 @@ input:focus, select:focus, textarea:focus {
         });
         if (!confirmed) return;
       }
+      const release = beginSubmit(`toggleCollectiveQuiz:${quizId}`, null);
+      if (!release) return;
       try {
         await api(`/api/collective_quizzes/${quizId}/status`, {
           method: "PATCH",
           body: JSON.stringify({ is_active: isActive }),
         });
-        showToast(isActive ? "تم تفعيل رابط الاختبار." : "تم إيقاف استقبال مشاركين جدد.");
-        await loadCollectiveQuizzes();
-      } catch (e) { showToast(e.message); }
+        showToast(isActive ? "تم تفعيل رابط الاختبار." : "تم إيقاف استقبال مشاركين جدد.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadCollectiveQuizzes({ silent: true, rethrow: true }),
+          "تحديث قائمة الاختبارات الجماعية"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function loadCollectiveQuizParticipants(quizId) {
       const container = document.getElementById(`cqParticipants-${quizId}`);
       if (!container) return;
+      const token = Number(container.dataset.loadToken || 0) + 1;
+      container.dataset.loadToken = String(token);
       container.style.display = "block";
       container.innerHTML = `<div style="color:var(--hint);">جارٍ تحميل المشاركين...</div>`;
       try {
         const data = await api(`/api/collective_quizzes/${quizId}/participants`);
+        if (!document.contains(container) || Number(container.dataset.loadToken) !== token) return;
         const stats = data.stats;
         const average = Math.round(stats.average_best_score * 100);
         const sectionStatsHtml = data.section_stats?.length ? `
@@ -5080,16 +5800,16 @@ input:focus, select:focus, textarea:focus {
             <strong>نتائج كل محاضرة / اختبار</strong>
             ${data.section_stats.map(section => `
               <div class="log-desc" style="margin-top:7px;">
-                <b>${escHtml(section.title)}</b> • بدأ ${section.participants_started} •
-                أكمل ${section.participants_completed} • أفضل متوسط ${Math.round(section.average_best_score * 100)}%
+                <b>${escHtml(section.title)}</b> • بدأ ${escHtml(section.participants_started)} •
+                أكمل ${escHtml(section.participants_completed)} • أفضل متوسط ${escHtml(Math.round(section.average_best_score * 100))}%
               </div>`).join("")}
           </div>` : "";
         if (!data.track_responses) {
           container.innerHTML = `
             <div class="hint-box">
               الإحصاءات الإجمالية فقط؛ عرض أسماء المشاركين وإجاباتهم غير مفعّل لهذا الاختبار.
-              أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •
-              الدرجة الكاملة: <b>${stats.perfect_scores}</b> • متوسط أفضل نتيجة: <b>${average}%</b>
+              أكملوا: <b>${escHtml(stats.participants_completed)}</b> من <b>${escHtml(stats.participants_started)}</b> •
+              الدرجة الكاملة: <b>${escHtml(stats.perfect_scores)}</b> • متوسط أفضل نتيجة: <b>${escHtml(average)}%</b>
             </div>${sectionStatsHtml}`;
           return;
         }
@@ -5101,9 +5821,9 @@ input:focus, select:focus, textarea:focus {
         };
         container.innerHTML = `
           <div class="hint-box">
-            أكملوا: <b>${stats.participants_completed}</b> من <b>${stats.participants_started}</b> •
-            الدرجة الكاملة: <b>${stats.perfect_scores}</b> •
-            متوسط أفضل نتيجة: <b>${average}%</b>
+            أكملوا: <b>${escHtml(stats.participants_completed)}</b> من <b>${escHtml(stats.participants_started)}</b> •
+            الدرجة الكاملة: <b>${escHtml(stats.perfect_scores)}</b> •
+            متوسط أفضل نتيجة: <b>${escHtml(average)}%</b>
           </div>
           ${sectionStatsHtml}
           ${data.participants.length ? data.participants.map(person => `
@@ -5113,58 +5833,78 @@ input:focus, select:focus, textarea:focus {
                 <span>${statusLabels[person.latest_status] || "غير مكتملة"}</span>
               </div>
               <div class="log-desc">
-                المحاولات: ${person.attempts} • المكتملة: ${person.completed_attempts} •
-                أفضل نتيجة: ${person.best_score == null ? "—" : `${person.best_score}/${person.question_count}`}<br />
-                آخر محاولة: صحيح ${person.latest_correct} • خطأ ${person.latest_wrong} • تخطي ${person.latest_skipped}
+                المحاولات: ${escHtml(person.attempts)} • المكتملة: ${escHtml(person.completed_attempts)} •
+                أفضل نتيجة: ${person.best_score == null ? "—" : `${escHtml(person.best_score)}/${escHtml(person.question_count)}`}<br />
+                آخر محاولة: صحيح ${escHtml(person.latest_correct)} • خطأ ${escHtml(person.latest_wrong)} • تخطي ${escHtml(person.latest_skipped)}
               </div>
               ${person.section_results?.length ? `
                 <div class="log-desc" style="margin-top:7px;">
                   ${person.section_results.map(section => `
                     <span class="badge-tag">${escHtml(section.title)}: ${
                       section.best_score == null
-                        ? `قيد الحل ${section.latest_correct}/${section.latest_question_count}`
-                        : `${section.best_score}/${section.question_count}`
+                        ? `قيد الحل ${escHtml(section.latest_correct)}/${escHtml(section.latest_question_count)}`
+                        : `${escHtml(section.best_score)}/${escHtml(section.question_count)}`
                     }</span>`).join(" ")}
                 </div>` : ""}
               <details style="margin-top:8px;">
-                <summary style="cursor:pointer;">إجابات آخر محاولة (${person.answers.length})</summary>
+                <summary style="cursor:pointer;">إجابات آخر محاولة (${escHtml(person.answers.length)})</summary>
                 ${person.answers.map(answer => `
                   <div class="log-desc" style="margin-top:6px;">
-                    ${answer.position}. ${escHtml(answer.question)}<br />
+                    ${escHtml(answer.position)}. ${escHtml(answer.question)}<br />
                     الإجابة: <b>${escHtml(answer.answer)}</b>
                     ${answer.is_correct === null ? "" : (answer.is_correct ? " • صحيحة" : " • غير صحيحة")}
                   </div>`).join("")}
               </details>
             </div>`).join("") : `<div style="color:var(--hint);">لم يبدأ أي مشارك هذا الاختبار بعد.</div>`}`;
       } catch (e) {
+        if (!document.contains(container) || Number(container.dataset.loadToken) !== token) return;
         container.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
       }
     }
 
     async function deleteCollectiveQuiz(quizId) {
+      playSound("warning");
       if (!confirm("هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟")) return;
+      const release = beginSubmit(`deleteCollectiveQuiz:${quizId}`, null);
+      if (!release) return;
       try {
         await api(`/api/collective_quizzes/${quizId}`, { method: "DELETE" });
-        showToast("تم حذف الاختبار ونتائجه.");
-        await loadCollectiveQuizzes();
-      } catch (e) { showToast(e.message); }
+        showToast("تم حذف الاختبار ونتائجه.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadCollectiveQuizzes({ silent: true, rethrow: true }),
+          "تحديث قائمة الاختبارات الجماعية"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
-    async function loadAdmins() {
-      const admins = await api("/api/admins");
-      adminsCache = admins;
+    async function loadAdmins(options = {}) {
+      const token = nextLoadToken("admins");
       const list = document.getElementById("adminsList");
-      list.innerHTML = "";
-      admins.forEach(a => {
-        list.innerHTML += `
+      let admins;
+      try {
+        admins = await api("/api/admins");
+      } catch (e) {
+        if (!isCurrentLoad("admins", token)) return null;
+        if (!list.innerHTML.trim()) {
+          list.innerHTML = `<div class="card warn-box">تعذر تحميل قائمة المشرفين: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل قائمة المشرفين: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
+      if (!isCurrentLoad("admins", token)) return null;
+      adminsCache = Array.isArray(admins) ? admins : [];
+      const frag = [];
+      adminsCache.forEach(a => {
+        frag.push(`
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
               <div>
                 <strong>${escHtml(a.name)}</strong> <span class="badge-tag">${escHtml(a.tag)}</span>
-                <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">ID: ${a.user_id}</div>
+                <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(a.user_id)}</div>
               </div>
               <div style="display:flex; gap:6px; flex-shrink:0;">
-                ${!a.is_owner ? `<button class="btn btn-sm btn-outline" onclick="editAdmin(${a.user_id})">تعديل</button><button class="btn btn-sm btn-danger" onclick="removeAdmin(${a.user_id})">إزالة</button>` : ""}
+                ${!a.is_owner ? `<button class="btn btn-sm btn-outline" onclick="editAdmin(${safeIdArg(a.user_id)})">تعديل</button><button class="btn btn-sm btn-danger" onclick="removeAdmin(${safeIdArg(a.user_id)})">إزالة</button>` : ""}
               </div>
             </div>
             <div class="perm-pills">
@@ -5176,13 +5916,17 @@ input:focus, select:focus, textarea:focus {
               <span class="perm-pill ${a.can_manage_destinations?'active':''}">الوجهات</span>
               <span class="perm-pill ${a.can_manage_collective_quizzes?'active':''}">الاختبارات الجماعية</span>
             </div>
-          </div>`;
+          </div>`);
       });
+      list.innerHTML = frag.length
+        ? frag.join("")
+        : `<div class="card" style="text-align:center; color:var(--hint);">لا يوجد مشرفون بعد.</div>`;
+      return true;
     }
 
     function editAdmin(userId) {
       const admin = adminsCache.find(item => item.user_id === userId);
-      if (!admin || admin.is_owner) return showToast("لا يمكن تعديل حساب المالك.");
+      if (!admin || admin.is_owner) return showToast("لا يمكن تعديل حساب المالك.", 3200, "warning");
       document.getElementById("admUserId").value = admin.user_id;
       document.getElementById("admUserId").disabled = true;
       document.getElementById("admName").value = admin.name || "";
@@ -5218,8 +5962,10 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function saveAdmin() {
-      const user_id = parseInt(document.getElementById("admUserId").value);
-      if (!user_id) return showToast("يرجى إدخال معرّف المستخدم.");
+      const user_id = parseInt(document.getElementById("admUserId").value, 10);
+      if (!user_id) return showToast("يرجى إدخال معرّف المستخدم.", 3200, "warning");
+      const release = beginSubmit("saveAdmin", "btnSaveAdmin");
+      if (!release) return;
       try {
         await api("/api/admins", {
           method: "POST",
@@ -5241,47 +5987,81 @@ input:focus, select:focus, textarea:focus {
         const message = wasEditing
           ? (currentActor.role === "owner" ? "تم تحديث بيانات المشرف وصلاحياته." : "تم تحديث بيانات المشرف.")
           : "تم حفظ بيانات المشرف.";
-        showToast(message);
+        showToast(message, 3200, "success");
         resetAdminForm();
-        await loadAdmins();
-      } catch (e) { showToast(e.message); }
+        await refreshAfterMutation(
+          () => loadAdmins({ silent: true, rethrow: true }), "تحديث قائمة المشرفين"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     async function removeAdmin(id) {
+      playSound("warning");
       if (!confirm("إزالة هذا المشرف؟")) return;
-      try { await api(`/api/admins/${id}`, { method: "DELETE" }); await loadAdmins(); } catch (e) { showToast(e.message); }
+      const release = beginSubmit(`removeAdmin:${id}`, null);
+      if (!release) return;
+      try {
+        await api(`/api/admins/${id}`, { method: "DELETE" });
+        showToast("تمت إزالة المشرف.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadAdmins({ silent: true, rethrow: true }), "تحديث قائمة المشرفين"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
-    async function loadLogs() {
-      const logs = await api("/api/logs");
+    async function loadLogs(options = {}) {
+      const token = nextLoadToken("logs");
       const list = document.getElementById("logsList");
+      let logs;
+      try {
+        logs = await api("/api/logs");
+      } catch (e) {
+        if (!isCurrentLoad("logs", token)) return null;
+        if (!list.innerHTML.trim()) {
+          list.innerHTML = `<div class="warn-box">تعذر تحميل سجل النشاط: ${escHtml(e.message)}</div>`;
+        }
+        if (!options.silent) showToast(`تعذر تحميل سجل النشاط: ${e.message}`, 3800, "error");
+        if (options.rethrow) throw e;
+        return false;
+      }
+      if (!isCurrentLoad("logs", token)) return null;
+      if (!Array.isArray(logs)) logs = [];
       list.innerHTML = "";
       if (!logs.length) {
         list.innerHTML = `<div style="text-align:center; color:var(--hint);">لا توجد سجلات بعد.</div>`;
-        return;
+        return true;
       }
       logs.forEach(l => {
         const undoBtn = l.can_undo
-          ? `<button class="btn btn-sm btn-outline" onclick="undoLog(${l.id})"><svg class="ico ico-sm"><use href="#i-undo"/></svg> تراجع واستعادة</button>`
+          ? `<button class="btn btn-sm btn-outline" onclick="undoLog(${safeIdArg(l.id)})"><svg class="ico ico-sm"><use href="#i-undo"/></svg> تراجع واستعادة</button>`
           : "";
         list.innerHTML += `
           <div class="log-item">
             <div class="log-meta">
               <span>${escHtml(l.actor_name)} (${escHtml(l.actor_tag)})</span>
-              <span>${l.created_at ? new Date(l.created_at).toLocaleString("ar-EG") : ""}</span>
+              <span>${escHtml(l.created_at ? new Date(l.created_at).toLocaleString("ar-EG") : "")}</span>
             </div>
             <div class="log-desc">${escHtml(l.description)}</div>
             ${undoBtn ? `<div class="log-actions">${undoBtn}</div>` : ""}
           </div>`;
       });
+      return true;
     }
 
     async function undoLog(id) {
+      const release = beginSubmit(`undoLog:${id}`, null);
+      if (!release) return;
       try {
         const res = await api(`/api/logs/${id}/undo`, { method: "POST" });
-        showToast(`تمت استعادة البنك (${res.restored_questions} عنصر).`);
-        await Promise.all([loadLogs(), loadBanks()]);
-      } catch (e) { showToast(e.message); }
+        showToast(`تمت استعادة البنك (${res.restored_questions} عنصر).`, 3800, "complete");
+        await refreshAfterMutation(
+          () => Promise.all([
+            loadLogs({ silent: true, rethrow: true }),
+            loadBanks({ silent: true, rethrow: true }),
+          ]),
+          "تحديث سجل النشاط وقائمة البنوك"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     function renderDiagnosticRun(run) {
@@ -5292,7 +6072,7 @@ input:focus, select:focus, textarea:focus {
           <strong>نتيجة الفحص #${escHtml(run.id)}</strong>
           <span class="diagnostic-status ${escHtml(run.status)}">${statusLabels[run.status] || "غير معروف"}</span>
         </div>
-        <small style="color:var(--hint);">${run.created_at ? new Date(run.created_at).toLocaleString("ar-EG") : ""}</small>
+        <small style="color:var(--hint);">${escHtml(run.created_at ? new Date(run.created_at).toLocaleString("ar-EG") : "")}</small>
         ${(run.checks || []).map(check => `
           <div class="diagnostic-check">
             <div><strong>${escHtml(check.name)}</strong><p>${escHtml(check.message)}</p></div>
@@ -5301,34 +6081,44 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function loadSystemDiagnostics(runNow = false) {
+      const token = nextLoadToken("diagnostics");
       const button = document.getElementById("runDiagnosticsBtn");
       if (runNow) {
+        if (button.disabled) return;
         button.disabled = true;
         button.textContent = "جاري الفحص...";
       }
       try {
         const data = runNow
-          ? await api("/api/system/diagnostics/run", { method: "POST", body: JSON.stringify({}) })
+          ? await api("/api/system/diagnostics/run", { method: "POST", body: JSON.stringify({}), timeoutMs: 120000 })
           : await api("/api/system/diagnostics");
+        if (!isCurrentLoad("diagnostics", token)) return;
         const info = data.system_info || {};
         const uptime = Math.max(0, Number(info.uptime_seconds) || 0);
         const uptimeLabel = `${Math.floor(uptime / 86400)} يوم • ${Math.floor((uptime % 86400) / 3600)} ساعة • ${Math.floor((uptime % 3600) / 60)} دقيقة`;
         document.getElementById("diagnosticSystemInfo").innerHTML = `
           <div class="diagnostic-check"><div><strong>عنوان التطبيق</strong><p>${escHtml(info.app_url)}</p></div></div>
           <div class="diagnostic-check"><div><strong>بيئة التشغيل</strong><p>${escHtml(info.environment)} • Python ${escHtml(info.python_version)}</p></div></div>
-          <div class="diagnostic-check"><div><strong>مدة تشغيل النسخة الحالية</strong><p>${uptimeLabel}</p></div></div>`;
+          <div class="diagnostic-check"><div><strong>مدة تشغيل النسخة الحالية</strong><p>${escHtml(uptimeLabel)}</p></div></div>`;
         const latestRun = data.run || (data.history || [])[0];
         document.getElementById("diagnosticLatestRun").innerHTML = renderDiagnosticRun(latestRun);
         const history = data.history || [];
         document.getElementById("diagnosticHistory").innerHTML = history.length
           ? history.map(run => `
             <div class="diagnostic-check">
-              <strong>فحص #${escHtml(run.id)} — ${new Date(run.created_at).toLocaleString("ar-EG")}</strong>
+              <strong>فحص #${escHtml(run.id)} — ${escHtml(new Date(run.created_at).toLocaleString("ar-EG"))}</strong>
               <span class="diagnostic-status ${escHtml(run.status)}">${run.status === "passed" ? "سليم" : run.status === "warning" ? "تحذير" : "فشل"}</span>
             </div>`).join("")
           : "لا توجد نتائج محفوظة.";
+        if (runNow) showToast("اكتمل فحص النظام.", 3200, "success");
       } catch (e) {
-        showToast(e.message);
+        if (isCurrentLoad("diagnostics", token)) {
+          showToast(`تعذر تحميل فحوصات النظام: ${e.message}`, 3800, "error");
+          const infoBox = document.getElementById("diagnosticSystemInfo");
+          if (infoBox && !infoBox.innerHTML.trim()) {
+            infoBox.innerHTML = `<div class="warn-box">${escHtml(e.message)}</div>`;
+          }
+        }
       } finally {
         if (runNow) {
           button.disabled = false;
@@ -5338,24 +6128,34 @@ input:focus, select:focus, textarea:focus {
     }
 
     async function setupTelegramWebhook() {
-      const button = document.getElementById("setupWebhookBtn");
-      button.disabled = true;
+      const release = beginSubmit("setupTelegramWebhook", "setupWebhookBtn");
+      if (!release) return;
       try {
-        await api("/api/setup_webhook", { method: "POST", body: JSON.stringify({}) });
-        showToast("تم إعداد اتصال البوت وتحديث رابط لوحة الإدارة.");
+        await api("/api/setup_webhook", { method: "POST", body: JSON.stringify({}), timeoutMs: 60000 });
+        showToast("تم إعداد اتصال البوت وتحديث رابط لوحة الإدارة.", 3800, "complete");
       } catch (e) {
-        showToast(e.message);
+        showToast(e.message, 4200, "error");
       } finally {
-        button.disabled = false;
+        release();
       }
     }
 
     async function clearAllLogs() {
+      playSound("warning");
       if (!confirm("مسح سجل النشاط بالكامل؟")) return;
-      try { await api("/api/logs", { method: "DELETE" }); await loadLogs(); } catch (e) { showToast(e.message); }
+      const release = beginSubmit("clearAllLogs", "btnClearLogs");
+      if (!release) return;
+      try {
+        await api("/api/logs", { method: "DELETE" });
+        showToast("تم مسح سجل النشاط.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadLogs({ silent: true, rethrow: true }), "تحديث سجل النشاط"
+        );
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+      updateSoundToggleUI();
       initLiquidDockSwipe();
       initApp();
     });

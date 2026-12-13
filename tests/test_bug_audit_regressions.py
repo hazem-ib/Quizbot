@@ -1,0 +1,206 @@
+"""Regression tests for the Dec 2026 bug-audit fix pass.
+
+Each test pins a specific audit finding so it cannot silently regress.
+Frontend checks are static (the Mini App is a single HTML file with no JS
+test runner); behavioural JS checks were done with a Node harness during
+the fix pass.
+"""
+
+import math
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from api.index import (
+    BatchPublishReq,
+    _csv_safe_cell,
+    _parse_owner_id_value,
+    remove_admin,
+)
+from api.pdf_bank_exporter import _safe_float, build_bank_pdf_bytes
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class CsvFormulaInjectionTests(unittest.TestCase):
+    def test_formula_cells_are_escaped(self):
+        for value in ("=2+2", "+cmd", "-cmd", "@SUM(A1)", "  =2+2", "\t=2+2", "\r=2+2"):
+            self.assertTrue(_csv_safe_cell(value).startswith("'"), value)
+
+    def test_normal_cells_unchanged(self):
+        self.assertEqual(_csv_safe_cell("What is 2+2?"), "What is 2+2?")
+        self.assertEqual(_csv_safe_cell(0), "0")
+        self.assertEqual(_csv_safe_cell(None), "")
+
+
+class OwnerIdParsingTests(unittest.TestCase):
+    def test_valid_values(self):
+        self.assertEqual(_parse_owner_id_value("12345"), 12345)
+        self.assertEqual(_parse_owner_id_value(12345), 12345)
+
+    def test_invalid_values_do_not_crash(self):
+        for value in (None, "", "abc", "12.5", 0, -7, object()):
+            self.assertIsNone(_parse_owner_id_value(value), repr(value))
+
+
+class BatchPublishBoundsTests(unittest.TestCase):
+    def _req(self, **overrides):
+        payload = {"question_ids": [1], "target_type": "group"}
+        payload.update(overrides)
+        return BatchPublishReq(**payload)
+
+    def test_valid_request(self):
+        req = self._req(delay_sec=2.5, open_period=60)
+        self.assertEqual(req.open_period, 60)
+
+    def test_unbounded_values_rejected(self):
+        for overrides in (
+            {"question_ids": []},
+            {"question_ids": list(range(501))},
+            {"delay_sec": -1},
+            {"delay_sec": 3600},
+            {"delay_sec": math.inf},
+            {"delay_sec": math.nan},
+            {"open_period": 1},
+            {"open_period": 100000},
+            {"limit_count": 0},
+        ):
+            with self.assertRaises(ValidationError, msg=str(overrides)):
+                self._req(**overrides)
+
+
+class _Cursor:
+    rowcount = 1
+
+    def __init__(self, row):
+        self.row = row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, query, params=None):
+        pass
+
+    def fetchone(self):
+        return self.row
+
+
+class _Connection:
+    def __init__(self, row):
+        self.row = row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return _Cursor(self.row)
+
+    def commit(self):
+        pass
+
+
+class RemoveAdminTests(unittest.TestCase):
+    def test_delegated_manager_cannot_remove_fellow_manager(self):
+        actor = {"role": "admin", "user_id": 200, "can_manage_admins": True}
+        with (
+            patch("api.index.verify_actor", return_value=actor),
+            patch("api.index.get_owner_id", return_value=100),
+            patch(
+                "api.index.PooledConn",
+                return_value=_Connection(("Other manager", "مشرف", True)),
+            ),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                remove_admin(300, "valid")
+
+        self.assertEqual(raised.exception.status_code, 403)
+
+
+class PdfExporterRobustnessTests(unittest.TestCase):
+    def test_safe_float_defaults_and_clamps(self):
+        self.assertEqual(_safe_float("abc", 12.0), 12.0)
+        self.assertEqual(_safe_float(None, 12.0), 12.0)
+        self.assertEqual(_safe_float(float("nan"), 12.0), 12.0)
+        self.assertEqual(_safe_float(float("inf"), 12.0), 12.0)
+        self.assertEqual(_safe_float(999.0, 12.0, lo=8.0, hi=20.0), 20.0)
+        self.assertEqual(_safe_float("14.5", 12.0), 14.5)
+
+    def test_garbage_settings_do_not_crash_export(self):
+        pdf = build_bank_pdf_bytes(
+            "Bank",
+            [{"question": "Q?", "options": ["A", "B"], "correct_idx": 0}],
+            solved=True,
+            settings={"body_font": "abc", "sec_font_size": None, "gap": [1, 2]},
+        )
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
+    def test_adjacent_section_titles_and_tall_card_survive(self):
+        import fitz  # PyMuPDF, already a project dependency
+
+        long_question = " ".join(["word"] * 3000) + " TAILMARKER"
+        pdf = build_bank_pdf_bytes(
+            "Bank",
+            [
+                {"q_type": "title", "question": "Section Alpha"},
+                {"q_type": "title", "question": "Section Beta"},
+                {
+                    "question": long_question,
+                    "options": ["A", "B"],
+                    "correct_idx": 1,
+                    "explanation": "Because reasons.",
+                },
+            ],
+            solved=True,
+        )
+        doc = fitz.open(stream=pdf, filetype="pdf")
+        text = "\n".join(page.get_text() for page in doc)
+        self.assertIn("Section Alpha", text)
+        self.assertIn("Section Beta", text)
+        self.assertIn("TAILMARKER", text)
+        self.assertGreater(len(doc), 1)
+
+    def test_bundled_arabic_font_present(self):
+        # Fonts ship as base64-encoded subsets (text-only repo, no download
+        # step at deploy time); each must decode to a real TrueType font.
+        import base64
+
+        fonts = REPO_ROOT / "api" / "fonts"
+        for name in ("Amiri-Regular.ttf.b64", "Amiri-Bold.ttf.b64"):
+            path = fonts / name
+            self.assertTrue(path.is_file(), name)
+            data = base64.b64decode(path.read_bytes())
+            self.assertEqual(data[:4], b"\x00\x01\x00\x00", name)
+        self.assertTrue((fonts / "LICENSE-Amiri-OFL.txt").is_file())
+
+
+class FrontendStaticRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
+
+    def test_sound_effects_toggle_and_persistence(self):
+        self.assertIn('id="soundToggleBtn"', self.html)
+        self.assertIn("quizbot_sound_enabled", self.html)
+        self.assertIn("AudioContext", self.html)
+        # Exactly one toggle element (no duplicate IDs).
+        self.assertEqual(self.html.count('id="soundToggleBtn"'), 1)
+
+    def test_esc_html_keeps_zero(self):
+        self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
+
+    def test_error_handler_is_not_unconditionally_full_screen(self):
+        self.assertIn("__quizbotAuthDone", self.html)
+        self.assertIn("runtimeErrorBanner", self.html)
+
+
+if __name__ == "__main__":
+    unittest.main()

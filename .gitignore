@@ -1,0 +1,36 @@
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments (antenv is created by the Azure deploy workflow)
+antenv/
+venv/
+.venv/
+env/
+
+# Local environment / secrets — never commit these
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime data
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Full Amiri fonts dropped in locally (repo ships base64 subsets instead)
+api/fonts/*.ttf

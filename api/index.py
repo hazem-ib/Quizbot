@@ -14,6 +14,9 @@ import random
 import secrets
 import time
 import threading
+import uuid
+import math
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any, Literal, Tuple
 import psycopg2
@@ -78,8 +81,55 @@ TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
 PDF_WEB_IMPORT_ENABLED = False
 logger = logging.getLogger(__name__)
 _collective_quiz_timeout_worker_task: Optional[asyncio.Task] = None
+_WORKER_ID = uuid.uuid4().hex
+_active_publish_jobs = set()
+_active_pdf_jobs = set()
+_active_jobs_lock = threading.Lock()
+_background_job_tasks = set()
+_processed_update_ids: Dict[int, float] = {}
+_processed_update_lock = threading.Lock()
+_UPDATE_DEDUPE_TTL_SECONDS = 60 * 60
+_UPDATE_DEDUPE_MAX = 10000
+_CSV_MAX_BYTES = 10 * 1024 * 1024
+_CSV_MAX_ROWS = 5000
+_PDF_MAX_BYTES = 25 * 1024 * 1024
+_TERMINAL_PUBLISH_STATUSES = (
+    "completed", "partial_failed", "partial_uncertain", "uncertain", "failed", "cancelled",
+)
 
-app = FastAPI(title="Quiz Management & Governance System")
+
+@asynccontextmanager
+async def _lifespan(_app):
+    global _collective_quiz_timeout_worker_task
+    try:
+        await run_in_threadpool(init_db)
+        await run_in_threadpool(cleanup_old_logs)
+        await _recover_orphaned_jobs()
+    except Exception:
+        logger.exception("Application startup initialization failed")
+    if BOT_TOKEN and (
+        _collective_quiz_timeout_worker_task is None
+        or _collective_quiz_timeout_worker_task.done()
+    ):
+        _collective_quiz_timeout_worker_task = asyncio.create_task(
+            _collective_quiz_timeout_worker()
+        )
+    try:
+        yield
+    finally:
+        task = _collective_quiz_timeout_worker_task
+        _collective_quiz_timeout_worker_task = None
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        for job_task in list(_background_job_tasks):
+            job_task.cancel()
+
+
+app = FastAPI(title="Quiz Management & Governance System", lifespan=_lifespan)
 _APP_STARTED_AT = time.monotonic()
 
 try:
@@ -134,6 +184,48 @@ def _get_job_control(job_id: int) -> str:
 def _clear_job_control(job_id: int):
     with _job_controls_lock:
         _job_controls.pop(job_id, None)
+
+
+def _claim_telegram_update(update_id) -> bool:
+    """Bounded in-memory webhook dedupe. Returns False for a duplicate.
+
+    Limitation: state is per-process, so a duplicate delivered to a second
+    replica (or after a restart within Telegram's retry window) can still be
+    processed twice; the DB-level claims in the handlers are the backstop.
+    """
+    try:
+        uid = int(update_id)
+    except (TypeError, ValueError):
+        return True
+    now = time.monotonic()
+    with _processed_update_lock:
+        expired = [k for k, ts in _processed_update_ids.items()
+                   if now - ts > _UPDATE_DEDUPE_TTL_SECONDS]
+        for k in expired:
+            _processed_update_ids.pop(k, None)
+        if uid in _processed_update_ids:
+            return False
+        _processed_update_ids[uid] = now
+        while len(_processed_update_ids) > _UPDATE_DEDUPE_MAX:
+            _processed_update_ids.pop(next(iter(_processed_update_ids)), None)
+    return True
+
+
+def _release_telegram_update(update_id):
+    try:
+        uid = int(update_id)
+    except (TypeError, ValueError):
+        return
+    with _processed_update_lock:
+        _processed_update_ids.pop(uid, None)
+
+
+def _csv_safe_cell(value) -> str:
+    text = "" if value is None else str(value)
+    stripped = text.lstrip(" \t")
+    if text[:1] in ("\t", "\r") or (stripped and stripped[0] in ("=", "+", "-", "@")):
+        return "'" + text
+    return text
 
 
 def _clean_db_url(url: str) -> str:
@@ -591,7 +683,8 @@ def init_db():
                 )
                 c.execute(
                     """UPDATE collective_quiz_attempts
-                       SET current_question_expires_at = NOW()
+                       SET current_question_expires_at =
+                           NOW() + ((question_timer + 3) * INTERVAL '1 second')
                        WHERE status = 'started' AND question_timer > 0
                          AND current_poll_id IS NOT NULL
                          AND current_question_expires_at IS NULL"""
@@ -622,6 +715,39 @@ def init_db():
                         PRIMARY KEY (attempt_id, question_position)
                     )
                 """)
+                # --- Idempotent migrations for job recovery / claims / ownership ---
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS job_payload JSONB")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS sent_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS source_job_id BIGINT")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS retry_job_id BIGINT")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS worker_id TEXT")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP WITH TIME ZONE")
+                c.execute("ALTER TABLE publish_jobs ADD COLUMN IF NOT EXISTS recovery_attempts INTEGER NOT NULL DEFAULT 0")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS job_payload JSONB")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS solved_sent BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS unsolved_sent BOOLEAN NOT NULL DEFAULT FALSE")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS worker_id TEXT")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP WITH TIME ZONE")
+                c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS recovery_attempts INTEGER NOT NULL DEFAULT 0")
+                c.execute("ALTER TABLE message_templates ADD COLUMN IF NOT EXISTS created_by BIGINT")
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claim_token TEXT")
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claim_position INTEGER")
+                c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claimed_at TIMESTAMP WITH TIME ZONE")
+                # Untracked collective answers are stored with NULL detail.
+                c.execute("ALTER TABLE collective_quiz_answers ALTER COLUMN is_correct DROP NOT NULL")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_status_heartbeat ON publish_jobs(status, heartbeat_at)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_pdf_export_jobs_status_heartbeat ON pdf_export_jobs(status, heartbeat_at)")
+                # Legacy unowned banks belong to the configured/stored owner.
+                c.execute("SELECT value FROM config WHERE key = 'owner_id'")
+                _owner_row = c.fetchone()
+                _backfill_owner = _parse_owner_id_value(_owner_row[0]) if _owner_row else None
+                if _backfill_owner is None:
+                    _backfill_owner = _configured_owner_id()
+                if _backfill_owner is not None:
+                    c.execute(
+                        "UPDATE banks SET owner_id = %s WHERE owner_id IS NULL",
+                        (_backfill_owner,),
+                    )
                 c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
@@ -642,37 +768,6 @@ def init_db():
         _db_initialized = True
 
 
-@app.on_event("startup")
-async def on_startup():
-    global _collective_quiz_timeout_worker_task
-    try:
-        init_db()
-        cleanup_old_logs()
-    except Exception:
-        logger.exception("Application startup initialization failed")
-    if BOT_TOKEN and (
-        _collective_quiz_timeout_worker_task is None
-        or _collective_quiz_timeout_worker_task.done()
-    ):
-        _collective_quiz_timeout_worker_task = asyncio.create_task(
-            _collective_quiz_timeout_worker()
-        )
-
-
-@app.on_event("shutdown")
-async def on_shutdown():
-    global _collective_quiz_timeout_worker_task
-    task = _collective_quiz_timeout_worker_task
-    _collective_quiz_timeout_worker_task = None
-    if not task:
-        return
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
-
-
 def cleanup_old_logs(force: bool = False):
     global _cleanup_last_run
     now = time.monotonic()
@@ -686,7 +781,7 @@ def cleanup_old_logs(force: bool = False):
         with PooledConn() as conn:
             with conn.cursor() as c:
                 c.execute("DELETE FROM audit_logs WHERE created_at < %s", (cutoff,))
-                c.execute("DELETE FROM publish_jobs WHERE created_at < %s", (cutoff,))
+                c.execute("DELETE FROM publish_jobs WHERE created_at < %s AND status = ANY(%s)", (cutoff, list(_TERMINAL_PUBLISH_STATUSES)))
             conn.commit()
         _cleanup_last_run = time.monotonic()
 
@@ -726,24 +821,38 @@ def legacy_four_cols(opts: List[str]):
     return padded[0], padded[1], padded[2], padded[3]
 
 
+def _parse_owner_id_value(value) -> Optional[int]:
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        if value not in (None, ""):
+            logger.error("Stored owner_id %r is not a valid Telegram user id; ignoring it.", value)
+        return None
+    return parsed if parsed > 0 else None
+
+
 def get_owner_id() -> Optional[int]:
+    # A valid stored owner_id takes precedence over the OWNER_ID env var
+    # (sticky owner); an invalid stored value falls back to the env var
+    # instead of crashing.
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
             row = c.fetchone()
     if row:
-        return int(row[0])
+        stored = _parse_owner_id_value(row[0])
+        if stored is not None:
+            return stored
     return _configured_owner_id()
 
 
 def _configured_owner_id() -> Optional[int]:
     if not OWNER_ID:
         return None
-    try:
-        configured_owner_id = int(OWNER_ID)
-    except (TypeError, ValueError):
-        return None
-    return configured_owner_id if configured_owner_id > 0 else None
+    parsed = _parse_owner_id_value(OWNER_ID)
+    if parsed is None:
+        logger.error("OWNER_ID environment variable is not a valid Telegram user id.")
+    return parsed
 
 
 def format_display_name(user_info: dict) -> str:
@@ -908,7 +1017,9 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
             owner_row = c.fetchone()
-            owner_id = int(owner_row[0]) if owner_row else _configured_owner_id()
+            owner_id = _parse_owner_id_value(owner_row[0]) if owner_row else None
+            if owner_id is None:
+                owner_id = _configured_owner_id()
 
             if owner_id is None:
                 raise HTTPException(
@@ -916,7 +1027,13 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     detail="مالك البوت غير مهيأ. أضف OWNER_ID في إعدادات التشغيل قبل فتح اللوحة.",
                 )
 
-            if not owner_row:
+            if not owner_row or _parse_owner_id_value(owner_row[0]) is None:
+                if owner_row:
+                    # Repair a corrupt stored owner from the env var.
+                    c.execute(
+                        "UPDATE config SET value = %s WHERE key = 'owner_id' AND value = %s",
+                        (str(owner_id), owner_row[0]),
+                    )
                 c.execute(
                     """INSERT INTO config (key, value)
                        VALUES ('owner_id', %s)
@@ -925,7 +1042,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                 )
                 c.execute("SELECT value FROM config WHERE key = 'owner_id'")
                 owner_row = c.fetchone()
-                owner_id = int(owner_row[0]) if owner_row else None
+                owner_id = _parse_owner_id_value(owner_row[0]) if owner_row else None
 
                 if owner_id != _configured_owner_id():
                     raise HTTPException(status_code=503, detail="تعذر تهيئة مالك البوت من OWNER_ID.")
@@ -1015,11 +1132,20 @@ def _can_control_publish_job(
     return (is_owner or actor.get("can_publish", False)) and (can_manage_all_jobs or owns_job)
 
 
-def get_bank_record(bank_id: int) -> Optional[Dict[str, Any]]:
-    with PooledConn(readonly=True) as conn:
-        with conn.cursor() as c:
-            c.execute("SELECT id, name, owner_id, owner_name FROM banks WHERE id = %s", (bank_id,))
-            row = c.fetchone()
+def get_bank_record(bank_id: int, cursor=None) -> Optional[Dict[str, Any]]:
+    if cursor is not None:
+        # Reuse the caller's connection/transaction (avoids holding one pooled
+        # connection while grabbing a second) and lock the bank row.
+        cursor.execute(
+            "SELECT id, name, owner_id, owner_name FROM banks WHERE id = %s FOR UPDATE",
+            (bank_id,),
+        )
+        row = cursor.fetchone()
+    else:
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute("SELECT id, name, owner_id, owner_name FROM banks WHERE id = %s", (bank_id,))
+                row = c.fetchone()
     if not row:
         return None
     return {"id": row[0], "name": row[1], "owner_id": row[2], "owner_name": row[3] or "المالك"}
@@ -1030,7 +1156,11 @@ def require_bank_edit_access(actor: Dict[str, Any], bank: Dict[str, Any]):
         return
     bank_owner_id = bank.get("owner_id")
     if bank_owner_id is None:
-        return
+        # Legacy unowned banks are owner-only (init_db backfills owner_id).
+        raise HTTPException(
+            status_code=403,
+            detail="هذا البنك غير مرتبط بمالك؛ التعديل عليه متاح لمالك البوت فقط.",
+        )
     if int(bank_owner_id) == int(actor.get("user_id")):
         return
     if not actor.get("can_edit_others_banks", False):
@@ -1073,7 +1203,7 @@ def _insert_questions_into_bank(
                         result = existing_result[0]
                         return json.loads(result) if isinstance(result, str) else result
                 if bank_id is not None:
-                    existing_bank = get_bank_record(bank_id)
+                    existing_bank = get_bank_record(bank_id, cursor=c)
                     if not existing_bank:
                         raise HTTPException(status_code=404, detail="البنك المستهدف غير موجود.")
                     require_bank_edit_access(actor, existing_bank)
@@ -1116,6 +1246,17 @@ def _insert_questions_into_bank(
                         opts_list = normalize_options_list(opt1=o1, opt2=o2, opt3=o3, opt4=o4)
                         q_type, category, written_answer = "mcq", "", ""
 
+                    if q_type == "mcq":
+                        if not 2 <= len(opts_list) <= 10:
+                            raise HTTPException(
+                                status_code=400,
+                                detail="يجب أن يحتوي سؤال الاختيار من متعدد على خيارين إلى 10 خيارات.",
+                            )
+                        if not isinstance(c_idx, int) or not 0 <= c_idx < len(opts_list):
+                            raise HTTPException(
+                                status_code=400,
+                                detail="رقم الخيار الصحيح خارج نطاق الخيارات.",
+                            )
                     o1, o2, o3, o4 = legacy_four_cols(opts_list)
                     question_rows.append((
                             target_bank_id,
@@ -1287,17 +1428,17 @@ class CommunityTestReq(BaseModel):
 
 class BatchPublishReq(BaseModel):
     bank_id: Optional[int] = None
-    question_ids: List[int]
+    question_ids: List[int] = Field(..., min_length=1, max_length=500)
     target_type: str
     comm_id: Optional[int] = None
-    delay_sec: float = 0.0
+    delay_sec: float = Field(default=0.0, ge=0, le=60, allow_inf_nan=False)
     shuffle_options: bool = False
     shuffle_questions: bool = False
     is_anonymous: bool = True
     track_responses: bool = False
-    open_period: Optional[int] = None
-    limit_count: Optional[int] = None
-    quiz_title: Optional[str] = None
+    open_period: Optional[int] = Field(default=None, ge=5, le=600)
+    limit_count: Optional[int] = Field(default=None, ge=1, le=500)
+    quiz_title: Optional[str] = Field(default=None, max_length=500)
     send_titles: bool = False
     show_question_category: bool = False
     show_section_counts: bool = False
@@ -2229,26 +2370,56 @@ def _advance_collective_quiz_attempt(
         with conn.cursor() as c:
             if attempt_id is not None and expected_position is not None:
                 c.execute(
-                    """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
-                              current_message_id
-                       FROM collective_quiz_attempts
-                       WHERE id = %s AND current_position = %s AND status = 'started'
-                       FOR UPDATE""",
+                    """SELECT a.id, a.quiz_id, a.telegram_user_id, a.current_position,
+                              a.question_count, a.current_message_id, q.is_active,
+                              q.track_responses
+                       FROM collective_quiz_attempts a
+                       JOIN collective_quizzes q ON q.id = a.quiz_id
+                       WHERE a.id = %s AND a.current_position = %s AND a.status = 'started'
+                         AND a.delivery_claim_token IS NULL
+                       FOR UPDATE OF a""",
                     (attempt_id, expected_position),
                 )
             else:
                 c.execute(
-                    """SELECT id, quiz_id, telegram_user_id, current_position, question_count,
-                              current_message_id
-                       FROM collective_quiz_attempts
-                       WHERE current_poll_id = %s AND status = 'started'
-                       FOR UPDATE""",
+                    """SELECT a.id, a.quiz_id, a.telegram_user_id, a.current_position,
+                              a.question_count, a.current_message_id, q.is_active,
+                              q.track_responses
+                       FROM collective_quiz_attempts a
+                       JOIN collective_quizzes q ON q.id = a.quiz_id
+                       WHERE a.current_poll_id = %s AND a.status = 'started'
+                       FOR UPDATE OF a""",
                     (str(poll_id),),
                 )
             attempt = c.fetchone()
             if not attempt:
                 return None
-            attempt_id, quiz_id, user_id, position, question_count, message_id = attempt
+            attempt_id, quiz_id, user_id, position, question_count, message_id = attempt[:6]
+            quiz_is_active = bool(attempt[6]) if len(attempt) > 6 else True
+            track_responses = bool(attempt[7]) if len(attempt) > 7 else True
+            if not quiz_is_active:
+                # Deactivated quiz: end the attempt gracefully instead of
+                # advancing it (consistent with /start being blocked).
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET status = 'stopped', current_poll_id = NULL,
+                           current_message_id = NULL, current_question_expires_at = NULL,
+                           delivery_claim_token = NULL, delivery_claim_position = NULL,
+                           delivery_claimed_at = NULL
+                       WHERE id = %s AND status = 'started'""",
+                    (attempt_id,),
+                )
+                conn.commit()
+                return {
+                    "attempt_id": attempt_id,
+                    "quiz_id": quiz_id,
+                    "user_id": user_id,
+                    "message_id": message_id,
+                    "position": position,
+                    "is_complete": False,
+                    "deactivated": True,
+                    "delay_sec": 0,
+                }
             c.execute(
                 """SELECT correct_idx, options FROM collective_quiz_attempt_questions
                    WHERE attempt_id = %s AND position = %s""",
@@ -2262,11 +2433,16 @@ def _advance_collective_quiz_attempt(
                 return None
             is_skipped = selected_option is None
             is_correct = not is_skipped and selected_option == question[0]
+            # When tracking is off, store no per-answer detail (NULLs) so
+            # toggling tracking on later cannot retroactively expose it.
+            # Scoring counts below are computed independently of this row.
+            stored_selected = selected_option if track_responses else None
+            stored_correct = is_correct if track_responses else None
             c.execute(
                 """INSERT INTO collective_quiz_answers
                    (attempt_id, question_position, selected_option, is_correct)
                    VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                (attempt_id, position, selected_option, is_correct),
+                (attempt_id, position, stored_selected, stored_correct),
             )
             if c.rowcount != 1:
                 return None
@@ -2281,6 +2457,9 @@ def _advance_collective_quiz_attempt(
                        current_poll_id = NULL,
                        current_message_id = NULL,
                        current_question_expires_at = NULL,
+                       delivery_claim_token = NULL,
+                       delivery_claim_position = NULL,
+                       delivery_claimed_at = NULL,
                        status = %s,
                        completed_at = CASE WHEN %s THEN NOW() ELSE completed_at END
                    WHERE id = %s""",
@@ -2301,17 +2480,63 @@ def _advance_collective_quiz_attempt(
     }
 
 
-def _mark_collective_quiz_attempt_failed(attempt_id: int):
+def _mark_collective_quiz_attempt_failed(attempt_id: int, claim_token: Optional[str] = None):
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            if claim_token:
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET status = 'failed', current_poll_id = NULL, current_message_id = NULL,
+                           current_question_expires_at = NULL, delivery_claim_token = NULL,
+                           delivery_claim_position = NULL, delivery_claimed_at = NULL
+                       WHERE id = %s AND status = 'started' AND delivery_claim_token = %s""",
+                    (attempt_id, claim_token),
+                )
+            else:
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET status = 'failed', current_poll_id = NULL, current_message_id = NULL,
+                           current_question_expires_at = NULL, delivery_claim_token = NULL,
+                           delivery_claim_position = NULL, delivery_claimed_at = NULL
+                       WHERE id = %s AND status = 'started'""",
+                    (attempt_id,),
+                )
+        conn.commit()
+
+
+def _clear_collective_current_poll(attempt_id: int, poll_id: str) -> bool:
+    """Atomically detach the current poll before stopping it on resume, so a
+    racing closed-poll update cannot record a skip. Only one resumer wins."""
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE collective_quiz_attempts
-                   SET status = 'failed', current_poll_id = NULL, current_message_id = NULL,
-                       current_question_expires_at = NULL
-                   WHERE id = %s AND status = 'started'""",
-                (attempt_id,),
+                   SET current_poll_id = NULL, current_message_id = NULL,
+                       current_question_expires_at = NULL, delivery_claim_token = NULL,
+                       delivery_claim_position = NULL, delivery_claimed_at = NULL
+                   WHERE id = %s AND status = 'started' AND current_poll_id = %s""",
+                (attempt_id, str(poll_id)),
             )
+            cleared = getattr(c, "rowcount", 1) == 1
         conn.commit()
+    return cleared
+
+
+def _collective_attempt_still_active(attempt_id: int, position: int, claim_token=None) -> bool:
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE collective_quiz_attempts a
+                   SET delivery_claimed_at = NOW()
+                   FROM collective_quizzes q
+                   WHERE q.id = a.quiz_id AND q.is_active = TRUE
+                     AND a.id = %s AND a.status = 'started' AND a.current_position = %s
+                     AND (%s::text IS NULL OR a.delivery_claim_token = %s)""",
+                (attempt_id, position, claim_token, claim_token),
+            )
+            active = getattr(c, "rowcount", 1) == 1
+        conn.commit()
+    return active
 
 
 def _stop_latest_collective_quiz_attempt(user_id: int) -> Optional[Dict[str, Any]]:
@@ -2331,7 +2556,8 @@ def _stop_latest_collective_quiz_attempt(user_id: int) -> Optional[Dict[str, Any
             c.execute(
                 """UPDATE collective_quiz_attempts
                    SET status = 'stopped', current_poll_id = NULL, current_message_id = NULL,
-                       current_question_expires_at = NULL
+                       current_question_expires_at = NULL, delivery_claim_token = NULL,
+                       delivery_claim_position = NULL, delivery_claimed_at = NULL
                    WHERE id = %s AND status = 'started'""",
                 (attempt[0],),
             )
@@ -2361,8 +2587,30 @@ def _latest_collective_quiz_poll(user_id: int) -> Optional[str]:
 
 
 def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Optional[tuple]:
-    with PooledConn(readonly=True) as conn:
+    """Atomically claim delivery of (attempt, position) and load the question.
+
+    Only one deliverer wins: a concurrent double-start/resume for the same
+    position gets None. A claim older than 90s is considered abandoned.
+    The claim token is appended as a 12th element of the returned row.
+    """
+    claim_token = uuid.uuid4().hex
+    with PooledConn() as conn:
         with conn.cursor() as c:
+            c.execute(
+                """UPDATE collective_quiz_attempts a
+                   SET delivery_claim_token = %s, delivery_claim_position = %s,
+                       delivery_claimed_at = NOW()
+                   FROM collective_quizzes q
+                   WHERE q.id = a.quiz_id AND q.is_active = TRUE
+                     AND a.id = %s AND a.current_position = %s AND a.status = 'started'
+                     AND (a.delivery_claim_token IS NULL
+                          OR a.delivery_claim_position IS DISTINCT FROM %s
+                          OR a.delivery_claimed_at < NOW() - INTERVAL '90 seconds')""",
+                (claim_token, position, attempt_id, position, position),
+            )
+            if getattr(c, "rowcount", 1) != 1:
+                conn.rollback()
+                return None
             c.execute(
                 """SELECT a.telegram_user_id, a.quiz_title, a.question_timer, a.delay_sec,
                           aq.question, aq.options, aq.correct_idx, aq.explanation,
@@ -2371,10 +2619,15 @@ def _load_collective_quiz_attempt_question(attempt_id: int, position: int) -> Op
                    JOIN collective_quizzes q ON q.id = a.quiz_id
                    JOIN collective_quiz_attempt_questions aq ON aq.attempt_id = a.id
                    WHERE a.id = %s AND a.current_position = %s AND a.status = 'started'
-                     AND aq.position = %s""",
+                     AND q.is_active = TRUE AND aq.position = %s""",
                 (attempt_id, position, position),
             )
-            return c.fetchone()
+            row = c.fetchone()
+            if not row:
+                conn.rollback()
+                return None
+        conn.commit()
+    return tuple(row) + (claim_token,)
 
 
 def _save_collective_quiz_poll(
@@ -2383,20 +2636,41 @@ def _save_collective_quiz_poll(
     poll_id: str,
     message_id: int,
     question_timer: int,
-):
+    claim_token: Optional[str] = None,
+) -> bool:
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute(
-                """UPDATE collective_quiz_attempts
-                   SET current_poll_id = %s, current_message_id = %s,
-                       current_question_expires_at = CASE
-                           WHEN %s > 0 THEN NOW() + (%s * INTERVAL '1 second')
-                           ELSE NULL
-                       END
-                   WHERE id = %s AND status = 'started' AND current_position = %s""",
-                (poll_id, message_id, question_timer, question_timer + 3, attempt_id, position),
-            )
+            if claim_token:
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET current_poll_id = %s, current_message_id = %s,
+                           delivery_claim_token = NULL, delivery_claim_position = NULL,
+                           delivery_claimed_at = NULL,
+                           current_question_expires_at = CASE
+                               WHEN %s > 0 THEN NOW() + (%s * INTERVAL '1 second')
+                               ELSE NULL
+                           END
+                       WHERE id = %s AND status = 'started' AND current_position = %s
+                         AND delivery_claim_token = %s""",
+                    (poll_id, message_id, question_timer, question_timer + 3,
+                     attempt_id, position, claim_token),
+                )
+            else:
+                c.execute(
+                    """UPDATE collective_quiz_attempts
+                       SET current_poll_id = %s, current_message_id = %s,
+                           delivery_claim_token = NULL, delivery_claim_position = NULL,
+                           delivery_claimed_at = NULL,
+                           current_question_expires_at = CASE
+                               WHEN %s > 0 THEN NOW() + (%s * INTERVAL '1 second')
+                               ELSE NULL
+                           END
+                       WHERE id = %s AND status = 'started' AND current_position = %s""",
+                    (poll_id, message_id, question_timer, question_timer + 3, attempt_id, position),
+                )
+            saved = getattr(c, "rowcount", 1) == 1
         conn.commit()
+    return saved
 
 
 def _register_publish_job_poll(
@@ -2432,9 +2706,18 @@ def _register_publish_job_poll(
 def _record_publish_job_poll_answer(poll_id: str, user: Any, option_ids: List[int]) -> bool:
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT 1 FROM publish_job_polls WHERE poll_id = %s", (str(poll_id),))
-            if not c.fetchone():
+            c.execute(
+                """SELECT j.track_responses, j.written_delivery_method
+                   FROM publish_job_polls p JOIN publish_jobs j ON j.id = p.job_id
+                   WHERE p.poll_id = %s""",
+                (str(poll_id),),
+            )
+            job_row = c.fetchone()
+            if not job_row:
                 return False
+            if not job_row[0] and (len(job_row) < 2 or (job_row[1] or "classic") != "reveal"):
+                # Tracking off: acknowledge as a publish poll but store nothing.
+                return True
             user_id = int(user.id)
             if not option_ids:
                 c.execute(
@@ -2586,13 +2869,21 @@ async def _send_collective_quiz_question(
     row = await run_in_threadpool(_load_collective_quiz_attempt_question, attempt_id, position)
     if not row:
         return
+    claim_token = row[11] if len(row) > 11 else None
     (
         user_id, title, timer, delay_sec, question, options, correct_idx,
         explanation, q_type, written_answer, written_delivery_method,
-    ) = row
+    ) = row[:11]
     options = options if isinstance(options, list) else json.loads(options)
     if delay_before and delay_sec:
         await asyncio.sleep(delay_sec)
+        # /stop (or deactivation, or a newer delivery) during the delay must
+        # not still send the question.
+        still_active = await run_in_threadpool(
+            _collective_attempt_still_active, attempt_id, position, claim_token
+        )
+        if not still_active:
+            return
     poll_message = None
     question_details_message = None
     try:
@@ -2657,21 +2948,47 @@ async def _send_collective_quiz_question(
         if q_type != "written" and explanation:
             poll_kwargs["explanation"] = explanation[:200]
         poll_message = await _telegram_call_with_retry(bot.send_poll, **poll_kwargs)
-        await run_in_threadpool(
-            _save_collective_quiz_poll,
-            attempt_id,
-            position,
-            poll_message.poll.id,
-            poll_message.message_id,
-            timer or 0,
-        )
-        if q_type == "written" and long_answer_message:
-            await _telegram_call_with_retry(
-                bot.send_message,
-                chat_id=user_id,
-                text=_format_written_answer_message(long_answer_message),
-                parse_mode=ParseMode.HTML,
+        if claim_token:
+            saved = await run_in_threadpool(
+                _save_collective_quiz_poll,
+                attempt_id,
+                position,
+                poll_message.poll.id,
+                poll_message.message_id,
+                timer or 0,
+                claim_token,
             )
+        else:
+            saved = await run_in_threadpool(
+                _save_collective_quiz_poll,
+                attempt_id,
+                position,
+                poll_message.poll.id,
+                poll_message.message_id,
+                timer or 0,
+            )
+        if saved is False:
+            # Attempt was stopped/superseded while sending; close the orphan
+            # poll instead of tracking it.
+            try:
+                await bot.stop_poll(chat_id=user_id, message_id=poll_message.message_id)
+            except Exception:
+                logger.info("Superseded collective quiz poll was already closed")
+            return
+        if q_type == "written" and long_answer_message:
+            # Auxiliary follow-up: the poll is already saved, so a failure
+            # here must not fail the whole attempt.
+            try:
+                await _telegram_call_with_retry(
+                    bot.send_message,
+                    chat_id=user_id,
+                    text=_format_written_answer_message(long_answer_message),
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to send long written answer follow-up for attempt %s", attempt_id
+                )
     except Exception:
         logger.exception("Failed to deliver collective quiz question %s for attempt %s", position, attempt_id)
         if poll_message:
@@ -2679,7 +2996,10 @@ async def _send_collective_quiz_question(
                 await bot.stop_poll(chat_id=user_id, message_id=poll_message.message_id)
             except Exception:
                 logger.exception("Failed to close an untracked collective quiz poll")
-        await run_in_threadpool(_mark_collective_quiz_attempt_failed, attempt_id)
+        if claim_token:
+            await run_in_threadpool(_mark_collective_quiz_attempt_failed, attempt_id, claim_token)
+        else:
+            await run_in_threadpool(_mark_collective_quiz_attempt_failed, attempt_id)
         try:
             await bot.send_message(
                 chat_id=user_id,
@@ -2733,6 +3053,22 @@ async def _handle_collective_quiz_poll(
         if callback_query:
             await callback_query.answer("هذا السؤال انتهى أو تمت الإجابة عنه.", show_alert=True)
         return False
+    if advanced.get("deactivated"):
+        if callback_query:
+            await callback_query.answer("أُوقف هذا الاختبار من الإدارة.", show_alert=True)
+        if advanced.get("message_id") and not poll_id.startswith("cqcb_"):
+            try:
+                await bot.stop_poll(chat_id=advanced["user_id"], message_id=advanced["message_id"])
+            except Exception:
+                logger.info("Deactivated quiz poll %s was already closed", poll_id)
+        try:
+            await bot.send_message(
+                chat_id=advanced["user_id"],
+                text="أُوقف هذا الاختبار من الإدارة، لذا انتهت محاولتك هنا. شكراً لمشاركتك!",
+            )
+        except Exception:
+            logger.exception("Failed to notify participant about deactivated quiz")
+        return True
     if callback_query:
         await callback_query.answer("تم تسجيل إجابتك.")
     if poll_id.startswith("cqcb_") and advanced["message_id"]:
@@ -2914,7 +3250,7 @@ def build_bot_app(webapp_url: str = ""):
         await _answer_written_callback(query, context, answer)
 
     async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        init_db()
+        await run_in_threadpool(init_db)
         start_payload = context.args[0] if context.args else ""
         quiz_match = re.fullmatch(r"cq_([A-Za-z0-9_-]{10,50})", start_payload)
         if quiz_match:
@@ -2964,7 +3300,7 @@ def build_bot_app(webapp_url: str = ""):
             "username": getattr(user, "username", ""),
         })
 
-        profile = get_actor_profile(user.id, display_name)
+        profile = await run_in_threadpool(get_actor_profile, user.id, display_name)
         catalog = await run_in_threadpool(_collective_start_catalog)
         quiz_buttons = [
             [
@@ -3058,18 +3394,33 @@ def build_bot_app(webapp_url: str = ""):
             await query.answer("لا تملك صلاحية التحكم في عملية النشر هذه.", show_alert=True)
             return
 
-        if action == "pause" and snap["status"] in ("running", "queued"):
-            _set_job_control(job_id, "paused")
-            await run_in_threadpool(lambda: _update_job_status_only(job_id, "paused"))
-            await query.answer("أُوقفت عملية النشر مؤقتاً. ⏸")
-        elif action == "resume" and snap["status"] == "paused":
-            _set_job_control(job_id, "running")
-            await run_in_threadpool(lambda: _update_job_status_only(job_id, "running"))
-            await query.answer("استؤنف النشر. ▶️")
-        elif action == "cancel" and snap["status"] in ("running", "queued", "paused"):
-            _set_job_control(job_id, "cancelled")
-            await run_in_threadpool(lambda: _update_job_status_only(job_id, "cancelled"))
-            await query.answer("أُلغيت عملية النشر. ⏹")
+        if action in ("pause", "resume", "cancel"):
+            payload = None
+            if action == "resume" and snap["status"] in ("paused", "running"):
+                with _active_jobs_lock:
+                    worker_active = job_id in _active_publish_jobs
+                if not worker_active:
+                    payload = await run_in_threadpool(_load_publish_job_payload, job_id)
+                    if not payload and snap["status"] == "paused":
+                        await query.answer(
+                            "تعذر استئناف هذه العملية القديمة بعد إعادة التشغيل؛ ألغها ثم أعد الإرسال.",
+                            show_alert=True,
+                        )
+                        payload = False
+            if payload is not False:
+                ok, _status = await run_in_threadpool(
+                    _transition_publish_job, job_id, action
+                )
+                if not ok:
+                    await query.answer("لا يمكن تنفيذ الإجراء على عملية منتهية. 🔄", show_alert=True)
+                elif action == "pause":
+                    await query.answer("أُوقفت عملية النشر مؤقتاً. ⏸")
+                elif action == "resume":
+                    if payload:
+                        _schedule_publish_job(job_id, payload)
+                    await query.answer("استؤنف النشر. ▶️")
+                else:
+                    await query.answer("أُلغيت عملية النشر. ⏹")
         else:
             await query.answer("تم تحديث الحالة. 🔄")
 
@@ -3106,21 +3457,32 @@ def build_bot_app(webapp_url: str = ""):
             if attempt["delay_sec"] == 0
             else f"{attempt['delay_sec']:g} ثانية بين الأسئلة"
         )
-        if attempt["previous_poll_id"] and attempt["previous_message_id"]:
-            try:
-                if str(attempt["previous_poll_id"]).startswith("cqcb_"):
-                    await context.bot.edit_message_reply_markup(
-                        chat_id=attempt["user_id"],
-                        message_id=attempt["previous_message_id"],
-                        reply_markup=None,
-                    )
-                else:
-                    await context.bot.stop_poll(
-                        chat_id=attempt["user_id"],
-                        message_id=attempt["previous_message_id"],
-                    )
-            except Exception:
-                logger.info("Previous participant question was already closed")
+        if attempt["previous_poll_id"]:
+            # Detach in DB first: a racing closed-poll update then finds no
+            # current poll and cannot record a skip. If another resumer
+            # already detached it, that resumer owns delivery.
+            cleared = await run_in_threadpool(
+                _clear_collective_current_poll,
+                attempt["attempt_id"],
+                str(attempt["previous_poll_id"]),
+            )
+            if not cleared:
+                return
+            if attempt["previous_message_id"]:
+                try:
+                    if str(attempt["previous_poll_id"]).startswith("cqcb_"):
+                        await context.bot.edit_message_reply_markup(
+                            chat_id=attempt["user_id"],
+                            message_id=attempt["previous_message_id"],
+                            reply_markup=None,
+                        )
+                    else:
+                        await context.bot.stop_poll(
+                            chat_id=attempt["user_id"],
+                            message_id=attempt["previous_message_id"],
+                        )
+                except Exception:
+                    logger.info("Previous participant question was already closed")
         try:
             await query.edit_message_text(
                 "🚀 بدأ الاختبار! أجب عن كل سؤال للانتقال إلى السؤال التالي.\n"
@@ -3527,13 +3889,15 @@ def build_bot_app(webapp_url: str = ""):
         )
 
     async def handle_pdf_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        init_db()
         doc = update.message.document if update.message else None
         if not doc:
             return
         fname = (doc.file_name or "").lower()
         mime = (doc.mime_type or "").lower()
         if not fname.endswith(".pdf") and "pdf" not in mime:
+            return
+        if doc.file_size and doc.file_size > _PDF_MAX_BYTES:
+            await update.message.reply_text("حجم ملف PDF يتجاوز الحد المسموح به (25 ميجابايت).")
             return
 
         user = update.effective_user
@@ -3542,15 +3906,29 @@ def build_bot_app(webapp_url: str = ""):
             "last_name": getattr(user, "last_name", ""),
             "username": getattr(user, "username", ""),
         })
-        actor = get_actor_profile(user.id, display_name)
+        try:
+            await run_in_threadpool(init_db)
+            actor = await run_in_threadpool(get_actor_profile, user.id, display_name)
+        except Exception:
+            logger.exception("Failed to initialize PDF import")
+            await update.message.reply_text("تعذّر استيراد الملف الآن. حاول مرة أخرى بعد قليل.")
+            return
         if not actor or (actor["role"] != "owner" and not actor["can_create_bank"]):
             await update.message.reply_text("عذراً، لا تملك صلاحية استيراد بنوك الأسئلة من ملفات PDF.")
             return
 
-        tg_file = await doc.get_file()
-        pdf_bytes = bytes(await tg_file.download_as_bytearray())
-
         try:
+            tg_file = await doc.get_file()
+            pdf_bytes = bytes(await tg_file.download_as_bytearray())
+        except Exception:
+            logger.exception("Failed to download PDF sent to the bot")
+            await update.message.reply_text("تعذّر تنزيل الملف من تيليجرام. حاول إرساله مرة أخرى.")
+            return
+        if len(pdf_bytes) > _PDF_MAX_BYTES:
+            await update.message.reply_text("حجم ملف PDF يتجاوز الحد المسموح به (25 ميجابايت).")
+            return
+
+        def _import_pdf():
             parsed = extract_pdf_mcq_rows(pdf_bytes)
             base_name = os.path.splitext(doc.file_name or "بنك PDF")[0].strip() or "بنك PDF"
             saved = _insert_questions_into_bank(actor, parsed["csv_rows"], bank_name=base_name)
@@ -3559,6 +3937,10 @@ def build_bot_app(webapp_url: str = ""):
                 "import_pdf_bot",
                 f"استورد {parsed['total_extracted']} سؤال اختيار من متعدد من ملف PDF عبر البوت إلى «{saved['bank_name']}» (يحتاج إلى مراجعة: {parsed['needs_review_count']}، وأسئلة مقالية معزولة: {parsed['essay_count']}).",
             )
+            return parsed, saved
+
+        try:
+            parsed, saved = await run_in_threadpool(_import_pdf)
             await update.message.reply_text(
                 f"تم حفظ {parsed['total_extracted']} سؤال اختيار من متعدد في بنك «{saved['bank_name']}».\n"
                 f"تم التحقق تلقائياً من: {parsed['verified_count']} | تحتاج إلى مراجعة: {parsed['needs_review_count']}\n"
@@ -3631,10 +4013,19 @@ async def telegram_webhook(request: Request):
         raise HTTPException(status_code=403, detail="توقيع طلب تيليجرام غير صالح.")
     base_url = get_base_url(request)
     data = await request.json()
-    bot_app = build_bot_app(base_url)
-    async with bot_app:
-        update = Update.de_json(data, bot_app.bot)
-        await bot_app.process_update(update)
+    update_id = data.get("update_id") if isinstance(data, dict) else None
+    if update_id is not None and not _claim_telegram_update(update_id):
+        return {"ok": True, "duplicate": True}
+    try:
+        bot_app = build_bot_app(base_url)
+        async with bot_app:
+            update = Update.de_json(data, bot_app.bot)
+            await bot_app.process_update(update)
+    except Exception:
+        # Allow Telegram's retry to reprocess a genuinely failed update.
+        if update_id is not None:
+            _release_telegram_update(update_id)
+        raise
     return {"ok": True}
 
 
@@ -3863,9 +4254,13 @@ def get_banks(x_telegram_init_data: str = Header(default="")):
         b_owner_id = r[2]
         can_edit = (
             actor["role"] == "owner"
-            or b_owner_id is None
-            or int(b_owner_id) == int(actor["user_id"])
-            or actor["can_edit_others_banks"]
+            or (
+                b_owner_id is not None
+                and (
+                    int(b_owner_id) == int(actor["user_id"])
+                    or actor["can_edit_others_banks"]
+                )
+            )
         )
         can_del = actor["role"] == "owner" or (can_edit and actor["can_delete"])
         result.append({
@@ -3925,9 +4320,15 @@ def rename_bank(bank_id: int, req: BankRenameReq, x_telegram_init_data: str = He
 
     old_name = bank["name"]
     with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute("UPDATE banks SET name = %s WHERE id = %s", (new_name, bank_id))
-        conn.commit()
+        try:
+            with conn.cursor() as c:
+                c.execute("UPDATE banks SET name = %s WHERE id = %s", (new_name, bank_id))
+                if getattr(c, "rowcount", 1) != 1:
+                    raise HTTPException(status_code=404, detail="البنك غير موجود.")
+            conn.commit()
+        except psycopg2.IntegrityError:
+            conn.rollback()
+            raise HTTPException(status_code=409, detail="يوجد بنك مسجل بهذا الاسم مسبقاً.")
 
     write_audit_log(actor, "rename_bank", f"غيّر اسم البنك من «{old_name}» إلى «{new_name}».")
     return {"status": "ok"}
@@ -3938,52 +4339,62 @@ def rename_bank(bank_id: int, req: BankRenameReq, x_telegram_init_data: str = He
 def delete_bank(bank_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_delete", "لا تملك صلاحية الحذف.")
-    bank = get_bank_record(bank_id)
-    if not bank:
-        raise HTTPException(status_code=404, detail="البنك غير موجود.")
-    require_bank_edit_access(actor, bank)
-
+    cleanup_old_logs()
+    # One transaction: lock bank row, snapshot, write undo audit payload,
+    # delete. Any failure rolls everything back (no bank-gone-no-undo), and
+    # the row lock prevents a concurrent insert being cascade-deleted
+    # outside the snapshot (insert paths lock the bank row too).
     with PooledConn() as conn:
         with conn.cursor() as c:
+            c.execute(
+                "SELECT id, name, owner_id, owner_name FROM banks WHERE id = %s FOR UPDATE",
+                (bank_id,),
+            )
+            bank_row = c.fetchone()
+            if not bank_row:
+                raise HTTPException(status_code=404, detail="البنك غير موجود.")
+            bank = {
+                "id": bank_row[0], "name": bank_row[1],
+                "owner_id": bank_row[2], "owner_name": bank_row[3] or "المالك",
+            }
+            require_bank_edit_access(actor, bank)
             c.execute(
                 """SELECT question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation,
                           COALESCE(q_type, 'mcq'), COALESCE(category, ''), COALESCE(written_answer, '')
                    FROM questions WHERE bank_id = %s ORDER BY position ASC, id ASC""",
                 (bank_id,),
             )
-            q_rows = c.fetchall()
             snapshot_questions = []
-            for r in q_rows:
-                opts_list = unpack_row_options((r[1], r[2], r[3], r[4], r[5]))
+            for r in c.fetchall():
                 snapshot_questions.append({
                     "question": r[0],
-                    "options": opts_list,
-                    "opt1": r[1],
-                    "opt2": r[2],
-                    "opt3": r[3],
-                    "opt4": r[4],
-                    "correct_idx": r[6],
-                    "explanation": r[7] or "",
-                    "q_type": r[8],
-                    "category": r[9],
-                    "written_answer": r[10],
+                    "options": unpack_row_options((r[1], r[2], r[3], r[4], r[5])),
+                    "opt1": r[1], "opt2": r[2], "opt3": r[3], "opt4": r[4],
+                    "correct_idx": r[6], "explanation": r[7] or "",
+                    "q_type": r[8], "category": r[9], "written_answer": r[10],
                 })
+            snapshot_payload = {
+                "undo_kind": "restore_bank",
+                "bank_name": bank["name"],
+                "owner_id": bank["owner_id"],
+                "owner_name": bank["owner_name"],
+                "questions": snapshot_questions,
+            }
+            c.execute(
+                """INSERT INTO audit_logs
+                   (actor_id, actor_name, actor_role, actor_tag, action_type, description, payload, undone)
+                   VALUES (%s, %s, %s, %s, 'delete_bank', %s, %s::jsonb, FALSE)""",
+                (
+                    actor.get("user_id"), actor.get("name", "مستخدم"),
+                    actor.get("role", "admin"), actor.get("tag", "مشرف"),
+                    f"حذف بنك الأسئلة «{bank['name']}» ({len(snapshot_questions)} عنصر).",
+                    json.dumps(snapshot_payload, ensure_ascii=False),
+                ),
+            )
             c.execute("DELETE FROM banks WHERE id = %s", (bank_id,))
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=404, detail="البنك غير موجود.")
         conn.commit()
-
-    snapshot_payload = {
-        "undo_kind": "restore_bank",
-        "bank_name": bank["name"],
-        "owner_id": bank["owner_id"],
-        "owner_name": bank["owner_name"],
-        "questions": snapshot_questions,
-    }
-    write_audit_log(
-        actor,
-        "delete_bank",
-        f"حذف بنك الأسئلة «{bank['name']}» ({len(snapshot_questions)} عنصر).",
-        payload=snapshot_payload,
-    )
     return {"status": "ok"}
 
 
@@ -4043,13 +4454,13 @@ async def export_questions_csv(
     writer = csv.writer(buf)
     opt_headers = [f"الخيار {i + 1}" for i in range(max_opts_count)]
     header = ["السؤال"] + opt_headers + ["الإجابة الصحيحة نصًا", "شرح (اختياري)", "النوع", "التصنيف"]
-    writer.writerow(header)
+    writer.writerow([_csv_safe_cell(cell) for cell in header])
 
     for q_text, opts, ans_text, expl, q_type, category in unpacked_rows:
         padded_opts = list(opts)
         while len(padded_opts) < max_opts_count:
             padded_opts.append("")
-        writer.writerow([q_text, *padded_opts[:max_opts_count], ans_text, expl, q_type, category])
+        writer.writerow([_csv_safe_cell(cell) for cell in [q_text, *padded_opts[:max_opts_count], ans_text, expl, q_type, category]])
 
     csv_bytes = buf.getvalue().encode("utf-8-sig")
     safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
@@ -4093,12 +4504,21 @@ async def export_bank_pdf_pair(
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("DELETE FROM pdf_export_jobs WHERE created_at < NOW() - INTERVAL '30 days'")
             c.execute(
-                """INSERT INTO pdf_export_jobs (actor_id, status, stage, progress, message)
-                   VALUES (%s, 'queued', 'queued', 0, %s)
+                """DELETE FROM pdf_export_jobs
+                   WHERE created_at < NOW() - INTERVAL '30 days'
+                     AND status IN ('completed', 'failed', 'cancelled')"""
+            )
+            job_payload = {
+                "request": req.model_dump() if hasattr(req, "model_dump") else dict(req),
+                "actor": {k: actor.get(k) for k in ("user_id", "name", "tag", "role")},
+                "bank": {"id": bank["id"], "name": bank["name"]},
+            }
+            c.execute(
+                """INSERT INTO pdf_export_jobs (actor_id, status, stage, progress, message, job_payload)
+                   VALUES (%s, 'queued', 'queued', 0, %s, %s::jsonb)
                    RETURNING id""",
-                (actor["user_id"], "تم بدء طلب التصدير."),
+                (actor["user_id"], "تم بدء طلب التصدير.", json.dumps(job_payload, ensure_ascii=False)),
             )
             job_id = c.fetchone()[0]
         conn.commit()
@@ -4115,6 +4535,8 @@ def _update_pdf_export_job(
     message: str,
     exported_count: int = 0,
     error_message: str = "",
+    solved_sent: bool = False,
+    unsolved_sent: bool = False,
 ):
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -4122,20 +4544,42 @@ def _update_pdf_export_job(
                 """UPDATE pdf_export_jobs
                    SET status = %s, stage = %s, progress = %s, message = %s,
                        exported_count = %s, error_message = %s, updated_at = NOW(),
+                       heartbeat_at = NOW(),
+                       solved_sent = solved_sent OR %s,
+                       unsolved_sent = unsolved_sent OR %s,
                        completed_at = CASE WHEN %s IN ('completed', 'failed') THEN NOW() ELSE completed_at END
-                   WHERE id = %s""",
+                   WHERE id = %s
+                     AND (status NOT IN ('completed', 'failed', 'cancelled') OR status = %s)""",
                 (
-                    status,
-                    stage,
-                    progress,
-                    message,
-                    exported_count,
-                    error_message,
-                    status,
-                    job_id,
+                    status, stage, progress, message, exported_count, error_message,
+                    bool(solved_sent), bool(unsolved_sent), status, job_id, status,
                 ),
             )
         conn.commit()
+
+
+def _claim_pdf_export_job(job_id: int):
+    """Claim a PDF export job for this worker; returns (claimed, solved_sent, unsolved_sent)."""
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE pdf_export_jobs
+                   SET worker_id = %s, heartbeat_at = NOW(), status = 'running'
+                   WHERE id = %s AND status IN ('queued', 'running', 'failed')
+                     AND (worker_id IS NULL OR worker_id = %s OR heartbeat_at IS NULL
+                          OR heartbeat_at < NOW() - INTERVAL '180 seconds')
+                   RETURNING solved_sent, unsolved_sent""",
+                (_WORKER_ID, job_id, _WORKER_ID),
+            )
+            fetchone = getattr(c, "fetchone", None)
+            row = fetchone() if fetchone else None
+            claimed = getattr(c, "rowcount", 1) == 1
+        conn.commit()
+    if not claimed:
+        return False, False, False
+    if row:
+        return True, bool(row[0]), bool(row[1])
+    return True, False, False
 
 
 async def _execute_pdf_export_job(
@@ -4146,7 +4590,16 @@ async def _execute_pdf_export_job(
 ):
     progress = 0
     exported_count = 0
+    with _active_jobs_lock:
+        if job_id in _active_pdf_jobs:
+            return
+        _active_pdf_jobs.add(job_id)
     try:
+        claimed, solved_sent, unsolved_sent = await run_in_threadpool(
+            _claim_pdf_export_job, job_id
+        )
+        if not claimed:
+            return
         progress = 5
         _update_pdf_export_job(
             job_id, "running", "loading", progress, "جارٍ تحميل أسئلة البنك..."
@@ -4227,9 +4680,12 @@ async def _execute_pdf_export_job(
         cleaned_items: List[Dict[str, Any]] = []
         for idx, item in enumerate(filtered_items):
             if item["q_type"] == "title":
+                # Keep every title that precedes a question, including runs
+                # of adjacent titles; only trailing titles with no question
+                # after them are dropped.
                 has_question_after = any(
                     next_item["q_type"] != "title"
-                    for next_item in filtered_items[idx + 1:idx + 2]
+                    for next_item in filtered_items[idx + 1:]
                 )
                 if has_question_after:
                     cleaned_items.append(item)
@@ -4274,13 +4730,15 @@ async def _execute_pdf_export_job(
             "اكتملت النسخة غير المحلولة؛ جارٍ إنشاء النسخة المحلولة...",
             exported_count,
         )
-        solved_bytes = await run_in_threadpool(
-            build_bank_pdf_bytes,
-            bank_name=bank["name"],
-            questions=cleaned_items,
-            solved=True,
-            settings=cfg,
-        )
+        solved_bytes = None
+        if not solved_sent:
+            solved_bytes = await run_in_threadpool(
+                build_bank_pdf_bytes,
+                bank_name=bank["name"],
+                questions=cleaned_items,
+                solved=True,
+                settings=cfg,
+            )
 
         safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
         unsolved_name = f"{safe_slug}_Unsolved.pdf"
@@ -4296,20 +4754,24 @@ async def _execute_pdf_export_job(
                 "اكتمل إنشاء الملفين؛ جارٍ إرسال النسخة المحلولة...",
                 exported_count,
             )
-            try:
-                await bot_app.bot.send_document(
-                    chat_id=actor["user_id"],
-                    document=io.BytesIO(solved_bytes),
-                    filename=solved_name,
-                    caption=f"النسخة المحلولة (Solved) — {bank['name']} ({exported_count} سؤال).",
-                )
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
-                ) from exc
+            if not solved_sent:
+                try:
+                    await bot_app.bot.send_document(
+                        chat_id=actor["user_id"],
+                        document=io.BytesIO(solved_bytes),
+                        filename=solved_name,
+                        caption=f"النسخة المحلولة (Solved) — {bank['name']} ({exported_count} سؤال).",
+                    )
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
+                    ) from exc
+                solved_sent = True
 
             progress = 86
+            # Persist solved_sent immediately so a retry after an unsolved
+            # failure does not re-send the solved file.
             _update_pdf_export_job(
                 job_id,
                 "running",
@@ -4317,19 +4779,24 @@ async def _execute_pdf_export_job(
                 progress,
                 "تم إرسال النسخة المحلولة؛ جارٍ إرسال النسخة غير المحلولة...",
                 exported_count,
+                "",
+                True,
+                False,
             )
-            try:
-                await bot_app.bot.send_document(
-                    chat_id=actor["user_id"],
-                    document=io.BytesIO(unsolved_bytes),
-                    filename=unsolved_name,
-                    caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({exported_count} سؤال).",
-                )
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
-                ) from exc
+            if not unsolved_sent:
+                try:
+                    await bot_app.bot.send_document(
+                        chat_id=actor["user_id"],
+                        document=io.BytesIO(unsolved_bytes),
+                        filename=unsolved_name,
+                        caption=f"النسخة غير المحلولة (Unsolved) — {bank['name']} ({exported_count} سؤال).",
+                    )
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً. ({exc})",
+                    ) from exc
+                unsolved_sent = True
 
         progress = 96
         _update_pdf_export_job(
@@ -4353,6 +4820,9 @@ async def _execute_pdf_export_job(
             progress,
             "اكتمل التصدير وإرسال الملفين بنجاح.",
             exported_count,
+            "",
+            True,
+            True,
         )
     except HTTPException as exc:
         _update_pdf_export_job(
@@ -4375,6 +4845,9 @@ async def _execute_pdf_export_job(
             exported_count,
             "حدث خطأ أثناء تصدير الملفات. راجع سجل الخادم.",
         )
+    finally:
+        with _active_jobs_lock:
+            _active_pdf_jobs.discard(job_id)
 
 
 @app.get("/api/export_pdf_pair/jobs/{job_id}")
@@ -4408,76 +4881,71 @@ def get_pdf_export_job(
 @app.post("/logs/{log_id}/undo")
 def undo_audit_log(log_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_delete", "لا تملك صلاحية التراجع عن حذف البنوك.")
     with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute(
-                "SELECT id, actor_id, action_type, payload, undone FROM audit_logs WHERE id = %s",
-                (log_id,),
-            )
-            row = c.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="السجل غير موجود.")
-            if row[4]:
-                raise HTTPException(status_code=400, detail="تم تنفيذ التراجع على هذا السجل مسبقاً.")
-
-            payload = row[3] if isinstance(row[3], dict) else (json.loads(row[3]) if row[3] else None)
-            if not payload or payload.get("undo_kind") != "restore_bank":
-                raise HTTPException(status_code=400, detail="هذه العملية لا تدعم التراجع التلقائي.")
-
-            orig_owner_id = payload.get("owner_id")
-            if actor["role"] != "owner" and not actor["can_edit_others_banks"]:
-                if orig_owner_id is not None and int(orig_owner_id) != int(actor["user_id"]):
-                    raise HTTPException(status_code=403, detail="لا تملك صلاحية استعادة بنك يخص مشرفاً آخر.")
-
-            restored_name = payload["bank_name"]
-            c.execute("SELECT id FROM banks WHERE name = %s", (restored_name,))
-            if c.fetchone():
-                restored_name = f"{restored_name} (مستعاد)"
-
-            c.execute(
-                "INSERT INTO banks (name, owner_id, owner_name) VALUES (%s, %s, %s) RETURNING id",
-                (
-                    restored_name,
-                    payload.get("owner_id") or actor["user_id"],
-                    payload.get("owner_name") or actor["name"],
-                ),
-            )
-            new_bank_id = c.fetchone()[0]
-
-            q_list = payload.get("questions") or []
-            for q in q_list:
-                q_type = q.get("q_type", "mcq")
-                opts = normalize_options_list(
-                    options=q.get("options"),
-                    opt1=q.get("opt1", ""),
-                    opt2=q.get("opt2", ""),
-                    opt3=q.get("opt3", ""),
-                    opt4=q.get("opt4", ""),
-                ) if q_type == "mcq" else []
-                o1, o2, o3, o4 = legacy_four_cols(opts)
+        try:
+            with conn.cursor() as c:
                 c.execute(
-                    """INSERT INTO questions
-                       (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
+                    "SELECT id, actor_id, action_type, payload, undone FROM audit_logs WHERE id = %s FOR UPDATE",
+                    (log_id,),
+                )
+                row = c.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail="السجل غير موجود.")
+                if row[4]:
+                    raise HTTPException(status_code=400, detail="تم تنفيذ التراجع على هذا السجل مسبقاً.")
+                payload = row[3] if isinstance(row[3], dict) else (json.loads(row[3]) if row[3] else None)
+                if not payload or payload.get("undo_kind") != "restore_bank":
+                    raise HTTPException(status_code=400, detail="هذه العملية لا تدعم التراجع التلقائي.")
+                orig_owner_id = payload.get("owner_id")
+                if actor["role"] != "owner":
+                    if orig_owner_id is None:
+                        raise HTTPException(status_code=403, detail="استعادة بنك غير مرتبط بمالك متاحة لمالك البوت فقط.")
+                    if not actor.get("can_edit_others_banks") and int(orig_owner_id) != int(actor["user_id"]):
+                        raise HTTPException(status_code=403, detail="لا تملك صلاحية استعادة بنك يخص مشرفاً آخر.")
+                restored_name = payload["bank_name"]
+                c.execute("SELECT id FROM banks WHERE name = %s", (restored_name,))
+                if c.fetchone():
+                    restored_name = f"{restored_name} (مستعاد)"
+                c.execute(
+                    "INSERT INTO banks (name, owner_id, owner_name) VALUES (%s, %s, %s) RETURNING id",
                     (
-                        new_bank_id,
-                        q["question"],
-                        o1,
-                        o2,
-                        o3,
-                        o4,
-                        json.dumps(opts, ensure_ascii=False),
-                        q.get("correct_idx", 0),
-                        q.get("explanation", ""),
-                        q_type,
-                        q.get("category", ""),
-                        q.get("written_answer", ""),
+                        restored_name,
+                        payload.get("owner_id") or actor["user_id"],
+                        payload.get("owner_name") or actor["name"],
                     ),
                 )
-
-            c.execute("UPDATE audit_logs SET undone = TRUE WHERE id = %s", (log_id,))
-        conn.commit()
-
+                new_bank_id = c.fetchone()[0]
+                q_list = payload.get("questions") or []
+                for q in q_list:
+                    q_type = q.get("q_type", "mcq")
+                    opts = normalize_options_list(
+                        options=q.get("options"),
+                        opt1=q.get("opt1", ""), opt2=q.get("opt2", ""),
+                        opt3=q.get("opt3", ""), opt4=q.get("opt4", ""),
+                    ) if q_type == "mcq" else []
+                    o1, o2, o3, o4 = legacy_four_cols(opts)
+                    c.execute(
+                        """INSERT INTO questions
+                           (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)""",
+                        (
+                            new_bank_id, q["question"], o1, o2, o3, o4,
+                            json.dumps(opts, ensure_ascii=False),
+                            q.get("correct_idx", 0), q.get("explanation", ""),
+                            q_type, q.get("category", ""), q.get("written_answer", ""),
+                        ),
+                    )
+                c.execute(
+                    "UPDATE audit_logs SET undone = TRUE WHERE id = %s AND undone = FALSE",
+                    (log_id,),
+                )
+                if getattr(c, "rowcount", 1) != 1:
+                    raise HTTPException(status_code=409, detail="تم تنفيذ التراجع على هذا السجل مسبقاً.")
+            conn.commit()
+        except psycopg2.IntegrityError:
+            conn.rollback()
+            raise HTTPException(status_code=409, detail="تعذر استعادة البنك بسبب تعارض في الاسم.")
     write_audit_log(
         actor,
         "undo_delete_bank",
@@ -4533,7 +5001,9 @@ def upload_pdf(
     if not filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="يرجى رفع ملف بصيغة PDF.")
 
-    pdf_bytes = file.file.read()
+    pdf_bytes = file.file.read(_PDF_MAX_BYTES + 1)
+    if len(pdf_bytes) > _PDF_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="حجم ملف PDF يتجاوز الحد المسموح به (25 ميجابايت).")
     try:
         parsed = extract_pdf_mcq_rows(pdf_bytes)
     except ValueError as e:
@@ -4579,18 +5049,28 @@ def upload_csv(
     request_id = (request_id or "").strip()
     if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", request_id):
         raise HTTPException(status_code=400, detail="معرّف طلب استيراد CSV غير صالح.")
-    content = file.file.read()
+    content = file.file.read(_CSV_MAX_BYTES + 1)
+    if len(content) > _CSV_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="حجم ملف CSV يتجاوز الحد المسموح به (10 ميجابايت).")
     import pandas as pd
 
     df = None
     for enc in ["utf-8-sig", "utf-8", "cp1256", "windows-1256", "latin1"]:
         try:
-            df = pd.read_csv(io.BytesIO(content), header=None, encoding=enc, sep=None, engine="python")
+            df = pd.read_csv(
+                io.BytesIO(content), header=None, encoding=enc, sep=None,
+                engine="python", nrows=_CSV_MAX_ROWS + 2,
+            )
             break
         except Exception:
             continue
     if df is None or df.empty:
         raise HTTPException(status_code=400, detail="تعذر قراءة ملف CSV أو الملف فارغ.")
+    if df.shape[0] > _CSV_MAX_ROWS + 1:
+        raise HTTPException(
+            status_code=413,
+            detail=f"ملف CSV يتجاوز الحد المسموح به ({_CSV_MAX_ROWS} صف).",
+        )
 
     if df.shape[1] < 2:
         raise HTTPException(status_code=400, detail="الملف يحتوي على عمود واحد فقط.")
@@ -4684,6 +5164,11 @@ def upload_csv(
                 })
                 written_added += 1
             else:
+                if len(raw_opts) > 10:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"خطأ في الصف {idx + 1} (سؤال اختيار من متعدد: {q_text[:30]}...): الحد الأقصى 10 خيارات.",
+                    )
                 if len(raw_opts) < 2:
                     raise HTTPException(
                         status_code=400,
@@ -4700,7 +5185,7 @@ def upload_csv(
                     "q_type": "mcq",
                     "category": cat_val,
                     "written_answer": "",
-                    "options": raw_opts[:10],
+                    "options": raw_opts,
                     "correct_idx": c_idx,
                     "explanation": expl_val,
                 })
@@ -5362,7 +5847,10 @@ def get_collective_quiz_participants(quiz_id: int, x_telegram_init_data: str = H
                         "answer": (
                             options[selected]
                             if selected is not None and 0 <= selected < len(options)
-                            else ("لم يُعرض" if position > answer_row[1] else "لم يجب")
+                            else (
+                                "لم يُعرض" if position > answer_row[1]
+                                else ("غير مسجلة" if answer_row[8] is None and position < answer_row[1] else "لم يجب")
+                            )
                         ),
                         "is_correct": bool(answer_row[8]) if answer_row[8] is not None else None,
                     })
@@ -5665,22 +6153,16 @@ def update_question(q_id: int, req: QuestionUpdate, x_telegram_init_data: str = 
                 """UPDATE questions
                    SET question=%s, opt1=%s, opt2=%s, opt3=%s, opt4=%s, options_json=%s::jsonb,
                        correct_idx=%s, explanation=%s, q_type=%s, category=%s, written_answer=%s
-                   WHERE id=%s""",
+                   WHERE id=%s AND bank_id=%s""",
                 (
-                    q_text,
-                    o1,
-                    o2,
-                    o3,
-                    o4,
+                    q_text, o1, o2, o3, o4,
                     json.dumps(opts, ensure_ascii=False),
-                    c_idx,
-                    explanation,
-                    q_type,
-                    category,
-                    written_answer,
-                    q_id,
+                    c_idx, explanation, q_type, category, written_answer,
+                    q_id, bank["id"],
                 ),
             )
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=409, detail="تغيّر موضع العنصر. حدّث القائمة ثم أعد المحاولة.")
         conn.commit()
 
     write_audit_log(actor, "edit_question", f"عدّل عنصراً في بنك «{bank['name'] if bank else q_id}».")
@@ -5711,9 +6193,11 @@ def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
         with conn.cursor() as c:
             c.execute(
                 """UPDATE questions SET bank_id = %s, position = nextval('question_order_seq')
-                   WHERE id = %s""",
-                (req.target_bank_id, q_id),
+                   WHERE id = %s AND bank_id = %s""",
+                (req.target_bank_id, q_id, src_bank["id"]),
             )
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=409, detail="تغيّر موضع السؤال. حدّث القائمة ثم أعد المحاولة.")
         conn.commit()
 
     write_audit_log(
@@ -5752,6 +6236,12 @@ def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
     opts_json_str = json.dumps(unpack_row_options((row[2], row[3], row[4], row[5], row[6])), ensure_ascii=False)
     with PooledConn() as conn:
         with conn.cursor() as c:
+            # Re-verify source bank under lock so a concurrent move cannot
+            # make us copy from a bank the actor no longer may access.
+            c.execute("SELECT bank_id FROM questions WHERE id = %s FOR UPDATE", (q_id,))
+            locked = c.fetchone()
+            if not locked or locked[0] != src_bank["id"]:
+                raise HTTPException(status_code=409, detail="تغيّر موضع السؤال. حدّث القائمة ثم أعد المحاولة.")
             c.execute(
                 """INSERT INTO questions
                    (bank_id, question, opt1, opt2, opt3, opt4, options_json, correct_idx, explanation, q_type, category, written_answer)
@@ -5786,7 +6276,12 @@ def delete_question(q_id: int, x_telegram_init_data: str = Header(default="")):
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("DELETE FROM questions WHERE id = %s", (q_id,))
+            c.execute(
+                "DELETE FROM questions WHERE id = %s AND bank_id = %s",
+                (q_id, bank["id"]),
+            )
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=409, detail="تغيّر موضع السؤال. حدّث القائمة ثم أعد المحاولة.")
         conn.commit()
 
     write_audit_log(actor, "delete_question", f"حذف عنصراً من بنك «{bank['name'] if bank else ''}».")
@@ -5925,14 +6420,30 @@ async def test_community(req: CommunityTestReq, x_telegram_init_data: str = Head
 
 @app.get("/api/templates")
 @app.get("/templates")
+def _can_modify_template(actor: Dict[str, Any], created_by) -> bool:
+    if actor.get("role") == "owner":
+        return True
+    # Legacy templates (created_by NULL) are visible to all admins for use,
+    # but only the owner may edit/delete them.
+    return created_by is not None and int(created_by) == int(actor["user_id"])
+
+
 def list_templates(x_telegram_init_data: str = Header(default="")):
-    verify_actor(x_telegram_init_data)
+    actor = verify_actor(x_telegram_init_data)
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
-            c.execute("""
-                SELECT id, name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at
-                FROM message_templates ORDER BY id DESC
-            """)
+            if actor.get("role") == "owner" or actor.get("can_manage_admins"):
+                c.execute("""
+                    SELECT id, name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at
+                    FROM message_templates ORDER BY id DESC
+                """)
+            else:
+                c.execute("""
+                    SELECT id, name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at
+                    FROM message_templates
+                    WHERE created_by = %s OR created_by IS NULL
+                    ORDER BY id DESC
+                """, (actor["user_id"],))
             rows = c.fetchall()
 
     items = []
@@ -6003,9 +6514,15 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT id FROM message_templates WHERE id = %s", (tpl_id,))
-            if not c.fetchone():
+            c.execute(
+                "SELECT created_by FROM message_templates WHERE id = %s FOR UPDATE",
+                (tpl_id,),
+            )
+            tpl_row = c.fetchone()
+            if not tpl_row:
                 raise HTTPException(status_code=404, detail="القالب غير موجود.")
+            if not _can_modify_template(actor, tpl_row[0]):
+                raise HTTPException(status_code=403, detail="لا تملك صلاحية تعديل قالب أنشأه مشرف آخر.")
             c.execute(
                 """UPDATE message_templates
                    SET name = %s, category = %s, body_html = %s, buttons_json = %s::jsonb,
@@ -6020,6 +6537,8 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
                     tpl_id,
                 ),
             )
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=404, detail="القالب غير موجود.")
         conn.commit()
 
     write_audit_log(actor, "update_template", f"حدّث قالب النشر «{name}».")
@@ -6030,15 +6549,24 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
 @app.delete("/templates/{tpl_id}")
 def delete_template(tpl_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_delete", "لا تملك صلاحية حذف القوالب.")
+    # Deleting templates requires publish rights (or owner), not can_delete
+    # alone, and only the creator or the owner may delete a template.
+    require_perm(actor, "can_publish", "لا تملك صلاحية حذف القوالب.")
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT name FROM message_templates WHERE id = %s", (tpl_id,))
+            c.execute(
+                "SELECT name, created_by FROM message_templates WHERE id = %s FOR UPDATE",
+                (tpl_id,),
+            )
             row = c.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="القالب غير موجود.")
+            if not _can_modify_template(actor, row[1]):
+                raise HTTPException(status_code=403, detail="لا تملك صلاحية حذف قالب أنشأه مشرف آخر.")
             c.execute("DELETE FROM message_templates WHERE id = %s", (tpl_id,))
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=404, detail="القالب غير موجود.")
         conn.commit()
 
     write_audit_log(actor, "delete_template", f"حذف قالب النشر «{row[0]}».")
@@ -6126,17 +6654,285 @@ async def broadcast_message(req: BroadcastSendReq, x_telegram_init_data: str = H
     }
 
 
-def _update_job_status_only(job_id: int, status: str):
+_PUBLISH_TRANSITIONS = {
+    "pause": (("queued", "running"), "paused"),
+    "resume": (("paused",), "running"),
+    "cancel": (("queued", "running", "paused"), "cancelled"),
+}
+
+
+def _transition_publish_job(job_id: int, action: str):
+    """Conditional status transition. Returns (ok, current_or_new_status).
+
+    Pausing/cancelling/resuming a finished job is rejected instead of
+    overwriting its terminal status. Repeating the current control state
+    (pause when paused, etc.) is an idempotent success.
+    """
+    valid_from, target = _PUBLISH_TRANSITIONS[action]
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("UPDATE publish_jobs SET status = %s WHERE id = %s", (status, job_id))
+            c.execute(
+                "SELECT status FROM publish_jobs WHERE id = %s FOR UPDATE", (job_id,)
+            )
+            row = c.fetchone()
+            if not row:
+                return False, None
+            current = row[0] or "queued"
+            if current == target:
+                conn.commit()
+                _set_job_control(job_id, target)
+                return True, current
+            if current not in valid_from:
+                conn.rollback()
+                return False, current
+            c.execute(
+                "UPDATE publish_jobs SET status = %s WHERE id = %s AND status = %s",
+                (target, job_id, current),
+            )
+            if getattr(c, "rowcount", 1) != 1:
+                conn.rollback()
+                return False, current
         conn.commit()
+    _set_job_control(job_id, target)
+    return True, target
+
+
+def _update_job_status_only(job_id: int, status: str) -> bool:
+    """Worker-side status write; never overwrites a terminal/cancelled job."""
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE publish_jobs SET status = %s, heartbeat_at = NOW()
+                   WHERE id = %s AND status IN ('queued', 'running', 'paused')""",
+                (status, job_id),
+            )
+            updated = getattr(c, "rowcount", 1) == 1
+        conn.commit()
+    return updated
+
+
+def _poll_publish_job_control(job_id: int) -> Optional[Dict[str, Any]]:
+    """Read DB control state (authoritative across restarts/replicas) and
+    heartbeat this worker's claim. None means the job row is gone."""
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE publish_jobs SET heartbeat_at = NOW()
+                   WHERE id = %s AND worker_id = %s RETURNING status""",
+                (job_id, _WORKER_ID),
+            )
+            row = c.fetchone() if getattr(c, "fetchone", None) else None
+            if row:
+                conn.commit()
+                return {"status": row[0], "claimed": True}
+            c.execute(
+                "SELECT status, worker_id FROM publish_jobs WHERE id = %s", (job_id,)
+            )
+            row = c.fetchone()
+            if not row:
+                conn.rollback()
+                return None
+            conn.commit()
+            return {"status": row[0], "claimed": row[1] in (None, _WORKER_ID)}
+
+
+def _load_publish_job_payload(job_id: int) -> Optional[Dict[str, Any]]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT job_payload, sent_question_ids, failed_question_ids,
+                          uncertain_question_ids, sent_count, failed_count, total_count
+                   FROM publish_jobs WHERE id = %s""",
+                (job_id,),
+            )
+            row = c.fetchone()
+    if not row or not row[0]:
+        return None
+    payload = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    def _ids(value):
+        value = value if isinstance(value, list) else (json.loads(value) if value else [])
+        return [int(x) for x in value]
+    payload["_resume"] = {
+        "sent_ids": _ids(row[1]),
+        "failed_ids": _ids(row[2]),
+        "uncertain_ids": _ids(row[3]),
+        "sent_count": row[4] or 0,
+        "failed_count": row[5] or 0,
+        "total_count": row[6] or 0,
+    }
+    return payload
+
+
+def _schedule_publish_job(job_id: int, payload: Dict[str, Any]) -> bool:
+    """Start a worker task for a persisted publish job (resume/recovery)."""
+    with _active_jobs_lock:
+        if job_id in _active_publish_jobs:
+            return False
+    resume = payload.get("_resume") or {}
+    done_ids = set(resume.get("sent_ids") or []) | set(resume.get("failed_ids") or []) | set(resume.get("uncertain_ids") or [])
+    q_ids = [qid for qid in payload.get("question_ids") or [] if qid not in done_ids]
+    _set_job_control(job_id, "running")
+    task = asyncio.create_task(execute_publish_job(
+        job_id,
+        q_ids,
+        payload.get("target_chat"),
+        payload.get("target_label") or "المحادثة الخاصة",
+        payload.get("topic_id"),
+        payload.get("delay_sec") or 0,
+        bool(payload.get("shuffle_options")),
+        bool(payload.get("shuffle_questions")),
+        bool(payload.get("is_anonymous", True)),
+        payload.get("open_period"),
+        payload.get("quiz_title"),
+        payload.get("actor") or {},
+        bool(payload.get("is_retry")),
+        bool(payload.get("send_titles")),
+        bool(payload.get("track_responses")),
+        payload.get("written_delivery_method") or "classic",
+        bool(payload.get("show_question_category")),
+        bool(payload.get("show_section_counts")),
+        _resume_state=resume,
+    ))
+    _background_job_tasks.add(task)
+    task.add_done_callback(_background_job_tasks.discard)
+    return True
+
+
+def _schedule_pdf_export_job(job_id: int, payload: Dict[str, Any]) -> bool:
+    with _active_jobs_lock:
+        if job_id in _active_pdf_jobs:
+            return False
+    request = ExportPdfReq(**(payload.get("request") or {}))
+    task = asyncio.create_task(_execute_pdf_export_job(
+        job_id, request, payload.get("actor") or {}, payload.get("bank") or {},
+    ))
+    _background_job_tasks.add(task)
+    task.add_done_callback(_background_job_tasks.discard)
+    return True
+
+
+def _collect_orphaned_jobs():
+    """Find non-terminal jobs whose worker is gone. Requeues resumable ones
+    (payload persisted), marks legacy payload-less ones failed, leaves
+    paused publish jobs paused (controllable/resumable via DB state)."""
+    publish, pdf = [], []
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            # Queued jobs are safe to (re)schedule at any age: the worker
+            # claim arbitrates duplicates. Running jobs need a stale
+            # heartbeat so a live worker on another replica is not stolen.
+            c.execute(
+                """SELECT id, status, job_payload, recovery_attempts,
+                          created_at < NOW() - INTERVAL '2 minutes'
+                   FROM publish_jobs
+                   WHERE status = 'queued'
+                      OR (status = 'running'
+                          AND (heartbeat_at IS NULL
+                               OR heartbeat_at < NOW() - INTERVAL '180 seconds'))"""
+            )
+            for job_id, status, payload, attempts, is_old in c.fetchall():
+                if payload and (attempts or 0) < 5:
+                    c.execute(
+                        """UPDATE publish_jobs
+                           SET status = 'queued', worker_id = NULL, heartbeat_at = NULL,
+                               recovery_attempts = recovery_attempts + 1
+                           WHERE id = %s AND status IN ('queued', 'running')""",
+                        (job_id,),
+                    )
+                    if getattr(c, "rowcount", 1) == 1:
+                        publish.append(job_id)
+                elif is_old:
+                    # Legacy job without a persisted payload cannot be
+                    # resumed; fail it instead of stranding it forever.
+                    c.execute(
+                        """UPDATE publish_jobs
+                           SET status = 'failed', completed_at = NOW(), worker_id = NULL
+                           WHERE id = %s AND status IN ('queued', 'running')""",
+                        (job_id,),
+                    )
+            c.execute(
+                """SELECT id, status, job_payload, recovery_attempts, solved_sent, unsolved_sent,
+                          created_at < NOW() - INTERVAL '2 minutes'
+                   FROM pdf_export_jobs
+                   WHERE status = 'queued'
+                      OR (status = 'running'
+                          AND (heartbeat_at IS NULL
+                               OR heartbeat_at < NOW() - INTERVAL '180 seconds'))
+                      OR (status = 'failed' AND solved_sent <> unsolved_sent
+                          AND recovery_attempts < 3)"""
+            )
+            for job_id, status, payload, attempts, solved_sent, unsolved_sent, is_old in c.fetchall():
+                if payload and (attempts or 0) < 5:
+                    c.execute(
+                        """UPDATE pdf_export_jobs
+                           SET status = 'queued', stage = 'queued', worker_id = NULL,
+                               heartbeat_at = NULL,
+                               recovery_attempts = recovery_attempts + 1,
+                               message = 'استؤنف التصدير بعد إعادة تشغيل الخدمة.'
+                           WHERE id = %s AND status IN ('queued', 'running', 'failed')""",
+                        (job_id,),
+                    )
+                    if getattr(c, "rowcount", 1) == 1:
+                        pdf.append(job_id)
+                elif status in ("queued", "running") and is_old:
+                    c.execute(
+                        """UPDATE pdf_export_jobs
+                           SET status = 'failed', stage = 'failed', completed_at = NOW(),
+                               worker_id = NULL,
+                               error_message = 'توقفت العملية بسبب إعادة تشغيل الخدمة.'
+                           WHERE id = %s AND status IN ('queued', 'running')""",
+                        (job_id,),
+                    )
+        conn.commit()
+    return publish, pdf
+
+
+async def _recover_orphaned_jobs():
+    publish_ids, pdf_ids = await run_in_threadpool(_collect_orphaned_jobs)
+    for job_id in publish_ids:
+        payload = await run_in_threadpool(_load_publish_job_payload, job_id)
+        if payload:
+            _schedule_publish_job(job_id, payload)
+    for job_id in pdf_ids:
+        payload = await run_in_threadpool(_load_pdf_export_payload, job_id)
+        if payload:
+            _schedule_pdf_export_job(job_id, payload)
+    if publish_ids or pdf_ids:
+        logger.info(
+            "Recovered orphaned jobs: publish=%s pdf=%s", publish_ids, pdf_ids
+        )
+
+
+def _load_pdf_export_payload(job_id: int) -> Optional[Dict[str, Any]]:
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT job_payload FROM pdf_export_jobs WHERE id = %s", (job_id,))
+            row = c.fetchone()
+    if not row or not row[0]:
+        return None
+    return row[0] if isinstance(row[0], dict) else json.loads(row[0])
 
 
 def _load_publish_job_rows(job_id: int, q_ids: List[int]):
+    """Claim the job for this worker and load its questions.
+
+    Returns None if another live worker owns the job or it is terminal/
+    cancelled. A paused job stays paused (early pause is preserved).
+    """
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("UPDATE publish_jobs SET status = 'running' WHERE id = %s", (job_id,))
+            c.execute(
+                """UPDATE publish_jobs
+                   SET status = CASE WHEN status = 'paused' THEN 'paused' ELSE 'running' END,
+                       worker_id = %s, heartbeat_at = NOW()
+                   WHERE id = %s AND status IN ('queued', 'running', 'paused')
+                     AND (worker_id IS NULL OR worker_id = %s OR heartbeat_at IS NULL
+                          OR heartbeat_at < NOW() - INTERVAL '180 seconds')""",
+                (_WORKER_ID, job_id, _WORKER_ID),
+            )
+            if getattr(c, "rowcount", 1) != 1:
+                conn.rollback()
+                return None
             c.execute(
                 """SELECT q.id, q.question, q.opt1, q.opt2, q.opt3, q.opt4, q.options_json,
                           q.correct_idx, q.explanation, COALESCE(q.q_type, 'mcq'),
@@ -6157,20 +6953,23 @@ def _persist_publish_progress(
     failed_count: int,
     failed_ids: List[int],
     uncertain_ids: List[int],
+    sent_ids: Optional[List[int]] = None,
 ):
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """UPDATE publish_jobs
                    SET sent_count = %s, failed_count = %s, failed_question_ids = %s::jsonb,
-                       uncertain_count = %s, uncertain_question_ids = %s::jsonb
-                   WHERE id = %s""",
+                       uncertain_count = %s, uncertain_question_ids = %s::jsonb,
+                       sent_question_ids = %s::jsonb, heartbeat_at = NOW()
+                   WHERE id = %s AND status IN ('queued', 'running', 'paused', 'cancelled')""",
                 (
                     sent_count,
                     failed_count,
                     json.dumps(failed_ids),
                     len(uncertain_ids),
                     json.dumps(uncertain_ids),
+                    json.dumps(sent_ids or []),
                     job_id,
                 ),
             )
@@ -6184,6 +6983,7 @@ def _finalize_publish_job(
     failed_count: int,
     failed_ids: List[int],
     uncertain_ids: List[int],
+    sent_ids: Optional[List[int]] = None,
 ):
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -6191,8 +6991,12 @@ def _finalize_publish_job(
                 """UPDATE publish_jobs
                    SET status = %s, sent_count = %s, failed_count = %s,
                        failed_question_ids = %s::jsonb, uncertain_count = %s,
-                       uncertain_question_ids = %s::jsonb, completed_at = NOW()
-                   WHERE id = %s""",
+                       uncertain_question_ids = %s::jsonb,
+                       sent_question_ids = %s::jsonb, completed_at = NOW(),
+                       worker_id = NULL, heartbeat_at = NOW()
+                   WHERE id = %s
+                     AND (status IN ('queued', 'running', 'paused')
+                          OR (status = 'cancelled' AND %s = 'cancelled'))""",
                 (
                     status,
                     sent_count,
@@ -6200,7 +7004,9 @@ def _finalize_publish_job(
                     json.dumps(failed_ids),
                     len(uncertain_ids),
                     json.dumps(uncertain_ids),
+                    json.dumps(sent_ids or []),
                     job_id,
+                    status,
                 ),
             )
         conn.commit()
@@ -6255,9 +7061,20 @@ async def _execute_publish_job(
     written_delivery_method: str = "classic",
     show_question_category: bool = False,
     show_section_counts: bool = False,
+    _resume_state: Optional[Dict[str, Any]] = None,
 ):
     started_mono = time.monotonic()
+    if not math.isfinite(delay_sec or 0) or delay_sec < 0:
+        delay_sec = 0
+    delay_sec = min(float(delay_sec), 60.0)
+    if open_period is not None and not 5 <= open_period <= 600:
+        logger.warning("Publish job %s has out-of-range open_period %r; ignoring it", job_id, open_period)
+        open_period = None
     q_map = await run_in_threadpool(_load_publish_job_rows, job_id, q_ids)
+    if q_map is None:
+        # Another live worker owns this job, or it is terminal/cancelled.
+        logger.info("Publish job %s not claimed by this worker; skipping", job_id)
+        return
     ordered_rows = [q_map[qid] for qid in q_ids if qid in q_map]
     if shuffle_questions:
         if send_titles:
@@ -6290,11 +7107,15 @@ async def _execute_publish_job(
             section_counts[current_title_id] += 1
 
     question_rows_only = [r for r in ordered_rows if (r[9] or "mcq").lower() != "title"]
-    total_requested = len(question_rows_only)
-    sent_count = 0
-    failed_count = 0
-    failed_ids: List[int] = []
-    uncertain_ids: List[int] = []
+    resume = _resume_state or {}
+    sent_count = int(resume.get("sent_count") or 0)
+    failed_count = int(resume.get("failed_count") or 0)
+    failed_ids: List[int] = list(resume.get("failed_ids") or [])
+    uncertain_ids: List[int] = list(resume.get("uncertain_ids") or [])
+    sent_ids: List[int] = list(resume.get("sent_ids") or [])
+    total_requested = int(resume.get("total_count") or 0) or (
+        len(question_rows_only) + sent_count + failed_count + len(uncertain_ids)
+    )
     admin_id = actor["user_id"]
     clean_title = (quiz_title or "").strip()
 
@@ -6314,8 +7135,8 @@ async def _execute_publish_job(
             job_id=job_id,
             target_label=target_label or "المحادثة الخاصة",
             quiz_title=clean_title,
-            sent_count=0,
-            failed_count=0,
+            sent_count=sent_count,
+            failed_count=failed_count,
             total_count=total_requested,
             status="running",
             shuffle_questions=shuffle_questions,
@@ -6324,7 +7145,7 @@ async def _execute_publish_job(
             open_period=open_period,
             delay_sec=delay_sec,
             elapsed_sec=0.0,
-            uncertain_count=0,
+            uncertain_count=len(uncertain_ids),
         )
         try:
             live_msg = await bot_app.bot.send_message(
@@ -6373,7 +7194,39 @@ async def _execute_publish_job(
             except Exception:
                 pass
 
-        if clean_title and total_requested > 0:
+        async def _current_control() -> str:
+            state = await run_in_threadpool(_poll_publish_job_control, job_id)
+            if isinstance(state, dict) and state.get("status"):
+                if not state.get("claimed", True):
+                    return "cancelled"
+                status = state["status"]
+                if status in ("paused", "cancelled"):
+                    _set_job_control(job_id, status)
+                    return status
+                if status in ("queued", "running"):
+                    _set_job_control(job_id, "running")
+                    return "running"
+                return "cancelled"
+            return _get_job_control(job_id)
+
+        async def _wait_while_paused() -> str:
+            ctrl = await _current_control()
+            if ctrl != "paused":
+                return ctrl
+            await _push_live_update("paused", force=True)
+            while ctrl == "paused":
+                await asyncio.sleep(1.0)
+                ctrl = await _current_control()
+            if ctrl == "running":
+                await run_in_threadpool(_update_job_status_only, job_id, "running")
+                await _push_live_update("running", force=True)
+            return ctrl
+
+        cancelled_early = False
+        if await _wait_while_paused() == "cancelled":
+            cancelled_early = True
+
+        if clean_title and total_requested > 0 and not cancelled_early:
             try:
                 prefix = "إعادة إرسال الأسئلة المتعذرة" if is_retry else "اختبار جديد"
                 intro_kwargs = {
@@ -6387,20 +7240,10 @@ async def _execute_publish_job(
             except Exception:
                 pass
 
-        cancelled_early = False
         for idx, row in enumerate(ordered_rows):
-            ctrl = _get_job_control(job_id)
-            if ctrl == "paused":
-                await run_in_threadpool(_update_job_status_only, job_id, "paused")
-                await _push_live_update("paused", force=True)
-                while _get_job_control(job_id) == "paused":
-                    await asyncio.sleep(1.0)
-                ctrl = _get_job_control(job_id)
-                if ctrl == "running":
-                    await run_in_threadpool(_update_job_status_only, job_id, "running")
-                    await _push_live_update("running", force=True)
-
-            if _get_job_control(job_id) == "cancelled":
+            if cancelled_early:
+                break
+            if await _wait_while_paused() == "cancelled":
                 cancelled_early = True
                 break
 
@@ -6427,6 +7270,7 @@ async def _execute_publish_job(
                         if topic_id:
                             t_kwargs["message_thread_id"] = topic_id
                         await bot_app.bot.send_message(**t_kwargs)
+                        sent_ids.append(qid)
                     except Exception:
                         pass
                 continue
@@ -6481,6 +7325,7 @@ async def _execute_publish_job(
                     uncertain_ids.append(qid)
                 else:
                     sent_count += 1
+                    sent_ids.append(qid)
                     if track_responses:
                         try:
                             await run_in_threadpool(
@@ -6513,12 +7358,28 @@ async def _execute_publish_job(
                     failed_count,
                     failed_ids,
                     uncertain_ids,
+                    sent_ids,
                 )
                 await _push_live_update("running", force=False)
                 continue
 
             raw_opts = unpack_row_options((o1, o2, o3, o4, opts_json))
-            if len(raw_opts) < 2:
+            invalid_reason = None
+            if not 2 <= len(raw_opts) <= 10:
+                invalid_reason = "option count out of range"
+            elif len(q_text or "") > 300:
+                invalid_reason = "question exceeds Telegram poll limit (300 chars)"
+            elif any(len(option) > 100 for option in raw_opts):
+                invalid_reason = "option exceeds Telegram poll limit (100 chars)"
+            elif not isinstance(c_idx, int) or not 0 <= c_idx < len(raw_opts):
+                invalid_reason = "correct_idx out of range"
+            elif expl and len(expl) > 200:
+                invalid_reason = "explanation exceeds Telegram poll limit (200 chars)"
+            if invalid_reason:
+                logger.warning(
+                    "Publish job %s: question %s failed validation: %s",
+                    job_id, qid, invalid_reason,
+                )
                 failed_count += 1
                 failed_ids.append(qid)
                 await run_in_threadpool(
@@ -6528,12 +7389,13 @@ async def _execute_publish_job(
                     failed_count,
                     failed_ids,
                     uncertain_ids,
+                    sent_ids,
                 )
                 await _push_live_update("running", force=False)
                 continue
 
-            opts = [x[:98] for x in raw_opts[:10]]
-            current_correct = c_idx if isinstance(c_idx, int) and 0 <= c_idx < len(opts) else 0
+            opts = list(raw_opts)
+            current_correct = c_idx
 
             if shuffle_options:
                 indexed = list(enumerate(opts))
@@ -6543,14 +7405,14 @@ async def _execute_publish_job(
 
             kwargs = {
                 "chat_id": target_chat,
-                "question": q_text[:295],
+                "question": q_text,
                 "options": opts,
                 "type": Poll.QUIZ,
                 "correct_option_id": current_correct,
                 "is_anonymous": effective_anonymous,
             }
             if expl:
-                kwargs["explanation"] = expl[:195]
+                kwargs["explanation"] = expl
             if topic_id:
                 kwargs["message_thread_id"] = topic_id
             if open_period and 5 <= open_period <= 600:
@@ -6561,7 +7423,7 @@ async def _execute_publish_job(
             poll_message = None
             attempts = 0
             while attempts < 4:
-                if _get_job_control(job_id) == "cancelled":
+                if await _current_control() == "cancelled":
                     cancelled_early = True
                     break
                 attempts += 1
@@ -6596,6 +7458,7 @@ async def _execute_publish_job(
 
             if delivered:
                 sent_count += 1
+                sent_ids.append(qid)
                 if track_responses:
                     try:
                         await run_in_threadpool(
@@ -6629,11 +7492,19 @@ async def _execute_publish_job(
                     failed_count,
                     failed_ids,
                     uncertain_ids,
+                    sent_ids,
                 )
                 await _push_live_update("running", force=False)
 
             if delivered and delay_sec > 0 and idx < len(ordered_rows) - 1:
-                await asyncio.sleep(delay_sec)
+                remaining_delay = float(delay_sec)
+                while remaining_delay > 0:
+                    step = min(1.0, remaining_delay)
+                    await asyncio.sleep(step)
+                    remaining_delay -= step
+                    if await _current_control() == "cancelled":
+                        cancelled_early = True
+                        break
 
         if cancelled_early:
             final_status = "cancelled"
@@ -6652,6 +7523,7 @@ async def _execute_publish_job(
             failed_count,
             failed_ids,
             uncertain_ids,
+            sent_ids,
         )
         await _push_live_update(final_status, force=True)
 
@@ -6671,9 +7543,15 @@ async def _execute_publish_job(
 
 
 async def execute_publish_job(job_id: int, *args: Any, **kwargs: Any):
+    with _active_jobs_lock:
+        if job_id in _active_publish_jobs:
+            return
+        _active_publish_jobs.add(job_id)
     try:
         await _execute_publish_job(job_id, *args, **kwargs)
     finally:
+        with _active_jobs_lock:
+            _active_publish_jobs.discard(job_id)
         _clear_job_control(job_id)
 
 
@@ -6729,11 +7607,13 @@ async def publish_batch(
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT id, COALESCE(q_type, 'mcq')
+                """SELECT id, COALESCE(q_type, 'mcq'), question, opt1, opt2, opt3, opt4,
+                          options_json, correct_idx, explanation, COALESCE(category, '')
                    FROM questions WHERE bank_id = %s AND id = ANY(%s)""",
                 (req.bank_id, q_ids),
             )
-            type_map = {r[0]: (r[1] or "mcq").lower() for r in c.fetchall()}
+            question_rows = c.fetchall()
+            type_map = {r[0]: (r[1] or "mcq").lower() for r in question_rows}
             if len(type_map) != len(q_ids):
                 raise HTTPException(
                     status_code=400,
@@ -6775,15 +7655,56 @@ async def publish_batch(
             if real_q_count == 0:
                 raise HTTPException(status_code=400, detail="الأسئلة المحددة غير متوفرة.")
 
+            # Fail explicitly at creation instead of silently truncating
+            # question/options or coercing an invalid correct index later.
+            row_by_id = {r[0]: r for r in question_rows}
+            for qid in ordered_valid_ids:
+                r = row_by_id[qid]
+                if type_map[qid] != "mcq":
+                    continue
+                opts = unpack_row_options((r[3], r[4], r[5], r[6], r[7]))
+                q_text = r[2] or ""
+                if req.show_question_category and r[10]:
+                    q_text = f"[{r[10]}] {q_text}"
+                if not 2 <= len(opts) <= 10:
+                    raise HTTPException(status_code=400, detail=f"السؤال رقم {qid} يجب أن يحتوي على خيارين إلى 10 خيارات.")
+                if len(q_text) > 300:
+                    raise HTTPException(status_code=400, detail=f"نص السؤال رقم {qid} يتجاوز حد استطلاع تيليجرام (300 حرف).")
+                if any(len(option) > 100 for option in opts):
+                    raise HTTPException(status_code=400, detail=f"أحد خيارات السؤال رقم {qid} يتجاوز حد تيليجرام (100 حرف).")
+                if not isinstance(r[8], int) or not 0 <= r[8] < len(opts):
+                    raise HTTPException(status_code=400, detail=f"الإجابة الصحيحة للسؤال رقم {qid} غير صالحة.")
+                if r[9] and len(r[9]) > 200:
+                    raise HTTPException(status_code=400, detail=f"شرح السؤال رقم {qid} يتجاوز حد تيليجرام (200 حرف).")
+
+            job_payload = {
+                "question_ids": ordered_valid_ids,
+                "target_chat": target_chat,
+                "target_label": target_label,
+                "topic_id": topic_id,
+                "delay_sec": req.delay_sec,
+                "shuffle_options": req.shuffle_options,
+                "shuffle_questions": req.shuffle_questions,
+                "is_anonymous": bool(req.is_anonymous),
+                "open_period": req.open_period,
+                "quiz_title": req.quiz_title,
+                "actor": {k: actor.get(k) for k in ("user_id", "name", "tag", "role")},
+                "is_retry": False,
+                "send_titles": bool(send_titles),
+                "track_responses": bool(req.track_responses),
+                "written_delivery_method": written_delivery_method,
+                "show_question_category": req.show_question_category,
+                "show_section_counts": req.show_section_counts,
+            }
             c.execute(
                 """INSERT INTO publish_jobs
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
                     delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses,
                     open_period, written_delivery_method, show_question_category,
-                    show_section_counts, send_titles, status)
+                    show_section_counts, send_titles, status, job_payload)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb,
-                           %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+                           %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s::jsonb)
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -6805,6 +7726,7 @@ async def publish_batch(
                     req.show_question_category,
                     req.show_section_counts,
                     send_titles,
+                    json.dumps(job_payload, ensure_ascii=False),
                 ),
             )
             job_id = c.fetchone()[0]
@@ -6842,7 +7764,11 @@ async def publish_batch(
 
 @app.post("/api/publish_jobs/control")
 @app.post("/publish_jobs/control")
-def control_publish_job(req: JobControlReq, x_telegram_init_data: str = Header(default="")):
+def control_publish_job(
+    req: JobControlReq,
+    background_tasks: BackgroundTasks,
+    x_telegram_init_data: str = Header(default=""),
+):
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_publish", "لا تملك صلاحية التحكم في عمليات الإرسال.")
 
@@ -6853,21 +7779,44 @@ def control_publish_job(req: JobControlReq, x_telegram_init_data: str = Header(d
     snap = _read_job_snapshot(req.job_id)
     if not snap:
         raise HTTPException(status_code=404, detail="عملية الإرسال غير موجودة.")
-    if actor["role"] != "owner" and not actor["can_manage_admins"] and int(snap["actor_id"]) != int(actor["user_id"]):
+    if actor["role"] != "owner" and not actor.get("can_manage_admins") and int(snap["actor_id"]) != int(actor["user_id"]):
         raise HTTPException(status_code=403, detail="لا تملك صلاحية التحكم في هذه العملية.")
 
-    if action == "pause":
-        _set_job_control(req.job_id, "paused")
-        _update_job_status_only(req.job_id, "paused")
-        return {"status": "paused", "job_id": req.job_id}
-    elif action == "resume":
-        _set_job_control(req.job_id, "running")
-        _update_job_status_only(req.job_id, "running")
-        return {"status": "running", "job_id": req.job_id}
-    else:
-        _set_job_control(req.job_id, "cancelled")
-        _update_job_status_only(req.job_id, "cancelled")
-        return {"status": "cancelled", "job_id": req.job_id}
+    payload = None
+    if action == "resume" and snap["status"] in ("paused", "running"):
+        with _active_jobs_lock:
+            worker_active = req.job_id in _active_publish_jobs
+        if not worker_active:
+            # Worker may have died with a restart; we need the persisted
+            # payload to restart it. Legacy paused jobs without one cannot
+            # resume (a running legacy job is left to startup recovery).
+            payload = _load_publish_job_payload(req.job_id)
+            if not payload and snap["status"] == "paused":
+                raise HTTPException(
+                    status_code=409,
+                    detail="تعذر استئناف هذه العملية القديمة بعد إعادة التشغيل؛ ألغها ثم أعد الإرسال.",
+                )
+
+    ok, status = _transition_publish_job(req.job_id, action)
+    if not ok:
+        raise HTTPException(
+            status_code=409,
+            detail=f"لا يمكن تنفيذ الإجراء على عملية بحالة «{status}».",
+        )
+    if action == "resume" and payload:
+        # Schedule via a task on the running loop when available; the
+        # worker claim prevents duplicates if another replica owns it.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            background_tasks.add_task(_schedule_publish_job_async, req.job_id, payload)
+        else:
+            _schedule_publish_job(req.job_id, payload)
+    return {"status": status, "job_id": req.job_id}
+
+
+async def _schedule_publish_job_async(job_id: int, payload: Dict[str, Any]):
+    _schedule_publish_job(job_id, payload)
 
 
 @app.get("/api/publish_jobs")
@@ -7046,8 +7995,14 @@ def _prepare_failed_publish_retry(job_id: int, actor: Dict[str, Any]) -> Dict[st
     written_delivery_method = row[14] or "classic"
     if written_delivery_method not in ("classic", "reveal"):
         raise HTTPException(status_code=500, detail="طريقة إرسال الأسئلة المقالية في العملية غير صالحة.")
+    delay_sec = row[8] or 0.0
+    if not math.isfinite(delay_sec) or not 0 <= delay_sec <= 60:
+        raise HTTPException(status_code=400, detail="الفاصل الزمني في العملية الأصلية غير صالح لإعادة الإرسال.")
+    if row[10] is not None and not 5 <= row[10] <= 600:
+        raise HTTPException(status_code=400, detail="مدة فتح الاستطلاع في العملية الأصلية غير صالحة لإعادة الإرسال.")
 
     return {
+        "source_job_id": job_id,
         "bank_id": row[2],
         "target_type": target_type,
         "comm_id": comm_id,
@@ -7070,17 +8025,57 @@ def _prepare_failed_publish_retry(job_id: int, actor: Dict[str, Any]) -> Dict[st
 
 
 def _create_failed_publish_retry_job(actor: Dict[str, Any], retry: Dict[str, Any]) -> int:
+    """Create the retry job, atomically claiming the source job's failed
+    questions so repeated/concurrent clicks cannot duplicate the retry.
+    Bank edit access is re-checked under lock in the same transaction."""
+    source_job_id = retry.get("source_job_id")
     with PooledConn() as conn:
         with conn.cursor() as c:
+            if source_job_id is not None:
+                c.execute(
+                    "SELECT retry_job_id FROM publish_jobs WHERE id = %s FOR UPDATE",
+                    (source_job_id,),
+                )
+                source_row = c.fetchone()
+                if not source_row:
+                    raise HTTPException(status_code=404, detail="سجل عملية الإرسال غير موجود.")
+                if source_row[0] is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="تمت إعادة إرسال الأسئلة المتعذرة من هذه العملية مسبقاً.",
+                    )
+            bank = get_bank_record(retry["bank_id"], cursor=c)
+            if not bank:
+                raise HTTPException(status_code=404, detail="بنك الأسئلة غير موجود.")
+            require_bank_edit_access(actor, bank)
+            job_payload = {
+                "question_ids": retry["valid_failed_ids"],
+                "target_chat": retry["target_chat"],
+                "target_label": retry["target_label"],
+                "topic_id": retry["topic_id"],
+                "delay_sec": retry["delay_sec"],
+                "shuffle_options": retry["shuffle_options"],
+                "shuffle_questions": retry["shuffle_questions"],
+                "is_anonymous": retry["is_anonymous"],
+                "open_period": retry["open_period"],
+                "quiz_title": retry["quiz_title"],
+                "actor": {k: actor.get(k) for k in ("user_id", "name", "tag", "role")},
+                "is_retry": True,
+                "send_titles": retry["send_titles"] or retry["show_section_counts"],
+                "track_responses": retry["track_responses"],
+                "written_delivery_method": retry["written_delivery_method"],
+                "show_question_category": retry["show_question_category"],
+                "show_section_counts": retry["show_section_counts"],
+            }
             c.execute(
                 """INSERT INTO publish_jobs
                    (actor_id, actor_name, actor_tag, bank_id, target_type, comm_id, target_label,
                     quiz_title, total_count, sent_count, failed_count, failed_question_ids,
                     delay_sec, shuffle_options, shuffle_questions, is_anonymous, track_responses,
                      open_period, written_delivery_method, show_question_category,
-                     show_section_counts, send_titles, status)
+                     show_section_counts, send_titles, status, job_payload, source_job_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0, '[]'::jsonb,
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s::jsonb, %s)
                    RETURNING id""",
                 (
                     actor["user_id"],
@@ -7102,9 +8097,22 @@ def _create_failed_publish_retry_job(actor: Dict[str, Any], retry: Dict[str, Any
                     retry["show_question_category"],
                     retry["show_section_counts"],
                     retry["send_titles"],
+                    json.dumps(job_payload, ensure_ascii=False),
+                    source_job_id,
                 ),
             )
             job_id = c.fetchone()[0]
+            if source_job_id is not None:
+                c.execute(
+                    """UPDATE publish_jobs SET retry_job_id = %s
+                       WHERE id = %s AND retry_job_id IS NULL""",
+                    (job_id, source_job_id),
+                )
+                if getattr(c, "rowcount", 1) != 1:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="تمت إعادة إرسال الأسئلة المتعذرة من هذه العملية مسبقاً.",
+                    )
         conn.commit()
     return job_id
 
@@ -7222,6 +8230,10 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
             )
             existing_admin = c.fetchone()
             existed = existing_admin is not None
+            # Non-owner managers cannot change anyone's permissions below
+            # (existing permissions are preserved verbatim), and remove_admin
+            # forbids them removing other managers, so a delegated manager
+            # cannot purge or demote fellow admins.
             if req.user_id == owner:
                 permissions = (True, True, True, True, True, True, True, True)
             elif actor["role"] == "owner":
@@ -7280,11 +8292,25 @@ def remove_admin(admin_id: int, x_telegram_init_data: str = Header(default="")):
 
     with PooledConn() as conn:
         with conn.cursor() as c:
-            c.execute("SELECT name, tag FROM admins WHERE user_id = %s", (admin_id,))
+            c.execute(
+                "SELECT name, tag, can_manage_admins FROM admins WHERE user_id = %s FOR UPDATE",
+                (admin_id,),
+            )
             row = c.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="المشرف غير موجود.")
+            if (
+                actor["role"] != "owner"
+                and row[2]
+                and admin_id != actor["user_id"]
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="لا يمكن لمشرف مفوَّض إزالة مشرف آخر يملك صلاحية إدارة المشرفين؛ هذا متاح للمالك فقط.",
+                )
             c.execute("DELETE FROM admins WHERE user_id = %s", (admin_id,))
+            if getattr(c, "rowcount", 1) != 1:
+                raise HTTPException(status_code=404, detail="المشرف غير موجود.")
         conn.commit()
 
     write_audit_log(actor, "remove_admin", f"أزال المشرف «{row[0]}» ({row[1] or 'مشرف'}).")

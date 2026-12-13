@@ -44,7 +44,24 @@ to the owner in the dashboard but not to other participants. Telegram does not
 report who opened a poll without voting, so only submitted answers are listed.
 
 Install dependencies with `pip install -r requirements.txt`. Run the available
-Python tests with `python -m unittest discover -s tests`.
+Python tests with `python -m unittest discover -s tests`. CI runs the same
+suite on every push and pull request (`.github/workflows/tests.yml`), and the
+Azure deploy workflow only builds/deploys after its test job passes.
+
+PDF bank exports bundle the OFL-licensed Amiri font (Regular + Bold, with its
+license) under `api/fonts/`, so Arabic text renders correctly even on hosts
+without system Arabic fonts. The fonts are subset to Latin, Arabic (including
+presentation forms), punctuation, and common symbols, and stored as base64
+text (`Amiri-*.ttf.b64`); the exporter decodes them at runtime, so no font
+download or system package is needed locally, in CI, or on Azure. To
+regenerate them from an upstream Amiri release, run e.g.
+`python -m fontTools.subset Amiri-Regular.ttf --output-file=Amiri-Regular.ttf
+--unicodes="U+0020-007E,U+00A0-00FF,U+0100-017F,U+0600-06FF,U+0750-077F,U+08A0-08FF,U+2000-206F,U+20A0-20BF,U+2100-214F,U+2190-21FF,U+2200-22FF,U+FB50-FDFF,U+FE70-FEFF"
+--layout-features='' --no-hinting --notdef-glyph --notdef-outline
+--recommended-glyphs --name-IDs='' --no-glyph-names`, then base64-encode the
+result into `api/fonts/Amiri-Regular.ttf.b64` (same for Bold). Dropping a full
+`Amiri-Regular.ttf`/`Amiri-Bold.ttf` into `api/fonts/` also works and takes
+precedence; those files are git-ignored.
 
 ## Deploy to Azure App Service
 
