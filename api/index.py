@@ -6418,8 +6418,6 @@ async def test_community(req: CommunityTestReq, x_telegram_init_data: str = Head
             )
 
 
-@app.get("/api/templates")
-@app.get("/templates")
 def _can_modify_template(actor: Dict[str, Any], created_by) -> bool:
     if actor.get("role") == "owner":
         return True
@@ -6428,6 +6426,8 @@ def _can_modify_template(actor: Dict[str, Any], created_by) -> bool:
     return created_by is not None and int(created_by) == int(actor["user_id"])
 
 
+@app.get("/api/templates")
+@app.get("/templates")
 def list_templates(x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     with PooledConn(readonly=True) as conn:
