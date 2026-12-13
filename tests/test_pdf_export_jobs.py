@@ -7,6 +7,10 @@ from api.index import ExportPdfReq, _execute_pdf_export_job
 class _FakeCursor:
     def __init__(self, rows):
         self.rows = rows
+        # The job-claim UPDATE ... RETURNING solved_sent, unsolved_sent
+        # (per-file delivery state) must report one claimed row, neither
+        # file sent yet.
+        self.rowcount = 1
 
     def __enter__(self):
         return self
@@ -16,6 +20,9 @@ class _FakeCursor:
 
     def execute(self, query, params=None):
         pass
+
+    def fetchone(self):
+        return (False, False)
 
     def fetchall(self):
         return self.rows
@@ -27,6 +34,12 @@ class _FakeConnection:
 
     def cursor(self):
         return _FakeCursor(self.rows)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
 
 
 class _FakePooledConn:

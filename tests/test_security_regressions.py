@@ -83,14 +83,21 @@ class BankAccessRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 403)
         pooled_conn.assert_not_called()
 
-    def test_questions_endpoint_preserves_access_to_legacy_unowned_banks(self):
+    def test_questions_endpoint_denies_non_owner_access_to_legacy_unowned_banks(self):
+        # Behaviour change (bug-audit fix): legacy unowned banks used to be
+        # editable by every admin. init_db now backfills owner_id from the
+        # configured owner, and any bank still unowned is owner-only, so a
+        # non-owner admin must get 403 here.
         cursor = _Cursor(rows=[])
         with (
             patch("api.index.verify_actor", return_value=self.actor),
             patch("api.index.get_bank_record", return_value={"id": 4, "name": "Legacy bank", "owner_id": None}),
             patch("api.index.PooledConn", return_value=_Connection(cursor)),
         ):
-            self.assertEqual(get_questions(4, "valid"), [])
+            with self.assertRaises(HTTPException) as raised:
+                get_questions(4, "valid")
+
+        self.assertEqual(raised.exception.status_code, 403)
 
     def test_question_order_update_saves_the_complete_requested_order(self):
         cursor = _Cursor(rows=[(7,), (9,), (11,)])

@@ -133,7 +133,10 @@ class CollectiveQuizTests(unittest.TestCase):
             )
 
         self.assertEqual(result["position"], 1)
-        self.assertIn("WHERE id = %s AND current_position = %s", cursor.queries[0][0])
+        # Query now joins the quiz (active/tracking checks) and refuses to
+        # advance while a delivery claim is held (resume/double-start race fix).
+        self.assertIn("WHERE a.id = %s AND a.current_position = %s", cursor.queries[0][0])
+        self.assertIn("delivery_claim_token IS NULL", cursor.queries[0][0])
         self.assertEqual(cursor.queries[0][1], (11, 0))
 
     def test_timeout_worker_advances_each_persistently_expired_question(self):
