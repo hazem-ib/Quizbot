@@ -320,12 +320,26 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
     def test_chooser_and_dock_share_glass_material(self):
         html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
         # One shared material definition used by both surfaces.
-        self.assertIn("--glass-bg: rgba(35, 35, 38, 0.72)", html)
+        self.assertIn("--glass-bg: rgba(30, 31, 36, 0.78)", html)
         self.assertGreaterEqual(html.count("background: var(--glass-bg)"), 2)
         self.assertGreaterEqual(html.count("backdrop-filter: var(--glass-blur)"), 2)
         self.assertIn("background: var(--glass-lens)", html)
         # No opaque flat-grey chooser background.
         self.assertNotIn("rgba(34, 36, 44, .58)", html)
+
+
+class AppleAnimationsTests(unittest.TestCase):
+    def test_apple_animations_everywhere_with_reduced_motion(self):
+        html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
+        for hook in ("--ease-apple: cubic-bezier(.32, .72, 0, 1)",
+                     "@keyframes appleTabIn", "tab-from-start", "tab-from-end",
+                     "@keyframes appleCardIn", "@keyframes appleToastIn",
+                     "toast-leaving", ".modal.closing",
+                     ".nav-item.active .ico", "prefers-reduced-motion: reduce"):
+            self.assertIn(hook, html, hook)
+        # Zoom must stay enabled.
+        self.assertNotIn("user-scalable=no", html)
+        self.assertNotIn("maximum-scale", html)
 
 
 if __name__ == "__main__":
