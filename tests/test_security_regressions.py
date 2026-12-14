@@ -111,7 +111,8 @@ class BankAccessRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         updates = [params for query, params in cursor.queries if query.startswith("UPDATE questions")]
         self.assertEqual(result, {"status": "ok"})
-        self.assertEqual(updates, [(1, 11, 4), (2, 7, 4), (3, 9, 4)])
+        # One batched UPDATE for the whole order (array_position), not one per question.
+        self.assertEqual(updates, [([11, 7, 9], 4, [11, 7, 9])])
 
     def test_question_order_update_rejects_duplicate_ids(self):
         with (
