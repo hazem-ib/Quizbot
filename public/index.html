@@ -1033,123 +1033,6 @@ select.glass-select-native { display: none !important; }
   .glass-chooser, .glass-chooser-backdrop, .glass-select-trigger { transition: none; }
   .glass-chooser { transform: none; }
 }
-
-/* ===== Apple-style animations everywhere =====
-   Simple, good, everywhere: transform/opacity only, Apple timing
-   curves, 200-450ms. One reduced-motion kill switch at the end. */
-:root {
-  --ease-apple: cubic-bezier(.32, .72, 0, 1);
-  --ease-spring: cubic-bezier(.22, 1.36, .36, 1);
-  --ease-out-soft: cubic-bezier(.2, .8, .2, 1);
-}
-@keyframes appleTabIn {
-  from { opacity: 0; transform: translateY(14px) scale(.992); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes appleTabInFromStart {
-  from { opacity: 0; transform: translateX(26px) scale(.992); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes appleTabInFromEnd {
-  from { opacity: 0; transform: translateX(-26px) scale(.992); }
-  to { opacity: 1; transform: none; }
-}
-.tab.active { animation: appleTabIn .38s var(--ease-apple) both; }
-.tab.active.tab-from-start { animation-name: appleTabInFromStart; }
-.tab.active.tab-from-end { animation-name: appleTabInFromEnd; }
-
-@keyframes appleCardIn {
-  from { opacity: 0; transform: translateY(16px) scale(.985); }
-  to { opacity: 1; transform: none; }
-}
-/* Staggered entrance for the first screenful only (no jank on huge
-   lists; appended chunks beyond this simply appear). */
-.tab.active > .card,
-.tab.active .bank-card, .tab.active .grid-row-card {
-  animation: appleCardIn .45s var(--ease-apple) both;
-}
-.tab.active > .card:nth-child(2), .tab.active .bank-card:nth-child(2) { animation-delay: .04s; }
-.tab.active > .card:nth-child(3), .tab.active .bank-card:nth-child(3) { animation-delay: .08s; }
-.tab.active > .card:nth-child(4), .tab.active .bank-card:nth-child(4) { animation-delay: .12s; }
-.tab.active > .card:nth-child(5), .tab.active .bank-card:nth-child(5) { animation-delay: .16s; }
-.tab.active > .card:nth-child(6), .tab.active .bank-card:nth-child(6) { animation-delay: .20s; }
-.tab.active > .card:nth-child(7), .tab.active .bank-card:nth-child(7) { animation-delay: .24s; }
-.tab.active > .card:nth-child(n+8), .tab.active .bank-card:nth-child(n+8) { animation: none; }
-.question-order-item, .question-picker-row, .select-q-item, .opt-item {
-  animation: appleCardIn .35s var(--ease-apple) both;
-}
-.question-order-item:nth-child(n+13), .question-picker-row:nth-child(n+13),
-.select-q-item:nth-child(n+13) { animation: none; }
-
-/* Buttons: press spring + release bounce */
-.btn, .glass-select-trigger, .cat-chip, .fmt-btn {
-  transition: transform .32s var(--ease-spring), opacity .15s ease,
-    background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.btn:active:not(:disabled), .cat-chip:active, .fmt-btn:active {
-  transform: scale(.965); opacity: .85; transition-duration: .09s;
-}
-.btn-primary-glass { position: relative; overflow: hidden; }
-.btn-primary-glass::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%);
-  transform: translateX(120%); transition: transform .6s var(--ease-apple);
-}
-.btn-primary-glass:active::after { transform: translateX(-120%); }
-
-/* Bottom dock: lens already slides; add icon/label micro-motion */
-.nav-item { transition: color .2s ease, transform .32s var(--ease-spring); }
-.nav-item .ico { transition: transform .38s var(--ease-spring); }
-.nav-item:active { transform: scale(.92); }
-.nav-item.active .ico { transform: translateY(-1px) scale(1.12); }
-.nav-liquid-lens {
-  transition: transform .42s var(--ease-spring), width .34s var(--ease-apple),
-    background-color .2s ease;
-}
-
-/* Modals/sheets: spring in, fade/slide out, backdrop blur fade */
-.modal { transition: opacity .25s ease; }
-.modal.open { animation: appleBackdropIn .25s ease both; }
-.modal.closing { opacity: 0; pointer-events: none; }
-.modal.closing .modal-content {
-  transform: translateY(36px) scale(.985); opacity: .4;
-  transition: transform .26s var(--ease-apple), opacity .26s ease;
-}
-.modal-content { animation: sheetUp .42s var(--ease-spring) both; }
-@keyframes appleBackdropIn { from { opacity: 0; } to { opacity: 1; } }
-
-/* Toasts: spring slide/fade in and out */
-@keyframes appleToastIn {
-  from { opacity: 0; transform: translateY(-16px) scale(.94); }
-  to { opacity: 1; transform: none; }
-}
-.toast { animation: appleToastIn .42s var(--ease-spring) both; }
-.toast.toast-leaving {
-  opacity: 0; transform: translateY(-12px) scale(.95);
-  transition: opacity .24s ease, transform .24s var(--ease-apple);
-}
-.runtime-error-banner { animation: appleToastIn .42s var(--ease-spring) both; }
-
-/* Toggles / checkboxes / chips: smooth state motion */
-input[type="checkbox"] { transition: background-color .25s ease, border-color .25s ease, transform .3s var(--ease-spring); }
-input[type="checkbox"]:active { transform: scale(.9); }
-input[type="checkbox"]::before { transition: transform .3s var(--ease-spring), opacity .18s ease; }
-.cat-chip.selected { transform: scale(1.04); }
-.progress-bar-fill { transition: width .5s var(--ease-apple); }
-input, select, textarea { transition: border-color .2s ease, box-shadow .25s ease, transform .25s var(--ease-apple); }
-input:focus, textarea:focus { transform: scale(1.005); }
-
-/* Global reduced-motion kill switch */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
-    scroll-behavior: auto !important;
-  }
-  .skeleton-card::after { animation: none !important; }
-}
   </style>
 </head>
 <body>
@@ -2902,7 +2785,9 @@ input:focus, textarea:focus { transform: scale(1.005); }
         }
       }
       setTimeout(() => {
-        el.classList.add("toast-leaving");
+        el.style.transition = "opacity .25s, transform .25s";
+        el.style.opacity = "0";
+        el.style.transform = "translateY(-10px)";
         setTimeout(() => el.remove(), 260);
       }, ms);
     }
@@ -3591,16 +3476,8 @@ input:focus, textarea:focus { transform: scale(1.005); }
         showToast("لا تملك صلاحية إدارة الاختبارات الجماعية.", 3200, "warning");
         return;
       }
-      const tabEls = Array.from(document.querySelectorAll(".tab"));
-      const prevIdx = tabEls.findIndex(el => el.classList.contains("active"));
-      const nextEl = document.getElementById("tab-" + tabName);
-      const nextIdx = tabEls.indexOf(nextEl);
-      tabEls.forEach(el => el.classList.remove("active", "tab-from-start", "tab-from-end"));
-      if (prevIdx >= 0 && nextIdx > prevIdx) nextEl.classList.add("tab-from-end");
-      else if (prevIdx >= 0 && nextIdx < prevIdx) nextEl.classList.add("tab-from-start");
-      // Restart the entrance animation even when re-selecting a tab.
-      nextEl.style.animation = "none"; void nextEl.offsetWidth; nextEl.style.animation = "";
-      nextEl.classList.add("active");
+      document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
+      document.getElementById("tab-" + tabName).classList.add("active");
       document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
       const targetNav = navEl || document.querySelector(`.nav-item[data-tab="${CSS.escape(String(tabName))}"]`);
       if (targetNav) {
@@ -3620,16 +3497,8 @@ input:focus, textarea:focus { transform: scale(1.005); }
       }
     }
 
-    function openModal(id) {
-      const el = document.getElementById(id);
-      el.classList.remove("closing"); el.classList.add("open");
-    }
-    function closeModal(id) {
-      const el = document.getElementById(id);
-      if (!el.classList.contains("open")) return;
-      el.classList.add("closing");
-      setTimeout(() => el.classList.remove("open", "closing"), 260);
-    }
+    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
     function setSwipeConfirmOffset(offset) {
       const track = document.getElementById("swipeConfirmTrack");
