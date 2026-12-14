@@ -189,12 +189,25 @@ class FrontendStaticRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
 
-    def test_sound_effects_toggle_and_persistence(self):
-        self.assertIn('id="soundToggleBtn"', self.html)
-        self.assertIn("quizbot_sound_enabled", self.html)
+    def test_sound_effects_always_on_without_toggle(self):
+        # Owner request: no toggle button, sounds always on, and any
+        # previously stored muted preference is cleared.
+        self.assertNotIn("soundToggleBtn", self.html)
+        self.assertNotIn("toggleSoundEffects", self.html)
         self.assertIn("AudioContext", self.html)
-        # Exactly one toggle element (no duplicate IDs).
-        self.assertEqual(self.html.count('id="soundToggleBtn"'), 1)
+        self.assertIn('localStorage.removeItem("quizbot_sound_enabled")', self.html)
+
+    def test_question_list_appends_without_spacer_void(self):
+        # Regression: the old sliding window used a huge bottom spacer,
+        # leaving a black void and only the first 36 questions reachable.
+        self.assertIn("IntersectionObserver", self.html)
+        self.assertIn("appendNextChunk", self.html)
+        self.assertNotIn("SW_MAX_ITEMS", self.html)
+        self.assertNotIn("slideDown", self.html)
+
+    def test_telegram_vertical_swipes_disabled(self):
+        self.assertIn("disableVerticalSwipes", self.html)
+        self.assertIn("viewport-fit=cover", self.html)
 
     def test_esc_html_keeps_zero(self):
         self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
