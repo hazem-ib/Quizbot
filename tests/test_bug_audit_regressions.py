@@ -189,6 +189,21 @@ class FrontendStaticRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
 
+    def test_liquid_glass_chooser_replaces_native_select_popup(self):
+        # One custom Liquid Glass popup on every device: native select
+        # popups are glass on iOS but the plain picker on Android.
+        # Every select (incl. dynamically rendered ones) is enhanced,
+        # the native element stays as data source, and change events
+        # are dispatched so existing handlers keep working.
+        self.assertIn("initGlassChoosers", self.html)
+        self.assertIn("enhanceAllGlassSelects", self.html)
+        self.assertIn("glass-select-native", self.html)
+        self.assertIn("glass-chooser-backdrop", self.html)
+        self.assertIn("backdrop-filter: blur(30px) saturate(190%)", self.html)
+        self.assertIn('new Event("change", { bubbles: true })', self.html)
+        self.assertIn("glass-chooser-search", self.html)
+        self.assertIn('node.tagName === "SELECT"', self.html)
+
     def test_sound_effects_always_on_without_toggle(self):
         # Owner request: no toggle button, sounds always on, and any
         # previously stored muted preference is cleared.
