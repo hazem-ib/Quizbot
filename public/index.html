@@ -78,6 +78,14 @@
   --hint: #8e8e93;
   --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, 0.16);
+  /* One Liquid Glass material, shared by the bottom slider/dock and
+     the chooser popup so they are visually identical. */
+  --glass-bg: rgba(35, 35, 38, 0.72);
+  --glass-blur: blur(28px) saturate(160%);
+  --glass-border: .5px solid rgba(255, 255, 255, .12);
+  --glass-shadow: 0 12px 34px rgba(0, 0, 0, .6);
+  --glass-lens: rgba(120, 130, 150, 0.30);
+  --glass-lens-highlight: inset 0 1px 0 rgba(255,255,255,.12);
   --success: #30d158;
   --danger: #ff453a;
   --warn: #ffd60a;
@@ -363,19 +371,19 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   position: relative; display: flex; align-items: center; padding: 5px;
   overflow-x: auto; scrollbar-width: none;
   border-radius: 999px;
-  background: rgba(35, 35, 38, 0.96);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  border: .5px solid rgba(255, 255, 255, .12);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .6);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--glass-shadow);
   touch-action: pan-x;
 }
 .nav-bar::-webkit-scrollbar { display: none; }
 .nav-liquid-lens {
   position: absolute; top: 5px; bottom: 5px; left: 5px; width: 64px;
   border-radius: 999px; pointer-events: none;
-  background: rgba(120, 130, 150, 0.30);
-  border: none; box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  background: var(--glass-lens);
+  border: none; box-shadow: var(--glass-lens-highlight);
   transition: transform 380ms cubic-bezier(.22, 1.3, .36, 1), width 300ms cubic-bezier(.22, 1.3, .36, 1);
   z-index: 1;
 }
@@ -950,28 +958,24 @@ select.glass-select-native { display: none !important; }
 }
 .glass-chooser-backdrop {
   position: fixed; inset: 0; z-index: 99990;
-  background: rgba(0, 0, 0, .38);
+  background: rgba(0, 0, 0, .18);
   opacity: 0; transition: opacity .22s ease;
 }
 .glass-chooser-backdrop.is-open { opacity: 1; }
 .glass-chooser {
   position: fixed; z-index: 99991;
   display: flex; flex-direction: column;
-  border-radius: 26px; padding: 8px;
+  /* Same material as the bottom slider/dock (.nav-bar): identical
+     translucency, blur/saturate, hairline border and shadow, with a
+     large pill-like radius. Clearly translucent: content behind the
+     popup is visible through the blur, never an opaque grey box. */
+  border-radius: 32px; padding: 6px;
   color: var(--text);
-  /* Liquid Glass: translucent frosted material with specular edge */
-  background:
-    linear-gradient(160deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04) 42%, rgba(120, 145, 210, .07)),
-    rgba(34, 36, 44, .58);
-  backdrop-filter: blur(30px) saturate(190%) brightness(1.12);
-  -webkit-backdrop-filter: blur(30px) saturate(190%) brightness(1.12);
-  border: 1px solid rgba(255, 255, 255, .22);
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, .55),
-    inset 0 1px 0 rgba(255, 255, 255, .35),
-    inset 0 -1px 0 rgba(255, 255, 255, .06),
-    inset 1px 0 0 rgba(255, 255, 255, .10),
-    inset -1px 0 0 rgba(255, 255, 255, .10);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-lens-highlight);
   opacity: 0; transform: translateY(10px) scale(.96);
   transform-origin: top center;
   transition: opacity .2s ease, transform .34s cubic-bezier(.22, 1.36, .36, 1);
@@ -980,14 +984,14 @@ select.glass-select-native { display: none !important; }
 .glass-chooser.is-above { transform-origin: bottom center; transform: translateY(-10px) scale(.96); }
 .glass-chooser.is-open { opacity: 1; transform: translateY(0) scale(1); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass-chooser { background: rgba(34, 36, 44, .96); }
+  .glass-chooser { background: rgba(35, 35, 38, .92); }
 }
 .glass-chooser-title {
   padding: 8px 12px 6px; font-size: .78rem; font-weight: 700; color: #c7c7cc;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .glass-chooser-search {
-  margin: 2px 4px 8px; padding: 10px 13px; border-radius: 14px;
+  margin: 2px 4px 8px; padding: 10px 16px; border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, .12);
   background: rgba(255, 255, 255, .08);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
@@ -1001,7 +1005,7 @@ select.glass-select-native { display: none !important; }
 }
 .glass-chooser-option {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 12px 13px; border: 1px solid transparent; border-radius: 17px;
+  padding: 12px 16px; border: 1px solid transparent; border-radius: 999px;
   background: transparent; color: var(--text);
   font-size: .92rem; font-weight: 600; text-align: right; cursor: pointer;
   transition: background .14s, border-color .14s;
@@ -1010,16 +1014,18 @@ select.glass-select-native { display: none !important; }
   flex: 1; min-width: 0; overflow-wrap: anywhere;
 }
 .glass-chooser-option:hover, .glass-chooser-option.is-active {
-  background: rgba(255, 255, 255, .09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
+  background: rgba(120, 130, 150, 0.18);
+  box-shadow: var(--glass-lens-highlight);
 }
 .glass-chooser-option.is-selected {
-  background: linear-gradient(145deg, rgba(161, 188, 255, .30), rgba(112, 145, 210, .16));
-  border-color: rgba(190, 208, 255, .28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  /* Selected pill = the dock's liquid lens, accent text like .nav-item.active */
+  background: var(--glass-lens);
+  border-color: transparent;
+  box-shadow: var(--glass-lens-highlight);
+  color: var(--accent);
   font-weight: 800;
 }
-.glass-chooser-check { flex-shrink: 0; color: #bcd3ff; font-weight: 800; visibility: hidden; }
+.glass-chooser-check { flex-shrink: 0; color: var(--accent); font-weight: 800; visibility: hidden; }
 .glass-chooser-option.is-selected .glass-chooser-check { visibility: visible; }
 .glass-chooser-option:disabled { opacity: .38; cursor: default; }
 .glass-chooser-empty { padding: 16px 12px; text-align: center; color: #98989f; font-size: .86rem; font-weight: 600; }

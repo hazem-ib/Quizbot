@@ -14,6 +14,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+import api.index as index_module
 from api.index import (
     BatchPublishReq,
     app,
@@ -199,7 +200,7 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn("enhanceAllGlassSelects", self.html)
         self.assertIn("glass-select-native", self.html)
         self.assertIn("glass-chooser-backdrop", self.html)
-        self.assertIn("backdrop-filter: blur(30px) saturate(190%)", self.html)
+        self.assertIn("--glass-blur: blur(28px) saturate(160%)", self.html)  # dock material
         self.assertIn('new Event("change", { bubbles: true })', self.html)
         self.assertIn("glass-chooser-search", self.html)
         self.assertIn('node.tagName === "SELECT"', self.html)
@@ -290,6 +291,41 @@ class TemplatesRouteRegressionTests(unittest.TestCase):
             self.assertIs(route.endpoint, list_templates)
             required_query = [p.name for p in route.dependant.query_params if p.required]
             self.assertEqual(required_query, [])
+
+
+class StartCommandResilienceTests(unittest.TestCase):
+    def test_dedupe_only_consumes_update_after_completion(self):
+        # Regression: /start vanished silently because the update was
+        # marked processed before handling; a failed/slow first attempt
+        # was acked and Telegram never retried.
+        uid = 987654321
+        index_module._release_telegram_update(uid)
+        index_module._processed_update_ids.pop(uid, None)
+        self.assertEqual(index_module._claim_telegram_update(uid), "new")
+        self.assertEqual(index_module._claim_telegram_update(uid), "in_progress")
+        index_module._release_telegram_update(uid)
+        self.assertEqual(index_module._claim_telegram_update(uid), "new")
+        index_module._complete_telegram_update(uid)
+        self.assertEqual(index_module._claim_telegram_update(uid), "duplicate")
+        index_module._processed_update_ids.pop(uid, None)
+
+    def test_bot_error_handler_registered_and_start_has_fallbacks(self):
+        src = (REPO_ROOT / "api" / "index.py").read_text(encoding="utf-8")
+        self.assertIn("application.add_error_handler(_bot_error_handler)", src)
+        self.assertIn("start catalog failed during /start", src)
+        self.assertIn("rich /start reply failed; sending plain fallback", src)
+
+
+class ChooserMatchesDockGlassTests(unittest.TestCase):
+    def test_chooser_and_dock_share_glass_material(self):
+        html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
+        # One shared material definition used by both surfaces.
+        self.assertIn("--glass-bg: rgba(35, 35, 38, 0.72)", html)
+        self.assertGreaterEqual(html.count("background: var(--glass-bg)"), 2)
+        self.assertGreaterEqual(html.count("backdrop-filter: var(--glass-blur)"), 2)
+        self.assertIn("background: var(--glass-lens)", html)
+        # No opaque flat-grey chooser background.
+        self.assertNotIn("rgba(34, 36, 44, .58)", html)
 
 
 if __name__ == "__main__":
