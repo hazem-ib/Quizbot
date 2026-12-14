@@ -4,7 +4,52 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>منظومة إدارة الاختبارات والنشر</title>
+<link rel="preconnect" href="https://telegram.org" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    // Adaptive performance mode for low-end Android (e.g. Galaxy A32,
+    // where large-area backdrop blur drops scrolling to single-digit
+    // FPS). Decided synchronously before first paint; iPhone/iPad and
+    // capable Androids keep the full Liquid Glass look untouched.
+    window.__quizbotPerfMode = (function () {
+      try {
+        if (localStorage.getItem("quizbot_perf_mode") === "1") return true;
+        var ua = navigator.userAgent || "";
+        var isAndroid = /Android/i.test(ua);
+        if (!isAndroid) return false;
+        var mem = navigator.deviceMemory || 0; // GB, Android Chrome/WebView
+        var cores = navigator.hardwareConcurrency || 0;
+        var lowEndModel = /SM-A3|SM-A2|SM-A1|SM-M1|Redmi 9|Redmi 10|Redmi 12C|POCO C|itel|Infinix|Tecno/i.test(ua);
+        if (lowEndModel || (mem && mem <= 4) || (cores && cores <= 4)) {
+          try { localStorage.setItem("quizbot_perf_mode", "1"); } catch (_) {}
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    })();
+    if (/Android/i.test(navigator.userAgent || "")) document.documentElement.classList.add("android");
+    if (window.__quizbotPerfMode) document.documentElement.classList.add("perf-mode");
+    // FPS probe: if a device we did not classify still renders slowly,
+    // switch to perf mode and remember it. Idle rAF on a healthy
+    // device is ~60fps; sustained <45 means the GPU is struggling.
+    if (!window.__quizbotPerfMode && /Android/i.test(navigator.userAgent || "")) {
+      (function () {
+        var frames = 0, start = 0;
+        function tick(ts) {
+          if (!start) start = ts;
+          frames++;
+          if (ts - start < 700) { requestAnimationFrame(tick); return; }
+          var fps = frames * 1000 / Math.max(1, ts - start);
+          if (fps < 45) {
+            window.__quizbotPerfMode = true;
+            document.documentElement.classList.add("perf-mode");
+            try { localStorage.setItem("quizbot_perf_mode", "1"); } catch (_) {}
+          }
+        }
+        requestAnimationFrame(tick);
+      })();
+    }
+  </script>
   <script>
     // قبل إتمام المصادقة فقط نعرض شاشة خطأ كاملة؛ بعدها أي خطأ عابر
     // يظهر كتنبيه قابل للإغلاق ولا يمسح واجهة التطبيق أو حالة المستخدم.
@@ -121,7 +166,7 @@ body {
 }
 /* Cards outside the viewport skip layout/paint until scrolled near,
    so appending thousands of questions stays smooth in the WebView. */
-.question-window-item {
+.question-window-item, .tab .card, .question-order-item, .bank-order-item, .cq-question-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 220px;
 }
@@ -365,7 +410,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--tg-content-safe-area-inset-bottom, 0px) + var(--nav-bottom-offset, 0px));
   left: 12px; right: 12px; max-width: 820px; margin: 0 auto; z-index: 100;
   transform: translateZ(0);
-  will-change: bottom, left, width;
+  will-change: transform;
 }
 .nav-bar {
   position: relative; display: flex; align-items: center; padding: 5px;
@@ -1033,7 +1078,71 @@ select.glass-select-native { display: none !important; }
   .glass-chooser, .glass-chooser-backdrop, .glass-select-trigger { transition: none; }
   .glass-chooser { transform: none; }
 }
-  </style>
+  
+/* ===== Adaptive performance mode (low-end Android) =====
+   Same layout, colours and glass shape; the expensive parts go:
+   no backdrop blur/saturate (the #1 scroll repaint cost), opaque
+   glass, flat cards, no shimmer sweep, no transitions, no fixed
+   gradients. iPhone/iPad never get this class. */
+html.perf-mode {
+  --glass-bg: linear-gradient(180deg, rgba(48, 50, 58, 0.97), rgba(27, 28, 33, 0.97));
+  --glass-blur: none;
+  --glass-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  --glass-lens: rgba(120, 130, 150, 0.38);
+}
+html.perf-mode body { background: var(--bg); background-attachment: scroll; }
+html.perf-mode .card {
+  background: #17181c; box-shadow: none;
+  content-visibility: auto; contain-intrinsic-size: auto 150px;
+}
+html.perf-mode .profile-header { box-shadow: none; }
+html.perf-mode .profile-header::after { display: none; }
+html.perf-mode .modal,
+html.perf-mode .bank-question-header,
+html.perf-mode .pdf-progress-overlay,
+html.perf-mode .toast {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html.perf-mode .modal { background: rgba(0, 0, 0, .78); }
+html.perf-mode .bank-question-header { background: #000; }
+html.perf-mode .toast { background: rgba(44, 44, 46, .96); box-shadow: 0 4px 14px rgba(0,0,0,.45); }
+html.perf-mode .skeleton-card::after { display: none; animation: none; }
+html.perf-mode *, html.perf-mode *::before, html.perf-mode *::after {
+  transition: none !important;
+}
+html.perf-mode .modal-content,
+html.perf-mode .pdf-progress-card,
+html.perf-mode .pdf-progress-overlay { animation: none !important; }
+html.perf-mode .nav-dock-wrap { contain: layout paint; will-change: transform; }
+html.perf-mode .nav-bar { contain: paint; }
+html.perf-mode .glass-chooser { box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+html.perf-mode .btn { box-shadow: none; }
+
+/* Android: fake-glass closest match — same colours, radius, hairline
+   and specular highlight as the real Liquid Glass, but a layered
+   translucent gradient instead of backdrop blur (which repaints on
+   every scroll frame and kills FPS on low-end GPUs like Galaxy A32).
+   iPhone/iPad/desktop keep the exact original blur rendering. */
+html.android {
+  --glass-bg: linear-gradient(180deg, rgba(52, 54, 62, 0.94), rgba(28, 29, 34, 0.94));
+  --glass-blur: none;
+  --glass-shadow: 0 6px 18px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255,255,255,.14);
+}
+html.android .modal,
+html.android .bank-question-header,
+html.android .pdf-progress-overlay,
+html.android .toast {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html.android .modal { background: rgba(0, 0, 0, .72); }
+html.android .bank-question-header { background: rgba(0,0,0,.97); }
+html.android .pdf-progress-overlay { background: rgba(3, 5, 10, .85); }
+html.android .toast {
+  background: linear-gradient(180deg, rgba(58,58,64,.95), rgba(40,40,44,.95));
+  box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.14);
+}
+html.android body { background-attachment: scroll; }
+</style>
 </head>
 <body>
 
@@ -1175,7 +1284,7 @@ select.glass-select-native { display: none !important; }
             <option value="all">كل التصنيفات</option>
           </select>
         </div>
-        <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="renderQuestions()" />
+        <input type="text" id="searchQ" placeholder="ابحث في الأسئلة أو التصنيف أو الشرح..." oninput="scheduleRenderQuestions()" />
       </div>
       <div class="question-jump-controls">
         <input type="number" id="questionJumpNumber" min="1" inputmode="numeric"
@@ -1491,7 +1600,7 @@ select.glass-select-native { display: none !important; }
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة عمليات النشر</h3>
-          <button class="btn btn-sm btn-outline" onclick="loadPublishJobs(true)">
+          <button class="btn btn-sm btn-outline" onclick="loadPublishJobs(true, { fresh: true })">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
           </button>
         </div>
@@ -1565,7 +1674,7 @@ select.glass-select-native { display: none !important; }
           <div id="cqAvailabilityList"></div>
         </div>
         <label>ابحث عن سؤال أو محاضرة أو وسم:</label>
-        <input type="search" id="cqQuestionSearch" placeholder="ابحث برقم السؤال أو نصه أو المحاضرة أو الوسم..." oninput="renderCollectiveQuestionOptions()" />
+        <input type="search" id="cqQuestionSearch" placeholder="ابحث برقم السؤال أو نصه أو المحاضرة أو الوسم..." oninput="scheduleRenderCollectiveQuestionOptions()" />
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0;">
           <strong id="cqSelectedCount" style="color:var(--success); font-size:.82rem;">المحدد: 0</strong>
           <div style="display:flex; gap:6px;">
@@ -1636,7 +1745,7 @@ select.glass-select-native { display: none !important; }
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <h3 style="margin:0;"><svg class="ico"><use href="#i-link"/></svg> الاختبارات وروابط المشاركة</h3>
-          <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizzes()">تحديث</button>
+          <button class="btn btn-sm btn-outline" onclick="loadCollectiveQuizzes({ fresh: true })">تحديث</button>
         </div>
       </div>
       <div id="collectiveQuizzesList"></div>
@@ -1706,7 +1815,7 @@ select.glass-select-native { display: none !important; }
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> سجل النشاط</h3>
           <div style="display:flex; gap:6px;">
-            <button class="btn btn-sm btn-outline" onclick="loadLogs()">
+            <button class="btn btn-sm btn-outline" onclick="loadLogs({ fresh: true })">
               <svg class="ico ico-sm"><use href="#i-refresh"/></svg>
             </button>
             <button class="btn btn-sm btn-danger" id="btnClearLogs" style="display:none;" onclick="clearAllLogs()">مسح</button>
@@ -2141,26 +2250,42 @@ select.glass-select-native { display: none !important; }
             // shrunk/zoomed-out sheet pushes the dock off screen.
             visibleBottom = Math.min(visibleBottom, tg.viewportHeight);
           }
-          const rootStyle = document.documentElement.style;
+          // Cached writes only: setting CSS vars on :root or dock
+          // geometry every visualViewport frame forces whole-document
+          // style recalc over thousands of nodes. Dock lift is a
+          // transform (compositor-only), geometry writes only on
+          // actual change (zoom/resize, not scroll).
           const bottomOffset = Math.max(0, layoutHeight - visibleBottom);
-          rootStyle.setProperty("--nav-bottom-offset", `${bottomOffset}px`);
-          if (visibleBottom > 0) {
-            rootStyle.setProperty("--app-visible-height", `${visibleBottom}px`);
-          }
           const dock = document.getElementById("navDockWrap");
+          if (dock && Math.abs(bottomOffset - (syncVisibleViewport._offset || 0)) > 0.5) {
+            syncVisibleViewport._offset = bottomOffset;
+            dock.style.transform = bottomOffset
+              ? `translate3d(0, ${-bottomOffset}px, 0)` : "";
+          }
+          if (visibleBottom > 0 &&
+              Math.abs(visibleBottom - (syncVisibleViewport._vh || 0)) > 1) {
+            syncVisibleViewport._vh = visibleBottom;
+            document.documentElement.style.setProperty(
+              "--app-visible-height", `${visibleBottom}px`);
+          }
           if (dock) {
             const margin = layoutWidth <= 420 ? 9 : 12;
             const dockWidth = Math.min(820, Math.max(0, visibleWidth - margin * 2));
-            if (visibleLeft > 0 || dockWidth < Math.min(820, layoutWidth - margin * 2)) {
-              dock.style.left = `${visibleLeft + margin}px`;
-              dock.style.right = "auto";
-              dock.style.width = `${dockWidth}px`;
-              dock.style.margin = "0";
-            } else {
-              dock.style.left = "";
-              dock.style.right = "";
-              dock.style.width = "";
-              dock.style.margin = "";
+            const geoKey = visibleLeft > 0 || dockWidth < Math.min(820, layoutWidth - margin * 2)
+              ? `${Math.round(visibleLeft + margin)}|${Math.round(dockWidth)}` : "";
+            if (geoKey !== syncVisibleViewport._geo) {
+              syncVisibleViewport._geo = geoKey;
+              if (geoKey) {
+                dock.style.left = `${visibleLeft + margin}px`;
+                dock.style.right = "auto";
+                dock.style.width = `${dockWidth}px`;
+                dock.style.margin = "0";
+              } else {
+                dock.style.left = "";
+                dock.style.right = "";
+                dock.style.width = "";
+                dock.style.margin = "";
+              }
             }
           }
         } catch (_) {}
@@ -2247,7 +2372,7 @@ select.glass-select-native { display: none !important; }
     // void and made items past the first 36 effectively unreachable).
     // content-visibility on items keeps large lists smooth.
     // =========================================================================
-    const SW_CHUNK_ITEMS = 36;
+    const SW_CHUNK_ITEMS = window.__quizbotPerfMode ? 18 : 36;
 
     function createSlidingWindowController({
       scrollEl,
@@ -2295,8 +2420,19 @@ select.glass-select-native { display: none !important; }
       const appendUpTo = (targetEnd) => {
         const nextEnd = Math.min(targetEnd, items.length);
         if (nextEnd <= end) { syncChrome(); return; }
+        // One HTML parse for the whole chunk instead of one per item.
+        const holder = document.createElement("div");
+        let html = "";
+        for (let i = end; i < nextEnd; i++) html += renderItem(items[i], i);
+        holder.innerHTML = html;
         const frag = document.createDocumentFragment();
-        for (let i = end; i < nextEnd; i++) frag.appendChild(buildNode(items[i], i));
+        let idx = end;
+        while (holder.firstElementChild) {
+          const node = holder.firstElementChild;
+          node.classList.add("question-window-item");
+          node.dataset.swIdx = idx++;
+          frag.appendChild(node);
+        }
         containerEl.insertBefore(frag, sentinel.parentNode === containerEl ? sentinel : null);
         end = nextEnd;
         syncChrome();
@@ -2368,6 +2504,19 @@ select.glass-select-native { display: none !important; }
 
       const jumpToIndex = (index) => {
         if (!items.length || !Number.isInteger(index) || index < 0 || index >= items.length) return false;
+        // Time-slice huge jumps so building thousands of cards does
+        // not freeze the WebView in one long task.
+        if (index + SW_CHUNK_ITEMS - end > 360) {
+          const target = index + SW_CHUNK_ITEMS;
+          const step = () => {
+            appendUpTo(Math.min(target, end + 180));
+            if (end < target) requestAnimationFrame(step);
+            else containerEl.querySelector(`[data-sw-idx="${Number(index)}"]`)
+              ?.scrollIntoView({ block: "start" });
+          };
+          step();
+          return true;
+        }
         appendUpTo(index + SW_CHUNK_ITEMS);
         requestAnimationFrame(() => {
           containerEl.querySelector(`[data-sw-idx="${Number(index)}"]`)
@@ -2925,7 +3074,15 @@ select.glass-select-native { display: none !important; }
           if (btn && !btn.disabled) { event.preventDefault(); btn.click(); }
         }
       });
-      const reposition = () => { if (glassChooserState.select) positionGlassChooser(); };
+      let _chooserRepositionQueued = false;
+      const reposition = () => {
+        if (!glassChooserState.select || _chooserRepositionQueued) return;
+        _chooserRepositionQueued = true;
+        requestAnimationFrame(() => {
+          _chooserRepositionQueued = false;
+          if (glassChooserState.select) positionGlassChooser();
+        });
+      };
       window.addEventListener("resize", reposition);
       if (window.visualViewport) {
         window.visualViewport.addEventListener("resize", reposition);
@@ -3116,16 +3273,62 @@ select.glass-select-native { display: none !important; }
           for (const m of mutations) {
             m.addedNodes.forEach(node => {
               if (node.nodeType !== Node.ELEMENT_NODE) return;
+              // Bulk list chunks never contain selects; scanning every
+              // card subtree taxed each append on low-end devices.
+              if (node.classList && (node.classList.contains("question-window-item") ||
+                  node.classList.contains("card") || node.classList.contains("skeleton-card"))) return;
               if (node.tagName === "SELECT") enhanceGlassSelect(node);
-              else if (node.querySelectorAll) enhanceAllGlassSelects(node);
+              else if (node.querySelectorAll && node.querySelector("select")) {
+                enhanceAllGlassSelects(node);
+              }
             });
           }
         }).observe(document.body, { childList: true, subtree: true });
       } catch (_) {}
     }
 
+    // GET cache + in-flight dedupe: tab switches and the six features
+    // that load a bank's questions used to refetch everything (3000
+    // questions, ~1MB JSON) every time. Short TTL, and ANY mutation
+    // clears the whole cache so data can never go stale after a change
+    // made in this session. options.fresh bypasses (refresh buttons).
+    const _apiCache = new Map();
+    const _apiInflight = new Map();
+    const _API_CACHE_TTLS = [
+      [/\/api\/banks\/\d+\/questions$/, 30000],
+      [/\/api\/(banks|communities|templates|admins|collective_quiz_settings)$/, 30000],
+      [/\/api\/(collective_quizzes|publish_jobs|logs)$/, 15000],
+    ];
+    function _apiCacheTtl(url) {
+      for (const [re, ttl] of _API_CACHE_TTLS) if (re.test(url)) return ttl;
+      return 0;
+    }
+    function invalidateApiCache() { _apiCache.clear(); }
+
     async function api(url, options = {}) {
-      const { timeoutMs, signal: externalSignal, ...fetchOptions } = options;
+      const method = (options.method || "GET").toUpperCase();
+      const ttl = method === "GET" && !options.fresh ? _apiCacheTtl(url) : 0;
+      if (ttl) {
+        const hit = _apiCache.get(url);
+        if (hit && Date.now() - hit.at < ttl) return hit.data;
+        const pending = _apiInflight.get(url);
+        if (pending) return pending;
+      }
+      const promise = _apiFetch(url, options);
+      if (ttl) {
+        _apiInflight.set(url, promise);
+        promise.then(data => {
+          _apiCache.set(url, { at: Date.now(), data });
+        }).catch(() => {}).finally(() => _apiInflight.delete(url));
+      }
+      if (method !== "GET") {
+        promise.then(() => invalidateApiCache()).catch(() => {});
+      }
+      return promise;
+    }
+
+    async function _apiFetch(url, options = {}) {
+      const { timeoutMs, signal: externalSignal, fresh, ...fetchOptions } = options;
       const headers = { ...(options.headers || {}) };
       headers["X-Telegram-Init-Data"] = initData;
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -3340,15 +3543,21 @@ select.glass-select-native { display: none !important; }
       setAuthStep("authStepIdentity", "is-done");
       setAuthStep("authStepAdmin", "is-done");
       const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reducedMotion) await new Promise(resolve => setTimeout(resolve, 420));
+      // Start loading dashboard data immediately, in parallel with the
+      // success display, instead of after it (was a fixed 420ms delay).
+      const initialLoad = loadInitialData();
+      if (!reducedMotion && !window.__quizbotPerfMode) {
+        await new Promise(resolve => setTimeout(resolve, 420));
+      }
       authScreenEl.classList.add("auth-done");
-      setTimeout(() => { authScreenEl.style.display = "none"; }, reducedMotion ? 0 : 340);
+      setTimeout(() => { authScreenEl.style.display = "none"; },
+        (reducedMotion || window.__quizbotPerfMode) ? 0 : 340);
       document.getElementById("appContainer").style.display = "block";
       document.getElementById("navDockWrap").style.display = "block";
       syncVisibleViewport();
       updateNavLayoutSpace();
       requestAnimationFrame(() => updateNavLens(document.querySelector(".nav-item.active"), false));
-      await loadInitialData();
+      await initialLoad;
     }
 
     function updateNavLens(targetEl, animate = true) {
@@ -3637,7 +3846,7 @@ select.glass-select-native { display: none !important; }
       const previousCollectiveBank = collectiveBankSelect ? collectiveBankSelect.value : "";
       showSkeletonIfEmpty(list, 3);
       try {
-        const banks = await api("/api/banks");
+        const banks = await api("/api/banks", { fresh: Boolean(options.fresh) });
         if (!isCurrentLoad("banks", token)) return null;
         banksCache = Array.isArray(banks) ? banks : [];
         collectiveQuestionsLoadedBankId = null;
@@ -3903,6 +4112,20 @@ select.glass-select-native { display: none !important; }
         </div>`;
     }
 
+
+    // Debounce: typing in search must not re-filter/rebuild 3000 items
+    // on every keystroke (main-thread jank on low-end Android).
+    function debounce(fn, wait) {
+      let timer = 0;
+      return function (...args) {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn.apply(this, args), wait);
+      };
+    }
+    const scheduleRenderQuestions = debounce(() => renderQuestions(), 120);
+    const scheduleRenderCollectiveQuestionOptions = debounce(
+      () => renderCollectiveQuestionOptions({ searchOnly: true }), 120);
+
     function renderQuestions() {
       if (questionOrderMode) {
         const questionsById = new Map(questionsCache.map(question => [question.id, question]));
@@ -3954,6 +4177,7 @@ select.glass-select-native { display: none !important; }
       }
 
       let qCounter = 0;
+      let questionCount = 0;
       const filtered = [];
       for (let i = 0; i < questionsCache.length; i++) {
         const q = questionsCache[i];
@@ -3961,22 +4185,19 @@ select.glass-select-native { display: none !important; }
         if (typeFilter !== "all" && qt !== typeFilter) continue;
         if (catFilter !== "all" && (q.category || "") !== catFilter) continue;
         if (query) {
-          const match =
-            (q.question || "").toLowerCase().includes(query) ||
-            (q.category || "").toLowerCase().includes(query) ||
-            (q.written_answer || "").toLowerCase().includes(query) ||
-            (q.explanation || "").toLowerCase().includes(query);
-          if (!match) continue;
+          if (!q._searchText) {
+            q._searchText = ((q.question || "") + "\n" + (q.category || "") + "\n" +
+              (q.written_answer || "") + "\n" + (q.explanation || "")).toLowerCase();
+          }
+          if (!q._searchText.includes(query)) continue;
         }
-        if (qt !== "title") qCounter += 1;
-        filtered.push({ ...q, _displayNum: qCounter });
+        if (qt !== "title") { qCounter += 1; questionCount += 1; }
+        q._displayNum = qCounter;
+        filtered.push(q);
       }
 
       window.scrollTo(0, 0);
       displayedQuestionsCache = filtered;
-      const questionCount = filtered.filter(question =>
-        (question.q_type || "mcq").toLowerCase() !== "title"
-      ).length;
       document.getElementById("questionJumpNumber").max = String(questionCount || 1);
       document.getElementById("questionJumpMeta").textContent =
         `${questionCount} سؤال ضمن النتائج الحالية`;
@@ -5052,7 +5273,7 @@ select.glass-select-native { display: none !important; }
       const previousBcDest = bcSelect ? bcSelect.value : "";
       showSkeletonIfEmpty(list, 2);
       try {
-        const communities = await api("/api/communities");
+        const communities = await api("/api/communities", { fresh: Boolean(options.fresh) });
         if (!isCurrentLoad("communities", token)) return null;
         communitiesCache = Array.isArray(communities) ? communities : [];
         const canManageDestinations = currentActor.role === "owner" || currentActor.can_manage_destinations;
@@ -5271,7 +5492,7 @@ select.glass-select-native { display: none !important; }
       const sel = document.getElementById("tplSelect");
       const curVal = sel.value;
       try {
-        const templates = await api("/api/templates");
+        const templates = await api("/api/templates", { fresh: Boolean(options.fresh) });
         if (!isCurrentLoad("templates", token)) return null;
         templatesCache = Array.isArray(templates) ? templates : [];
         sel.innerHTML = `<option value="">رسالة جديدة (من دون قالب)</option>` +
@@ -5621,11 +5842,11 @@ select.glass-select-native { display: none !important; }
     async function loadPublishJobs(showLoading = false, options = {}) {
       const token = nextLoadToken("publishJobs");
       const list = document.getElementById("publishJobsList");
-      if (showLoading) { list.setAttribute("aria-busy", "true"); list.innerHTML = skeletonCardsHtml(2); }
+      if (showLoading) showSkeletonIfEmpty(list, 2);
       else showSkeletonIfEmpty(list, 2);
       let jobs;
       try {
-        jobs = await api("/api/publish_jobs");
+        jobs = await api("/api/publish_jobs", { fresh: Boolean(options.fresh) });
       } catch (e) {
         if (!isCurrentLoad("publishJobs", token)) return null;
         clearSkeletonBusy(list);
@@ -6003,24 +6224,47 @@ select.glass-select-native { display: none !important; }
       }).join("");
     }
 
-    function renderCollectiveQuestionOptions() {
+    function renderCollectiveQuestionOptions(options = {}) {
       ensureCollectiveQuestionWindow();
       const search = document.getElementById("cqQuestionSearch").value.trim().toLowerCase();
-      const filtered = collectiveQuestionsCache.filter(question =>
-        !search ||
-        (question.question || "").toLowerCase().includes(search) ||
-        (question.category || "").toLowerCase().includes(search) ||
-        (question._sectionTitle || "").toLowerCase().includes(search) ||
-        String(question._bankNumber).includes(search) ||
-        String(question.id).includes(search)
-      );
+      const filtered = !search ? collectiveQuestionsCache
+        : collectiveQuestionsCache.filter(question => {
+            if (!question._cqSearchText) {
+              question._cqSearchText = ((question.question || "") + "\n" +
+                (question.category || "") + "\n" + (question._sectionTitle || "") +
+                "\n" + question._bankNumber + "\n" + question.id).toLowerCase();
+            }
+            return question._cqSearchText.includes(search);
+          });
       const emptyHtml = filtered.length
         ? ""
         : `<div style="padding:12px; color:var(--hint);">لا توجد أسئلة مطابقة في هذا البنك.</div>`;
       collectiveQuestionsSW.setItems(filtered, emptyHtml);
+      // Search typing only changes the visible list; summary,
+      // availability and order do not depend on the query.
+      if (options.searchOnly) return;
       updateCollectiveSelectionSummary();
       renderCollectiveAvailabilityOptions();
       renderCollectiveQuestionOrder();
+    }
+
+    // Update one picker row in place instead of rebuilding every
+    // rendered row (up to thousands) on a single checkbox tap.
+    function syncCollectiveQuestionRow(questionId) {
+      const box = document.getElementById("cq_select_" + questionId);
+      if (!box) return;
+      const selected = selectedCollectiveQuestionIds.has(questionId);
+      box.checked = selected;
+      const row = box.closest(".cq-question-row");
+      if (row) row.classList.toggle("excluded", !selected);
+      const btn = document.getElementById("cq_visible_" + questionId);
+      if (btn) {
+        const available = participantQuestionIds.has(questionId);
+        btn.disabled = !selected;
+        btn.classList.toggle("active", available);
+        btn.setAttribute("aria-pressed", String(Boolean(available)));
+        btn.textContent = available ? "متاح للمشارك" : "مخفي عن المشارك";
+      }
     }
 
     function setCollectiveQuestion(questionId, isSelected) {
@@ -6035,9 +6279,9 @@ select.glass-select-native { display: none !important; }
         participantQuestionIds.delete(questionId);
         collectiveQuestionOrder = collectiveQuestionOrder.filter(id => id !== questionId);
       }
+      syncCollectiveQuestionRow(questionId);
       updateCollectiveSelectionSummary();
       renderCollectiveAvailabilityOptions();
-      collectiveQuestionsSW?.refresh();
       renderCollectiveQuestionOrder();
     }
 
@@ -6045,9 +6289,9 @@ select.glass-select-native { display: none !important; }
       if (!selectedCollectiveQuestionIds.has(questionId)) return;
       if (participantQuestionIds.has(questionId)) participantQuestionIds.delete(questionId);
       else participantQuestionIds.add(questionId);
+      syncCollectiveQuestionRow(questionId);
       updateCollectiveSelectionSummary();
       renderCollectiveAvailabilityOptions();
-      collectiveQuestionsSW?.refresh();
     }
 
     function toggleCollectiveAvailabilityGroup(questionIds, isAvailable) {
@@ -6056,9 +6300,9 @@ select.glass-select-native { display: none !important; }
         if (isAvailable) participantQuestionIds.add(id);
         else participantQuestionIds.delete(id);
       });
+      questionIds.forEach(id => syncCollectiveQuestionRow(id));
       updateCollectiveSelectionSummary();
       renderCollectiveAvailabilityOptions();
-      collectiveQuestionsSW?.refresh();
     }
 
     function changeCollectiveSelectionMode() {
@@ -6238,7 +6482,7 @@ select.glass-select-native { display: none !important; }
       if (!list) return false;
       showSkeletonIfEmpty(list, 2);
       try {
-        const quizzes = await api("/api/collective_quizzes");
+        const quizzes = await api("/api/collective_quizzes", { fresh: Boolean(options.fresh) });
         if (!isCurrentLoad("collectiveQuizzes", token)) return null;
         if (!Array.isArray(quizzes)) throw new Error("وصلت قائمة اختبارات غير متوقعة من الخادم.");
         if (!quizzes.length) {
@@ -6294,7 +6538,7 @@ select.glass-select-native { display: none !important; }
     async function loadCollectiveQuizSettings(options = {}) {
       const token = nextLoadToken("collectiveQuizSettings");
       try {
-        const settings = await api("/api/collective_quiz_settings");
+        const settings = await api("/api/collective_quiz_settings", { fresh: Boolean(options.fresh) });
         if (!isCurrentLoad("collectiveQuizSettings", token)) return null;
         document.getElementById("cqShowStartCatalog").checked = Boolean(settings.show_start_catalog);
         return true;
@@ -6490,7 +6734,7 @@ select.glass-select-native { display: none !important; }
       showSkeletonIfEmpty(list, 2);
       let admins;
       try {
-        admins = await api("/api/admins");
+        admins = await api("/api/admins", { fresh: Boolean(options.fresh) });
       } catch (e) {
         if (!isCurrentLoad("admins", token)) return null;
         clearSkeletonBusy(list);
@@ -6624,7 +6868,7 @@ select.glass-select-native { display: none !important; }
       showSkeletonIfEmpty(list, 3, "row");
       let logs;
       try {
-        logs = await api("/api/logs");
+        logs = await api("/api/logs", { fresh: Boolean(options.fresh) });
       } catch (e) {
         if (!isCurrentLoad("logs", token)) return null;
         clearSkeletonBusy(list);
