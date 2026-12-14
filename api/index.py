@@ -6,6 +6,7 @@ import json
 import html
 import hmac
 import hashlib
+import gzip as _gzip
 import logging
 import platform
 import urllib.parse
@@ -24,7 +25,8 @@ from psycopg2 import pool
 from psycopg2.extras import execute_values
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from telegram import (
@@ -139,6 +141,9 @@ except ImportError:
     from src.api.health import router as health_router
 
 app.include_router(health_router)
+# Compress JSON/HTML payloads (question lists are ~1MB raw). Level 6
+# balances CPU vs size; small responses are left alone.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 
 @app.middleware("http")
@@ -165,8 +170,27 @@ _db_initialized = False
 _cleanup_last_run = 0.0
 _cleanup_lock = threading.Lock()
 _pool_lock = threading.Lock()
+# Last-return timestamps per pooled connection (by id) so checkout
+# validation (SELECT 1) only runs after a connection sat idle, instead
+# of adding a DB round-trip to every single query block.
+_conn_last_used: Dict[int, Tuple[float, Any]] = {}  # id -> (time, conn ref)
+_CONN_VALIDATE_IDLE_SECONDS = 60.0
 _db_init_lock = threading.Lock()
 CLEANUP_INTERVAL_SECONDS = 6 * 60 * 60
+# Short-TTL actor cache: verify_actor runs on every API request and used
+# to cost 2 DB round-trips (config owner + admin row) each time. 15s TTL,
+# invalidated immediately on admin create/update/delete.
+_ACTOR_CACHE_TTL_SECONDS = 15.0
+_actor_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+_actor_cache_lock = threading.Lock()
+
+
+def _invalidate_actor_cache(user_id: Optional[int] = None):
+    with _actor_cache_lock:
+        if user_id is None:
+            _actor_cache.clear()
+        else:
+            _actor_cache.pop(int(user_id), None)
 
 _job_controls: Dict[int, str] = {}
 _job_controls_lock = threading.Lock()
@@ -272,11 +296,15 @@ def get_pool() -> pool.ThreadedConnectionPool:
         with _pool_lock:
             if db_pool is None:
                 db_pool = pool.ThreadedConnectionPool(
-                    minconn=1,
-                    maxconn=10,
+                    minconn=2,
+                    maxconn=20,
                     dsn=_clean_db_url(DATABASE_URL),
                     sslmode="require",
                     connect_timeout=10,
+                    keepalives=1,
+                    keepalives_idle=30,
+                    keepalives_interval=10,
+                    keepalives_count=3,
                 )
     return db_pool
 
@@ -305,11 +333,16 @@ class PooledConn:
                     self.conn = None
                     continue
 
-                previous_autocommit = self.conn.autocommit
-                self.conn.autocommit = True
-                with self.conn.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-                self.conn.autocommit = self._readonly or previous_autocommit
+                _entry = _conn_last_used.get(id(self.conn))
+                last_used = _entry[0] if _entry and _entry[1] is self.conn else 0.0
+                if time.monotonic() - last_used > _CONN_VALIDATE_IDLE_SECONDS:
+                    previous_autocommit = self.conn.autocommit
+                    self.conn.autocommit = True
+                    with self.conn.cursor() as cursor:
+                        cursor.execute("SELECT 1")
+                    self.conn.autocommit = self._readonly or previous_autocommit
+                elif self._readonly:
+                    self.conn.autocommit = True
                 return self.conn
             except pool.PoolError as exc:
                 logger.warning("Database connection pool is exhausted: %s", exc)
@@ -345,6 +378,7 @@ class PooledConn:
                     self.conn.autocommit = False
             elif exc_type is not None or self.conn.get_transaction_status() != TRANSACTION_STATUS_IDLE:
                 self.conn.rollback()
+            _conn_last_used[id(self.conn)] = (time.monotonic(), self.conn)
             self._pool.putconn(self.conn)
         except Exception:
             try:
@@ -770,6 +804,13 @@ def init_db():
                         (_backfill_owner,),
                     )
                 c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)")
+                # Composite indexes for the hot list/count/order paths.
+                c.execute("CREATE INDEX IF NOT EXISTS idx_questions_bank_type ON questions(bank_id, q_type)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_questions_quiz_pos ON collective_quiz_questions(quiz_id, position)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_answers_attempt ON collective_quiz_answers(attempt_id, position)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_responses_job ON publish_job_responses(job_id, question_id)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_polls_poll ON publish_job_polls(poll_id)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_templates_created_by ON message_templates(created_by, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_actor ON publish_jobs(actor_id, id DESC)")
@@ -1034,6 +1075,10 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.") from exc
     if user_id <= 0:
         raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.")
+    with _actor_cache_lock:
+        _cached = _actor_cache.get(user_id)
+    if _cached and time.monotonic() - _cached[0] < _ACTOR_CACHE_TTL_SECONDS:
+        return dict(_cached[1])
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
@@ -1084,7 +1129,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                 conn.commit()
 
             if owner_id == user_id:
-                return {
+                _owner_actor = {
                     "user_id": user_id,
                     "name": display_name,
                     "role": "owner",
@@ -1099,6 +1144,9 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
                     "can_manage_destinations": True,
                     "can_manage_collective_quizzes": True,
                 }
+                with _actor_cache_lock:
+                    _actor_cache[user_id] = (time.monotonic(), dict(_owner_actor))
+                return _owner_actor
 
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks,
@@ -1112,7 +1160,7 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
     if not profile_row:
         raise HTTPException(status_code=403, detail="عذراً، أنت لست مشرفاً في البوت.")
 
-    return {
+    _admin_actor = {
         "user_id": profile_row[0],
         "name": profile_row[1] or display_name,
         "role": "admin",
@@ -1127,6 +1175,9 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
         "can_manage_destinations": bool(profile_row[9]),
         "can_manage_collective_quizzes": bool(profile_row[10]),
     }
+    with _actor_cache_lock:
+        _actor_cache[user_id] = (time.monotonic(), dict(_admin_actor))
+    return _admin_actor
 
 
 def require_perm(actor: Dict[str, Any], perm_key: str, error_msg: str):
@@ -1378,8 +1429,14 @@ def get_base_url(request: Request) -> str:
     return configured_url
 
 
-@app.get("/", response_class=HTMLResponse)
-def serve_home():
+_home_cache: Dict[str, Any] = {}
+_home_cache_lock = threading.Lock()
+
+
+def _load_home_page():
+    """Read index.html once per process (re-read only if mtime/size
+    change), pre-compress it, and derive a strong ETag. Serving the
+    Mini App used to re-read ~350KB from disk on every open."""
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
         os.path.join(here, "public", "index.html"),
@@ -1387,10 +1444,53 @@ def serve_home():
         os.path.join(here, "index.html"),
     ]
     for path in candidates:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                return f.read()
-    return "<h1>التطبيق جاهز. افتح لوحة الإدارة في تيليجرام لإعداد اتصال البوت.</h1>"
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        key = (path, stat.st_mtime_ns, stat.st_size)
+        with _home_cache_lock:
+            if _home_cache.get("key") == key:
+                return _home_cache
+            with open(path, "rb") as f:
+                raw = f.read()
+            entry = {
+                "key": key,
+                "raw": raw,
+                "gzip": _gzip.compress(raw, compresslevel=6),
+                "etag": '"' + hashlib.sha256(raw).hexdigest()[:24] + '"',
+            }
+            _home_cache.clear()
+            _home_cache.update(entry)
+            return entry
+    return None
+
+
+@app.get("/", response_class=HTMLResponse)
+def serve_home(request: Request = None):
+    entry = _load_home_page()
+    if entry is None:
+        return "<h1>التطبيق جاهز. افتح لوحة الإدارة في تيليجرام لإعداد اتصال البوت.</h1>"
+    headers = {
+        "ETag": entry["etag"],
+        # Revalidate every open (304 when unchanged = instant), never
+        # serve a stale Mini App after a deploy.
+        "Cache-Control": "no-cache",
+        "Vary": "Accept-Encoding",
+    }
+    if request is not None:
+        if request.headers.get("if-none-match") == entry["etag"]:
+            return Response(status_code=304, headers=headers)
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            headers["Content-Encoding"] = "gzip"
+            return Response(
+                content=entry["gzip"], media_type="text/html; charset=utf-8",
+                headers=headers,
+            )
+    return Response(
+        content=entry["raw"], media_type="text/html; charset=utf-8",
+        headers=headers,
+    )
 
 
 class QuestionUpdate(BaseModel):
@@ -8349,6 +8449,7 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
             )
         conn.commit()
 
+    _invalidate_actor_cache(req.user_id)
     verb = "حدّث صلاحيات ووسم" if existed else "أضاف المشرف"
     write_audit_log(actor, "manage_admin", f"{verb} «{clean_name}» ({clean_tag}).")
     return {"status": "ok"}
@@ -8386,6 +8487,7 @@ def remove_admin(admin_id: int, x_telegram_init_data: str = Header(default="")):
                 raise HTTPException(status_code=404, detail="المشرف غير موجود.")
         conn.commit()
 
+    _invalidate_actor_cache(admin_id)
     write_audit_log(actor, "remove_admin", f"أزال المشرف «{row[0]}» ({row[1] or 'مشرف'}).")
     return {"status": "ok"}
 
