@@ -314,14 +314,19 @@ def _release_telegram_update(update_id):
 
 def _csv_safe_cell(value) -> str:
     text = "" if value is None else str(value)
-    stripped = text.lstrip(" \t")
+    stripped = text.lstrip(" \t\r\n")
     if text[:1] in ("\t", "\r") or (stripped and stripped[0] in ("=", "+", "-", "@")):
         return "'" + text
     return text
 
 
 def _clean_db_url(url: str) -> str:
-    return url.replace("&channel_binding=require", "").replace("?channel_binding=require", "")
+    if "channel_binding" not in url:
+        return url
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url)
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k != "channel_binding"])
+    return urlunsplit(parts._replace(query=query))
 
 
 def _telegram_webhook_secret(bot_token: str) -> str:
@@ -329,9 +334,11 @@ def _telegram_webhook_secret(bot_token: str) -> str:
 
 
 def _is_valid_telegram_webhook_secret(received_secret: str, bot_token: str) -> bool:
-    return bool(received_secret and bot_token) and hmac.compare_digest(
-        _telegram_webhook_secret(bot_token),
-        received_secret,
+    if not (received_secret and bot_token):
+        return False
+    return hmac.compare_digest(
+        _telegram_webhook_secret(bot_token).encode(),
+        str(received_secret).encode("utf-8", "surrogatepass"),
     )
 
 
@@ -997,7 +1004,7 @@ def normalize_options_list(
     opt4: str = "",
 ) -> List[str]:
     if options and isinstance(options, list):
-        cleaned = [str(x).strip() for x in options if x is not None and str(x).strip() != ""]
+        cleaned = [str(x).strip() for x in options if x is not None and str(x).strip() not in ("", "-")]
     else:
         raw = [opt1, opt2, opt3, opt4]
         cleaned = [str(x).strip() for x in raw if x is not None and str(x).strip() != "" and str(x).strip() != "-"]
@@ -1007,8 +1014,13 @@ def normalize_options_list(
 def unpack_row_options(row_tuple) -> List[str]:
     o1, o2, o3, o4, opts_json = row_tuple
     if opts_json:
-        parsed = opts_json if isinstance(opts_json, list) else json.loads(opts_json)
-        cleaned = [str(x).strip() for x in parsed if str(x).strip() and str(x).strip() != "-"]
+        try:
+            parsed = opts_json if isinstance(opts_json, list) else json.loads(opts_json)
+        except (ValueError, TypeError):
+            parsed = []
+        if not isinstance(parsed, list):
+            parsed = []
+        cleaned = [str(x).strip() for x in parsed if x is not None and str(x).strip() and str(x).strip() != "-"]
         if len(cleaned) >= 2:
             return cleaned[:10]
     fallback = [str(x).strip() for x in (o1, o2, o3, o4) if x is not None and str(x).strip() not in ("", "-")]
@@ -1059,9 +1071,11 @@ def _configured_owner_id() -> Optional[int]:
 
 
 def format_display_name(user_info: dict) -> str:
-    first = (user_info.get("first_name") or "").strip()
-    last = (user_info.get("last_name") or "").strip()
-    username = (user_info.get("username") or "").strip()
+    def _s(v):
+        return v.strip() if isinstance(v, str) else ""
+    first = _s(user_info.get("first_name"))
+    last = _s(user_info.get("last_name"))
+    username = _s(user_info.get("username"))
     full_name = f"{first} {last}".strip()
     if full_name:
         return full_name
@@ -4357,7 +4371,10 @@ async def telegram_webhook(request: Request):
     if not _is_valid_telegram_webhook_secret(provided_secret, BOT_TOKEN):
         raise HTTPException(status_code=403, detail="توقيع طلب تيليجرام غير صالح.")
     base_url = get_base_url(request)
-    data = await request.json()
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body.")
     update_id = data.get("update_id") if isinstance(data, dict) else None
     claim = _claim_telegram_update(update_id) if update_id is not None else "new"
     if claim == "duplicate":
@@ -6537,7 +6554,7 @@ def update_question(q_id: int, req: QuestionUpdate, x_telegram_init_data: str = 
 
 
 @app.post("/api/questions/{q_id}/move")
-@app.post("/api/questions/{q_id}/move")
+@app.post("/questions/{q_id}/move")
 def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     with PooledConn(readonly=True) as conn:
@@ -6576,7 +6593,7 @@ def move_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
 
 
 @app.post("/api/questions/{q_id}/copy")
-@app.post("/api/questions/{q_id}/copy")
+@app.post("/questions/{q_id}/copy")
 def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     with PooledConn(readonly=True) as conn:
@@ -6626,7 +6643,7 @@ def copy_question(q_id: int, req: TransferQuestionReq, x_telegram_init_data: str
 
 
 @app.delete("/api/questions/{q_id}")
-@app.delete("/api/questions/{q_id}")
+@app.delete("/questions/{q_id}")
 def delete_question(q_id: int, x_telegram_init_data: str = Header(default="")):
     actor = verify_actor(x_telegram_init_data)
     require_perm(actor, "can_delete", "لا تملك صلاحية حذف الأسئلة.")
