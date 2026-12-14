@@ -77,7 +77,8 @@ class PooledConnectionTests(unittest.TestCase):
         self.assertEqual(len(pool.closed_connections), 2)
 
     def test_reports_service_unavailable_when_pool_is_exhausted(self):
-        with patch("api.index.get_pool", return_value=_ExhaustedPool()):
+        with patch("api.index.get_pool", return_value=_ExhaustedPool()), \
+                patch("api.index._POOL_WAIT_SECONDS", 0.1):
             with self.assertRaises(HTTPException) as raised:
                 PooledConn().__enter__()
 
