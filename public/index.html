@@ -83,11 +83,15 @@
   --warn: #ffd60a;
   --radius-card: 22px;
   --radius-btn: 16px;
+  /* Apple system typography: real SF Pro / SF Arabic on Apple devices,
+     clean fallbacks elsewhere. No bundled proprietary font files. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Arabic", "Geeza Pro", "Helvetica Neue", "Segoe UI", Roboto, Arial, Tahoma, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Arabic", "Geeza Pro", "Helvetica Neue", "Segoe UI", Roboto, Arial, Tahoma, sans-serif;
 }
 
 * {
   box-sizing: border-box;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -96,6 +100,9 @@ html {
   overscroll-behavior-y: none;
 }
 body {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  line-height: 1.45;
   margin: 0;
   padding: 18px 14px 110px;
   background: var(--bg);
@@ -111,6 +118,13 @@ body {
   contain-intrinsic-size: auto 220px;
 }
 
+h1, h2, h3, h4, strong, b {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: normal; /* Arabic script must not be letter-spaced */
+}
+button, input, select, textarea { font: inherit; font-weight: 600; }
+label { font-weight: 600; }
 .ico { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .ico-sm { width: 16px; height: 16px; }
 .ico-lg { width: 34px; height: 34px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -145,41 +159,81 @@ input[type="checkbox"]:checked::before {
 .switch-row input[type="checkbox"]:checked::before { transform: translateX(20px); background: #fff; width: 27px; height: 27px; }
 
 #authScreen {
-  position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 40%, #15243b 0%, #08090d 42%, #000 78%); z-index: 9999;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  text-align: center; padding: 24px;
-}
-.auth-loader-orbit {
-  position: relative; width: 92px; height: 92px; display: grid; place-items: center; margin-bottom: 22px;
-}
-.auth-loader-orbit::before, .auth-loader-orbit::after {
-  content: ""; position: absolute; inset: 0; border-radius: 50%;
-}
-.auth-loader-orbit::before {
-  border: 1.5px solid rgba(10, 132, 255, .18); border-top-color: #64b5ff;
-  border-right-color: rgba(10, 132, 255, .55); animation: loaderSpin 1.15s linear infinite;
-}
-.auth-loader-orbit::after {
-  inset: 8px; border: 1px solid rgba(48, 209, 88, .16); border-bottom-color: rgba(48, 209, 88, .8);
-  animation: loaderSpin 1.8s linear infinite reverse;
-}
-.auth-ring {
-  width: 58px; height: 58px; border-radius: 50%;
-  background: linear-gradient(145deg, #243b5d, #111923); color: #8bc4ff;
+  position: fixed; inset: 0; z-index: 9999;
+  background: var(--bg);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 0 34px rgba(10, 132, 255, .22), inset 0 1px 0 rgba(255,255,255,.12);
+  padding: max(18px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  transition: opacity .32s ease, visibility .32s;
 }
-#authScreen h2 { letter-spacing: -.02em; }
-#authScreen p { color: #a3a3ad; font-size: .92rem; max-width: 340px; line-height: 1.65; }
-.loading-dots { display: flex; gap: 5px; margin-top: 2px; }
-.loading-dots span { width: 5px; height: 5px; border-radius: 50%; background: #64b5ff; animation: loaderDot .9s ease-in-out infinite; }
-.loading-dots span:nth-child(2) { animation-delay: .14s; }
-.loading-dots span:nth-child(3) { animation-delay: .28s; }
-#authScreen.auth-failed .auth-loader-orbit::before,
-#authScreen.auth-failed .auth-loader-orbit::after,
-#authScreen.auth-failed .loading-dots span { animation-play-state: paused; }
+#authScreen.auth-done { opacity: 0; visibility: hidden; pointer-events: none; }
+.auth-card {
+  width: 100%; max-width: 430px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 18px 16px 16px;
+  text-align: right;
+  animation: progressCardIn .45s cubic-bezier(.2,.8,.2,1);
+}
+.auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.auth-logo {
+  width: 52px; height: 52px; border-radius: 15px; flex-shrink: 0;
+  background: var(--accent-soft); color: var(--accent);
+  border: 1px solid rgba(10,132,255,.22);
+  display: grid; place-items: center;
+}
+#authScreen.auth-failed .auth-logo { background: rgba(255,69,58,.13); color: var(--danger); border-color: rgba(255,69,58,.25); }
+.auth-brand-text { flex: 1; min-width: 0; }
+.auth-eyebrow { display: block; color: var(--hint); font-size: .72rem; font-weight: 700; margin-bottom: 2px; }
+#authTitle { margin: 0; font-size: 1.18rem; font-weight: 800; line-height: 1.35; }
+.auth-status-badge {
+  flex-shrink: 0; padding: 5px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: #8bc4ff;
+  font-size: .68rem; font-weight: 800;
+}
+#authScreen.auth-failed .auth-status-badge { background: rgba(255,69,58,.14); color: #ff9d97; }
+#authScreen.auth-success .auth-status-badge { background: rgba(48,209,88,.15); color: #7ee2a0; }
+.auth-skeleton .skeleton-card { margin-bottom: 0; min-height: 104px; }
+#authScreen.auth-failed .auth-skeleton, #authScreen.auth-success .auth-skeleton { display: none; }
+.auth-steps { display: grid; gap: 8px; margin: 14px 0 4px; }
+.auth-step {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--surface-2); border-radius: 14px; padding: 11px 12px;
+  color: var(--hint); font-size: .86rem; font-weight: 700;
+}
+.auth-step .auth-step-icon {
+  width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center;
+  border: 1.5px solid #48484a; color: transparent; font-size: .72rem;
+}
+.auth-step.is-active { color: var(--text); }
+.auth-step.is-active .auth-step-icon {
+  border-color: rgba(10,132,255,.25); border-top-color: var(--accent);
+  animation: loaderSpin .8s linear infinite;
+}
+.auth-step.is-done { color: var(--text); }
+.auth-step.is-done .auth-step-icon { background: var(--success); border-color: var(--success); color: #fff; animation: none; }
+.auth-step.is-denied { color: #ff9d97; }
+.auth-step.is-denied .auth-step-icon { background: var(--danger); border-color: var(--danger); color: #fff; animation: none; }
+#authMsg { color: var(--hint); font-size: .88rem; font-weight: 500; line-height: 1.65; margin: 12px 2px 0; }
+#authScreen.auth-failed #authMsg { color: #ffb3ae; }
+.auth-progress { height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 14px; }
+.auth-progress-bar {
+  height: 100%; width: 38%; border-radius: 999px; background: var(--accent);
+  animation: authProgress 1.25s ease-in-out infinite;
+}
+#authScreen.auth-failed .auth-progress, #authScreen.auth-success .auth-progress { display: none; }
+#authRetryBtn { display: none; margin-top: 14px; }
+#authScreen.auth-failed #authRetryBtn { display: inline-flex; }
 @keyframes loaderSpin { to { transform: rotate(360deg); } }
-@keyframes loaderDot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
+@keyframes authProgress {
+  0% { transform: translateX(160%); } 55% { transform: translateX(-40%); } 100% { transform: translateX(-280%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #authScreen, .auth-card { transition: none; animation: none; }
+  .auth-progress-bar, .auth-step.is-active .auth-step-icon { animation: none; }
+}
 #appContainer { display: none; width: 100%; max-width: 820px; margin: 0 auto; }
 
 .profile-header {
@@ -254,7 +308,7 @@ input[type="checkbox"]:checked::before {
 .btn {
   background: var(--surface-2); color: var(--accent);
   border: none; border-radius: var(--radius-btn);
-  padding: 12px 16px; font-size: .9rem; font-weight: 600;
+  padding: 12px 16px; font-size: .92rem; font-weight: 700;
   cursor: pointer; width: 100%;
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   transition: opacity .12s, transform .12s;
@@ -327,15 +381,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 }
 .nav-liquid-lens.is-dragging { transition: none; background: rgba(140, 150, 170, 0.42); }
 .nav-item {
-  position: relative; z-index: 2; flex: 1 0 74px; min-width: 0;
+  position: relative; z-index: 2; flex: 1 0 68px; min-width: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  color: #aeaeb2; font-size: .64rem; font-weight: 500; cursor: pointer;
+  color: #aeaeb2; font-size: .63rem; font-weight: 600; cursor: pointer;
   padding: 6px 3px; border-radius: 999px; user-select: none;
   transition: color .18s;
 }
 .nav-item .ico { width: 22px; height: 22px; }
 .nav-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.15; }
-.nav-item.active { color: var(--accent); font-weight: 700; }
+.nav-item.active { color: var(--accent); font-weight: 800; }
 
 .diagnostic-check {
   display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
@@ -551,7 +605,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 @keyframes progressFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progressCardIn { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .auth-loader-orbit::before, .auth-loader-orbit::after, .loading-dots span,
   .pdf-progress-pulse { animation-duration: 3s; }
 }
 
@@ -889,15 +942,34 @@ input:focus, select:focus, textarea:focus {
     </defs>
   </svg>
 
-  <div id="authScreen">
-    <div class="auth-loader-orbit" id="authLoader">
-      <div class="auth-ring" id="authRing">
-        <svg class="ico-lg"><use href="#i-layers"/></svg>
+  <div id="authScreen" role="status" aria-live="polite" aria-busy="true">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="auth-logo" id="authRing"><svg class="ico-lg"><use href="#i-layers"/></svg></div>
+        <div class="auth-brand-text">
+          <span class="auth-eyebrow">لوحة إدارة الاختبارات</span>
+          <h2 id="authTitle">جاري تجهيز لوحة الاختبارات</h2>
+        </div>
+        <span class="auth-status-badge" id="authStatusBadge">التحقق</span>
       </div>
+      <div class="auth-skeleton" aria-hidden="true">
+        <div class="skeleton-card">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="skeleton-pill" style="width:48px;height:48px;border-radius:14px;"></div>
+            <div style="flex:1;"><div class="skeleton-line title"></div><div class="skeleton-line sub"></div></div>
+            <div class="skeleton-pill"></div>
+          </div>
+          <div class="skeleton-actions"><div class="skeleton-btn"></div><div class="skeleton-btn"></div></div>
+        </div>
+      </div>
+      <div class="auth-steps" aria-hidden="true">
+        <div class="auth-step is-active" id="authStepIdentity"><span class="auth-step-icon">✓</span>التحقق من هوية تيليجرام</div>
+        <div class="auth-step" id="authStepAdmin"><span class="auth-step-icon">✓</span>التأكد من صلاحية الإدارة</div>
+      </div>
+      <p id="authMsg">يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.</p>
+      <div class="auth-progress" aria-hidden="true"><div class="auth-progress-bar"></div></div>
+      <button type="button" class="btn" id="authRetryBtn" onclick="retryAuth()">إعادة المحاولة</button>
     </div>
-    <h2 id="authTitle" style="margin:0 0 8px;">جاري تجهيز لوحة الاختبارات</h2>
-    <p id="authMsg">يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.</p>
-    <div class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></div>
   </div>
 
   <div id="appContainer">
@@ -2794,21 +2866,58 @@ input:focus, select:focus, textarea:focus {
       }
     }
 
+    function setAuthStep(id, state) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove("is-active", "is-done", "is-denied");
+      if (state) el.classList.add(state);
+      const icon = el.querySelector(".auth-step-icon");
+      if (icon) icon.textContent = state === "is-denied" ? "✕" : "✓";
+    }
+
+    function retryAuth() {
+      const screen = document.getElementById("authScreen");
+      screen.classList.remove("auth-failed", "auth-success", "auth-done");
+      screen.style.display = "flex";
+      screen.setAttribute("aria-busy", "true");
+      document.getElementById("authStatusBadge").textContent = "التحقق";
+      document.getElementById("authTitle").textContent = "جاري تجهيز لوحة الاختبارات";
+      document.getElementById("authMsg").textContent = "يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.";
+      setAuthStep("authStepIdentity", "is-active");
+      setAuthStep("authStepAdmin", "");
+      initApp();
+    }
+
     async function initApp() {
       try {
         currentActor = await api("/api/me");
       } catch (err) {
-        document.getElementById("authScreen").classList.add("auth-failed");
-        document.getElementById("authRing").style.color = "var(--danger)";
+        const screen = document.getElementById("authScreen");
+        screen.classList.add("auth-failed");
+        screen.setAttribute("aria-busy", "false");
+        document.getElementById("authStatusBadge").textContent = "غير مصرّح";
         document.getElementById("authTitle").textContent = "تعذر التحقق من الهوية";
         document.getElementById("authMsg").textContent = err.message;
+        setAuthStep("authStepIdentity", "is-denied");
+        setAuthStep("authStepAdmin", "is-denied");
         return;
       }
 
       window.__quizbotAuthDone = true;
       renderUserHeader(currentActor);
       applyPermissionsToUI(currentActor);
-      document.getElementById("authScreen").style.display = "none";
+      const authScreenEl = document.getElementById("authScreen");
+      authScreenEl.classList.add("auth-success");
+      authScreenEl.setAttribute("aria-busy", "false");
+      document.getElementById("authStatusBadge").textContent = "تم التحقق";
+      document.getElementById("authTitle").textContent = "أهلاً بك";
+      document.getElementById("authMsg").textContent = "تم التأكد من حسابك وصلاحياتك، جاري فتح لوحة الاختبارات...";
+      setAuthStep("authStepIdentity", "is-done");
+      setAuthStep("authStepAdmin", "is-done");
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reducedMotion) await new Promise(resolve => setTimeout(resolve, 420));
+      authScreenEl.classList.add("auth-done");
+      setTimeout(() => { authScreenEl.style.display = "none"; }, reducedMotion ? 0 : 340);
       document.getElementById("appContainer").style.display = "block";
       document.getElementById("navDockWrap").style.display = "block";
       syncVisibleViewport();
