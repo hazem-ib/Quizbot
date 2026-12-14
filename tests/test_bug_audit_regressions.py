@@ -209,6 +209,19 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn("disableVerticalSwipes", self.html)
         self.assertIn("viewport-fit=cover", self.html)
 
+    def test_nav_dock_tracks_visible_viewport_without_locking_zoom(self):
+        # Regression: zoomed out / sheet not full height, the fixed
+        # bottom dock anchored to the taller layout viewport and was
+        # clipped below the visible edge. It must follow the visible
+        # viewport, and pinch zoom must stay enabled.
+        self.assertNotIn("user-scalable=no", self.html)
+        self.assertNotIn("maximum-scale", self.html)
+        self.assertIn("window.visualViewport", self.html)
+        self.assertIn("--nav-bottom-offset", self.html)
+        self.assertIn("tg.viewportHeight", self.html)
+        # Layout must not be driven by the full/stable height.
+        self.assertNotIn("--tg-viewport-stable-height", self.html)
+
     def test_esc_html_keeps_zero(self):
         self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
 

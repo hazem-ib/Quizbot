@@ -101,7 +101,7 @@ body {
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
-  min-height: var(--tg-viewport-stable-height, 100dvh);
+  min-height: var(--app-visible-height, 100dvh);
   overscroll-behavior-y: none;
 }
 /* Cards outside the viewport skip layout/paint until scrolled near,
@@ -295,9 +295,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
 .nav-dock-wrap {
   position: fixed;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  /* --nav-bottom-offset is set from JS to the distance between the
+     layout viewport bottom and the *visible* viewport bottom, so the
+     dock stays on screen when zoomed out / the sheet is not full
+     height (fixed positioning alone anchors to the taller layout
+     viewport and the dock gets clipped below the visible edge). */
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--tg-content-safe-area-inset-bottom, 0px) + var(--nav-bottom-offset, 0px));
   left: 12px; right: 12px; max-width: 820px; margin: 0 auto; z-index: 100;
   transform: translateZ(0);
+  will-change: bottom, left, width;
 }
 .nav-bar {
   position: relative; display: flex; align-items: center; padding: 5px;
@@ -1878,26 +1884,82 @@ input:focus, select:focus, textarea:focus {
 
   <script>
     const tg = window.Telegram ? window.Telegram.WebApp : null;
+    // Keep the bottom nav dock inside the *visible* viewport at any
+    // zoom level / sheet height, without locking pinch zoom.
+    // position:fixed anchors to the layout viewport, which on iOS /
+    // Telegram can be taller than what is actually visible (zoomed
+    // out, or the sheet not expanded to full height): the dock then
+    // sits below the visible edge and only a sliver shows. So measure
+    // the visible bottom from visualViewport + Telegram's current
+    // viewportHeight (not the stable/full height) and lift the dock
+    // by the difference.
+    let viewportSyncQueued = false;
+    const syncVisibleViewport = () => {
+      if (viewportSyncQueued) return;
+      viewportSyncQueued = true;
+      requestAnimationFrame(() => {
+        viewportSyncQueued = false;
+        try {
+          const layoutHeight = window.innerHeight || 0;
+          const layoutWidth = window.innerWidth || 0;
+          let visibleBottom = layoutHeight;
+          let visibleLeft = 0;
+          let visibleWidth = layoutWidth;
+          const vv = window.visualViewport;
+          if (vv) {
+            visibleBottom = Math.min(visibleBottom, vv.offsetTop + vv.height);
+            visibleLeft = vv.offsetLeft || 0;
+            visibleWidth = Math.min(visibleWidth, vv.width || layoutWidth);
+          }
+          if (tg && tg.viewportHeight) {
+            // Current visible height; viewportStableHeight is the
+            // full-height value and must not drive layout, or a
+            // shrunk/zoomed-out sheet pushes the dock off screen.
+            visibleBottom = Math.min(visibleBottom, tg.viewportHeight);
+          }
+          const rootStyle = document.documentElement.style;
+          const bottomOffset = Math.max(0, layoutHeight - visibleBottom);
+          rootStyle.setProperty("--nav-bottom-offset", `${bottomOffset}px`);
+          if (visibleBottom > 0) {
+            rootStyle.setProperty("--app-visible-height", `${visibleBottom}px`);
+          }
+          const dock = document.getElementById("navDockWrap");
+          if (dock) {
+            const margin = layoutWidth <= 420 ? 9 : 12;
+            const dockWidth = Math.min(820, Math.max(0, visibleWidth - margin * 2));
+            if (visibleLeft > 0 || dockWidth < Math.min(820, layoutWidth - margin * 2)) {
+              dock.style.left = `${visibleLeft + margin}px`;
+              dock.style.right = "auto";
+              dock.style.width = `${dockWidth}px`;
+              dock.style.margin = "0";
+            } else {
+              dock.style.left = "";
+              dock.style.right = "";
+              dock.style.width = "";
+              dock.style.margin = "";
+            }
+          }
+        } catch (_) {}
+      });
+    };
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", syncVisibleViewport);
+      window.visualViewport.addEventListener("scroll", syncVisibleViewport);
+    }
+    window.addEventListener("resize", syncVisibleViewport);
+    window.addEventListener("orientationchange", syncVisibleViewport);
     if (tg) {
       tg.ready();
       tg.expand();
       // Prevent Telegram's sheet drag from collapsing/hiding the app
       // (and the bottom nav) when the user drags the screen up.
+      // This does not affect pinch zoom, which stays fully enabled.
       try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (_) {}
-      const syncViewportHeight = () => {
-        try {
-          if (tg.viewportStableHeight) {
-            document.documentElement.style.setProperty(
-              "--tg-viewport-stable-height", `${tg.viewportStableHeight}px`);
-          }
-          if (tg.isExpanded === false) tg.expand();
-        } catch (_) {}
-      };
-      syncViewportHeight();
-      try { if (tg.onEvent) tg.onEvent("viewportChanged", syncViewportHeight); } catch (_) {}
+      try { if (tg.onEvent) tg.onEvent("viewportChanged", syncVisibleViewport); } catch (_) {}
       if (tg.setHeaderColor) tg.setHeaderColor('#000000');
       if (tg.setBackgroundColor) tg.setBackgroundColor('#000000');
     }
+    syncVisibleViewport();
 
     const initData = tg && tg.initData ? tg.initData : "";
     const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
@@ -2676,6 +2738,7 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("authScreen").style.display = "none";
       document.getElementById("appContainer").style.display = "block";
       document.getElementById("navDockWrap").style.display = "block";
+      syncVisibleViewport();
       updateNavLayoutSpace();
       requestAnimationFrame(() => updateNavLens(document.querySelector(".nav-item.active"), false));
       await loadInitialData();
@@ -2701,8 +2764,11 @@ input:focus, select:focus, textarea:focus {
       const dock = document.getElementById("navDockWrap");
       if (!dock || dock.style.display === "none") return;
       const bounds = dock.getBoundingClientRect();
-      const bottomGap = window.innerHeight - bounds.bottom;
-      document.body.style.paddingBottom = `${Math.ceil(bounds.height + bottomGap + 24)}px`;
+      // Fixed clearance only: the dock's distance from the layout
+      // viewport bottom grows when zoomed out (it is lifted into the
+      // visible area), and counting that gap here would add a huge
+      // empty area below the content.
+      document.body.style.paddingBottom = `${Math.ceil(bounds.height + 36)}px`;
     }
 
     function getVisibleNavItems() {
