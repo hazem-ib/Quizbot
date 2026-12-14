@@ -16,6 +16,8 @@ from pydantic import ValidationError
 
 from api.index import (
     BatchPublishReq,
+    app,
+    list_templates,
     _csv_safe_cell,
     _parse_owner_id_value,
     remove_admin,
@@ -187,12 +189,25 @@ class FrontendStaticRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
 
-    def test_sound_effects_toggle_and_persistence(self):
-        self.assertIn('id="soundToggleBtn"', self.html)
-        self.assertIn("quizbot_sound_enabled", self.html)
+    def test_sound_effects_always_on_without_toggle(self):
+        # Owner request: no toggle button, sounds always on, and any
+        # previously stored muted preference is cleared.
+        self.assertNotIn("soundToggleBtn", self.html)
+        self.assertNotIn("toggleSoundEffects", self.html)
         self.assertIn("AudioContext", self.html)
-        # Exactly one toggle element (no duplicate IDs).
-        self.assertEqual(self.html.count('id="soundToggleBtn"'), 1)
+        self.assertIn('localStorage.removeItem("quizbot_sound_enabled")', self.html)
+
+    def test_question_list_appends_without_spacer_void(self):
+        # Regression: the old sliding window used a huge bottom spacer,
+        # leaving a black void and only the first 36 questions reachable.
+        self.assertIn("IntersectionObserver", self.html)
+        self.assertIn("appendNextChunk", self.html)
+        self.assertNotIn("SW_MAX_ITEMS", self.html)
+        self.assertNotIn("slideDown", self.html)
+
+    def test_telegram_vertical_swipes_disabled(self):
+        self.assertIn("disableVerticalSwipes", self.html)
+        self.assertIn("viewport-fit=cover", self.html)
 
     def test_esc_html_keeps_zero(self):
         self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
@@ -200,6 +215,20 @@ class FrontendStaticRegressionTests(unittest.TestCase):
     def test_error_handler_is_not_unconditionally_full_screen(self):
         self.assertIn("__quizbotAuthDone", self.html)
         self.assertIn("runtimeErrorBanner", self.html)
+
+
+class TemplatesRouteRegressionTests(unittest.TestCase):
+    def test_templates_route_is_list_templates_without_required_query(self):
+        # Regression: route decorators were once placed on the
+        # _can_modify_template helper, so FastAPI demanded a
+        # ?created_by= query parameter and the Mini App failed to load.
+        routes = [r for r in app.routes if getattr(r, "path", "") in ("/api/templates", "/templates")
+                  and "GET" in (getattr(r, "methods", None) or set())]
+        self.assertEqual(len(routes), 2)
+        for route in routes:
+            self.assertIs(route.endpoint, list_templates)
+            required_query = [p.name for p in route.dependant.query_params if p.required]
+            self.assertEqual(required_query, [])
 
 
 if __name__ == "__main__":
