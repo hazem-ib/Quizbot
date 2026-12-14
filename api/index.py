@@ -88,6 +88,7 @@ _active_publish_jobs = set()
 _active_pdf_jobs = set()
 _active_jobs_lock = threading.Lock()
 _background_job_tasks = set()
+_background_update_tasks = set()
 _processed_update_ids: Dict[int, float] = {}
 _inflight_update_ids: Dict[int, float] = {}
 _processed_update_lock = threading.Lock()
@@ -108,15 +109,29 @@ _TERMINAL_PUBLISH_STATUSES = (
 )
 
 
-@asynccontextmanager
-async def _lifespan(_app):
-    global _collective_quiz_timeout_worker_task
+async def _startup_background():
+    """DB init / cleanup / job recovery, off the serving path.
+
+    Lifespan startup used to await all of this before uvicorn accepted
+    a single request: after every deploy/restart the Mini App sat on
+    the auth spinner and Telegram webhook deliveries queued (and
+    retried with backoff, so /start replies arrived minutes late)
+    while ~126 sequential DDL round-trips ran against the remote DB.
+    Serve immediately; schema already exists in production, and the
+    schema-version fast path makes this a single query anyway.
+    """
     try:
         await run_in_threadpool(init_db)
         await run_in_threadpool(cleanup_old_logs)
         await _recover_orphaned_jobs()
     except Exception:
         logger.exception("Application startup initialization failed")
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    global _collective_quiz_timeout_worker_task
+    asyncio.create_task(_startup_background())
     if BOT_TOKEN and (
         _collective_quiz_timeout_worker_task is None
         or _collective_quiz_timeout_worker_task.done()
@@ -313,6 +328,14 @@ def get_pool() -> pool.ThreadedConnectionPool:
                     dsn=_clean_db_url(DATABASE_URL),
                     sslmode="require",
                     connect_timeout=10,
+                    # No query may hang forever: a lock wait or stuck
+                    # statement previously occupied threadpool threads
+                    # indefinitely until auth//start queued behind them.
+                    options=(
+                        "-c statement_timeout=60000 "
+                        "-c lock_timeout=10000 "
+                        "-c idle_in_transaction_session_timeout=60000"
+                    ),
                     keepalives=1,
                     keepalives_idle=30,
                     keepalives_interval=10,
@@ -399,12 +422,39 @@ class PooledConn:
                 pass
 
 
-def init_db():
+# Bump whenever init_db's DDL changes. When the stored version matches,
+# startup skips all ~126 DDL statements (each a round-trip to the
+# remote DB, in one transaction holding locks) and does one SELECT.
+_SCHEMA_VERSION = "2026-12-14.1"
+
+
+def _schema_is_current() -> bool:
+    try:
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute("SELECT value FROM config WHERE key = 'schema_version'")
+                row = c.fetchone()
+        return bool(row and row[0] == _SCHEMA_VERSION)
+    except Exception:
+        # Fresh DB (no config table yet) or transient failure: run the
+        # full idempotent DDL below.
+        return False
+
+
+def init_db(blocking: bool = True):
     global _db_initialized
     if _db_initialized:
         return
-    with _db_init_lock:
+    if not _db_init_lock.acquire(blocking=blocking):
+        # Another thread is initializing (e.g. startup background task).
+        # Hot paths (auth, /start) must not queue behind DDL: the schema
+        # already exists in production, so proceed immediately.
+        return
+    try:
         if _db_initialized:
+            return
+        if _schema_is_current():
+            _db_initialized = True
             return
         with PooledConn() as conn:
             with conn.cursor() as c:
@@ -839,8 +889,15 @@ def init_db():
                        ON collective_quiz_attempts(current_question_expires_at)
                        WHERE current_question_expires_at IS NOT NULL"""
                 )
+                c.execute(
+                    """INSERT INTO config (key, value) VALUES ('schema_version', %s)
+                       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+                    (_SCHEMA_VERSION,),
+                )
             conn.commit()
         _db_initialized = True
+    finally:
+        _db_init_lock.release()
 
 
 def cleanup_old_logs(force: bool = False):
@@ -1065,7 +1122,8 @@ def _validate_telegram_init_data(
 def verify_actor(init_data: str) -> Dict[str, Any]:
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="متغير BOT_TOKEN غير مضاف في إعدادات البيئة.")
-    init_db()
+    # Never queue auth behind startup DDL.
+    init_db(blocking=False)
     try:
         parsed = _validate_telegram_init_data(init_data, BOT_TOKEN)
     except ValueError as exc:
@@ -3296,12 +3354,11 @@ async def _collective_quiz_timeout_worker():
         try:
             expired = await run_in_threadpool(_get_expired_collective_quiz_questions)
             if expired:
-                bot_app = build_bot_app()
-                async with bot_app:
-                    await _process_expired_collective_quiz_questions(
-                        bot_app.bot,
-                        expired,
-                    )
+                bot_app = await _get_shared_bot_app()
+                await _process_expired_collective_quiz_questions(
+                    bot_app.bot,
+                    expired,
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -3389,7 +3446,7 @@ def build_bot_app(webapp_url: str = ""):
         # instead of raising into PTB, which logs and swallows handler
         # exceptions, leaving the user with silence.
         try:
-            await run_in_threadpool(init_db)
+            await run_in_threadpool(lambda: init_db(blocking=False))
         except Exception:
             logger.exception("init_db failed during /start; continuing with fallback")
         start_payload = context.args[0] if context.args else ""
@@ -3441,16 +3498,23 @@ def build_bot_app(webapp_url: str = ""):
             "username": getattr(user, "username", ""),
         })
 
-        try:
-            profile = await run_in_threadpool(get_actor_profile, user.id, display_name)
-        except Exception:
-            logger.exception("get_actor_profile failed during /start")
+        # Profile + catalog are independent: fetch in parallel instead
+        # of paying two sequential remote-DB round-trips before replying.
+        _profile_res, _catalog_res = await asyncio.gather(
+            run_in_threadpool(get_actor_profile, user.id, display_name),
+            run_in_threadpool(_collective_start_catalog),
+            return_exceptions=True,
+        )
+        if isinstance(_profile_res, Exception):
+            logger.exception("get_actor_profile failed during /start", exc_info=_profile_res)
             profile = None
-        try:
-            catalog = await run_in_threadpool(_collective_start_catalog)
-        except Exception:
-            logger.exception("start catalog failed during /start")
+        else:
+            profile = _profile_res
+        if isinstance(_catalog_res, Exception):
+            logger.exception("start catalog failed during /start", exc_info=_catalog_res)
             catalog = {"enabled": False, "quizzes": []}
+        else:
+            catalog = _catalog_res
         quiz_buttons = [
             [
                 InlineKeyboardButton(
@@ -4215,17 +4279,27 @@ async def telegram_webhook(request: Request):
         # First attempt still running (or died mid-flight): ask
         # Telegram to retry instead of acking and losing the update.
         raise HTTPException(status_code=503, detail="Update is being processed; retry.")
-    try:
-        bot_app = await _get_shared_bot_app(base_url)
-        update = Update.de_json(data, bot_app.bot)
-        await bot_app.process_update(update)
-    except Exception:
-        # Allow Telegram's retry to reprocess a genuinely failed update.
+    # Ack Telegram immediately and process in the background. Holding
+    # the webhook open while a handler waits on a slow DB made Telegram
+    # time out and retry with backoff, so replies arrived minutes late
+    # and duplicates piled up. The dedupe claim is held until handling
+    # finishes; the global error handler replies to the user on failure.
+    async def _process():
+        try:
+            bot_app = await _get_shared_bot_app(base_url)
+            update = Update.de_json(data, bot_app.bot)
+            await bot_app.process_update(update)
+        except Exception:
+            logger.exception("Webhook update %s failed", update_id)
+            if update_id is not None:
+                _release_telegram_update(update_id)
+            return
         if update_id is not None:
-            _release_telegram_update(update_id)
-        raise
-    if update_id is not None:
-        _complete_telegram_update(update_id)
+            _complete_telegram_update(update_id)
+
+    task = asyncio.create_task(_process())
+    _background_update_tasks.add(task)
+    task.add_done_callback(_background_update_tasks.discard)
     return {"ok": True}
 
 
