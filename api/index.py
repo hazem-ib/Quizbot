@@ -93,6 +93,13 @@ _inflight_update_ids: Dict[int, float] = {}
 _processed_update_lock = threading.Lock()
 _UPDATE_DEDUPE_TTL_SECONDS = 60 * 60
 _UPDATE_DEDUPE_MAX = 10000
+_dedupe_last_prune = 0.0
+# One shared, initialized bot Application for webhook updates. Building
+# a fresh PTB Application per update paid a get_me HTTPS round-trip +
+# new httpx pool before every /start, callback and poll answer.
+_shared_bot_app = None
+_shared_bot_app_lock = None  # asyncio.Lock, created lazily in-loop
+_bot_username_cache = ""
 _CSV_MAX_BYTES = 10 * 1024 * 1024
 _CSV_MAX_ROWS = 5000
 _PDF_MAX_BYTES = 25 * 1024 * 1024
@@ -227,13 +234,18 @@ def _claim_telegram_update(update_id) -> str:
         uid = int(update_id)
     except (TypeError, ValueError):
         return "new"
+    global _dedupe_last_prune
     now = time.monotonic()
     with _processed_update_lock:
-        for store in (_processed_update_ids, _inflight_update_ids):
-            expired = [k for k, ts in store.items()
-                       if now - ts > _UPDATE_DEDUPE_TTL_SECONDS]
-            for k in expired:
-                store.pop(k, None)
+        # Pruning scanned both dicts (up to 10k entries) on every
+        # webhook; once a minute is plenty for a 1h TTL.
+        if now - _dedupe_last_prune > 60:
+            _dedupe_last_prune = now
+            for store in (_processed_update_ids, _inflight_update_ids):
+                expired = [k for k, ts in store.items()
+                           if now - ts > _UPDATE_DEDUPE_TTL_SECONDS]
+                for k in expired:
+                    store.pop(k, None)
         if uid in _processed_update_ids:
             return "duplicate"
         if uid in _inflight_update_ids:
@@ -811,6 +823,7 @@ def init_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_responses_job ON publish_job_responses(job_id, question_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_polls_poll ON publish_job_polls(poll_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_templates_created_by ON message_templates(created_by, id DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_collective_attempts_user_status ON collective_quiz_attempts(telegram_user_id, status, started_at DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_actor ON publish_jobs(actor_id, id DESC)")
@@ -4171,6 +4184,21 @@ async def setup_webhook(
     }
 
 
+
+async def _get_shared_bot_app(webapp_url: str = ""):
+    global _shared_bot_app, _shared_bot_app_lock
+    if _shared_bot_app is not None:
+        return _shared_bot_app
+    if _shared_bot_app_lock is None:
+        _shared_bot_app_lock = asyncio.Lock()
+    async with _shared_bot_app_lock:
+        if _shared_bot_app is None:
+            app = build_bot_app(webapp_url)
+            await app.initialize()
+            _shared_bot_app = app
+    return _shared_bot_app
+
+
 @app.post("/api/webhook")
 @app.post("/webhook")
 async def telegram_webhook(request: Request):
@@ -4188,10 +4216,9 @@ async def telegram_webhook(request: Request):
         # Telegram to retry instead of acking and losing the update.
         raise HTTPException(status_code=503, detail="Update is being processed; retry.")
     try:
-        bot_app = build_bot_app(base_url)
-        async with bot_app:
-            update = Update.de_json(data, bot_app.bot)
-            await bot_app.process_update(update)
+        bot_app = await _get_shared_bot_app(base_url)
+        update = Update.de_json(data, bot_app.bot)
+        await bot_app.process_update(update)
     except Exception:
         # Allow Telegram's retry to reprocess a genuinely failed update.
         if update_id is not None:
@@ -5499,7 +5526,9 @@ def get_questions(bank_id: int, x_telegram_init_data: str = Header(default="")):
             "correct_idx": c_idx,
             "explanation": r[8] or "",
         })
-    return result
+    # Direct JSONResponse skips FastAPI's jsonable_encoder walk over
+    # thousands of question dicts.
+    return JSONResponse(content=result)
 
 
 @app.put("/api/banks/{bank_id}/questions/order")
@@ -5531,10 +5560,11 @@ def update_question_order(
                     status_code=400,
                     detail="تغيّرت عناصر البنك. حدّث القائمة ثم أعد حفظ الترتيب.",
                 )
-            for position, question_id in enumerate(req.question_ids, start=1):
+            if req.question_ids:
                 c.execute(
-                    "UPDATE questions SET position = %s WHERE id = %s AND bank_id = %s",
-                    (position, question_id, bank_id),
+                    """UPDATE questions SET position = array_position(%s::bigint[], id)
+                       WHERE bank_id = %s AND id = ANY(%s::bigint[])""",
+                    (req.question_ids, bank_id, req.question_ids),
                 )
         conn.commit()
 
@@ -5683,12 +5713,15 @@ def _insert_collective_quiz_questions(cursor, quiz_id: int, snapshots: List[Dict
 
 
 async def _telegram_bot_username() -> str:
-    bot_app = build_bot_app()
-    async with bot_app:
-        bot_info = await bot_app.bot.get_me()
+    global _bot_username_cache
+    if _bot_username_cache:
+        return _bot_username_cache
+    bot_app = await _get_shared_bot_app()
+    bot_info = await bot_app.bot.get_me()
     if not bot_info.username:
         raise HTTPException(status_code=503, detail="تعذر الحصول على اسم مستخدم البوت لإنشاء رابط المشاركة.")
-    return bot_info.username
+    _bot_username_cache = bot_info.username
+    return _bot_username_cache
 
 
 @app.get("/api/collective_quizzes")
@@ -8501,20 +8534,19 @@ def get_logs(x_telegram_init_data: str = Header(default="")):
         with conn.cursor() as c:
             if actor["role"] == "owner" or actor["can_manage_admins"]:
                 c.execute("""
-                    SELECT id, actor_name, actor_role, actor_tag, action_type, description, payload, undone, created_at
+                    SELECT id, actor_name, actor_role, actor_tag, action_type, description, payload->>'undo_kind', undone, created_at
                     FROM audit_logs ORDER BY id DESC LIMIT 120
                 """)
             else:
                 c.execute("""
-                    SELECT id, actor_name, actor_role, actor_tag, action_type, description, payload, undone, created_at
+                    SELECT id, actor_name, actor_role, actor_tag, action_type, description, payload->>'undo_kind', undone, created_at
                     FROM audit_logs WHERE actor_id = %s ORDER BY id DESC LIMIT 80
                 """, (actor["user_id"],))
             rows = c.fetchall()
 
     items = []
     for r in rows:
-        pl = r[6] if isinstance(r[6], dict) else (json.loads(r[6]) if r[6] else None)
-        can_undo = bool(pl and pl.get("undo_kind") == "restore_bank" and not r[7])
+        can_undo = bool(r[6] == "restore_bank" and not r[7])
         items.append({
             "id": r[0],
             "actor_name": r[1],
