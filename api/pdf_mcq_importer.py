@@ -11,6 +11,11 @@ Q_START_RE = re.compile(
 OPT_START_RE = re.compile(
     r"^([A-Da-dأ-د])\s*[.)\-:]\s*(.+)"
 )
+# Options beyond D cannot be stored in the 4-option import row; they must
+# be flagged for review instead of merging into option D as continuation.
+EXTRA_OPT_START_RE = re.compile(
+    r"^([E-Je-jه-ي])\s*[.)\-:]\s*(.+)"
+)
 EXPL_START_RE = re.compile(
     r"^(?:Explanation|Rationale|Note|Answer|شرح|توضيح|ملاحظة)\s*[:\-]\s*(.+)",
     re.IGNORECASE,
@@ -68,6 +73,8 @@ def _letter_to_idx(label: str) -> Optional[int]:
         "B": 1, "ب": 1,
         "C": 2, "ج": 2,
         "D": 3, "د": 3,
+        "1": 0, "2": 1, "3": 2, "4": 3,
+        "١": 0, "٢": 1, "٣": 2, "٤": 3,
     }
     return mapping.get(ch)
 
@@ -338,6 +345,12 @@ def _finalize_block(
         needs_review = True
         reasons.append(f"الخيارات المكتملة {present_count} من 4")
 
+    if blk.get("extra_options"):
+        needs_review = True
+        reasons.append(
+            "يوجد خيار إضافي بعد الخيار الرابع لم يُستورد: "
+            + "؛ ".join(blk["extra_options"]))
+
     contrast_idx, contrast_sig, contrast_notes = _apply_relative_contrast_check(option_signals)
     reasons.extend(contrast_notes)
 
@@ -483,6 +496,10 @@ def parse_mcq_to_csv_rows(lines: List[Dict[str, Any]]) -> Dict[str, Any]:
                         prev[1] or mk,
                         max(float(prev[2]), sig),
                     )
+        elif EXTRA_OPT_START_RE.match(txt) and current is not None:
+            extra_m = EXTRA_OPT_START_RE.match(txt)
+            current.setdefault("extra_options", []).append(
+                f"{extra_m.group(1)}. {extra_m.group(2).strip()}")
         elif expl_m and current is not None:
             part = expl_m.group(1).strip()
             current["explanation"] = f"{current['explanation']} {part}".strip()
