@@ -235,6 +235,26 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertNotIn("جارٍ تحميل أسئلة البنك...", self.html)
         self.assertGreaterEqual(self.html.count("showSkeletonIfEmpty(list"), 5)
 
+    def test_apple_font_stack_and_bold_typography(self):
+        self.assertIn('--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Arabic"', self.html)
+        self.assertIn('--font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Arabic"', self.html)
+        self.assertIn("font-family: var(--font-sans);", self.html)
+        self.assertIn("button, input, select, textarea { font: inherit; font-weight: 600; }", self.html)
+        # Zoom stays enabled.
+        self.assertNotIn("user-scalable=no", self.html)
+        self.assertNotIn("maximum-scale", self.html)
+
+    def test_auth_loading_screen_matches_theme(self):
+        self.assertIn('class="auth-card"', self.html)
+        self.assertIn('id="authStepIdentity"', self.html)
+        self.assertIn('id="authStepAdmin"', self.html)
+        self.assertIn('id="authRetryBtn"', self.html)
+        self.assertIn("function retryAuth()", self.html)
+        self.assertIn("auth-success", self.html)
+        # Old off-theme blue gradient/orbit loader is gone.
+        self.assertNotIn("auth-loader-orbit", self.html)
+        self.assertNotIn("#15243b", self.html)
+
     def test_esc_html_keeps_zero(self):
         self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
 
