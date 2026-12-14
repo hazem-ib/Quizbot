@@ -3522,7 +3522,7 @@ html.android body { background-attachment: scroll; }
         // cold-starting after a deploy: short timeout + auto-retry on
         // timeout/network/5xx (never on 403 denied).
         let lastAuthError;
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 8; attempt++) {
           try {
             currentActor = await api("/api/me", { timeoutMs: 12000, fresh: true });
             lastAuthError = null;
@@ -3530,10 +3530,10 @@ html.android body { background-attachment: scroll; }
           } catch (err) {
             lastAuthError = err;
             if (err.status && err.status < 500) throw err;
-            if (attempt < 3) {
+            if (attempt < 7) {
               const msg = document.getElementById("authMsg");
               if (msg) msg.textContent = "الخادم يستيقظ الآن، جاري إعادة المحاولة تلقائياً...";
-              await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+              await new Promise(resolve => setTimeout(resolve, Math.min(1000 * (attempt + 1), 5000)));
             }
           }
         }

@@ -120,12 +120,30 @@ async def _startup_background():
     Serve immediately; schema already exists in production, and the
     schema-version fast path makes this a single query anyway.
     """
+    # Init must not latch on failure: retry with backoff until it
+    # succeeds (e.g. DB still waking after a deploy). Serving and
+    # auth proceed meanwhile; they never hard-fail on init state.
+    attempt = 0
+    while True:
+        try:
+            await run_in_threadpool(init_db)
+            break
+        except Exception:
+            attempt += 1
+            delay = min(2 ** attempt, 30)
+            logger.exception(
+                "Startup DB init failed (attempt %s); retrying in %ss",
+                attempt, delay,
+            )
+            await asyncio.sleep(delay)
     try:
-        await run_in_threadpool(init_db)
         await run_in_threadpool(cleanup_old_logs)
+    except Exception:
+        logger.exception("Startup cleanup failed")
+    try:
         await _recover_orphaned_jobs()
     except Exception:
-        logger.exception("Application startup initialization failed")
+        logger.exception("Startup job recovery failed")
 
 
 @asynccontextmanager
@@ -197,6 +215,8 @@ _pool_lock = threading.Lock()
 # of adding a DB round-trip to every single query block.
 _conn_last_used: Dict[int, Tuple[float, Any]] = {}  # id -> (time, conn ref)
 _CONN_VALIDATE_IDLE_SECONDS = 60.0
+_conn_timeouts_applied: Dict[int, Any] = {}
+_POOL_WAIT_SECONDS = 5.0
 _db_init_lock = threading.Lock()
 CLEANUP_INTERVAL_SECONDS = 6 * 60 * 60
 # Short-TTL actor cache: verify_actor runs on every API request and used
@@ -322,20 +342,22 @@ def get_pool() -> pool.ThreadedConnectionPool:
     if db_pool is None:
         with _pool_lock:
             if db_pool is None:
+                # NOTE: never pass libpq options="-c ..." here. The
+                # production DATABASE_URL goes through a connection
+                # pooler (Neon/PgBouncer), which rejects unknown
+                # startup parameters with FATAL "unsupported startup
+                # parameter: options" — every connection then fails
+                # and auth reports the DB as unavailable (the
+                # 2026-12-14 lockout). Timeouts are applied per
+                # connection with SET in PooledConn instead, where a
+                # failure is non-fatal. Pool stays small: free-tier
+                # Postgres connection limits are low.
                 db_pool = pool.ThreadedConnectionPool(
-                    minconn=2,
-                    maxconn=20,
+                    minconn=1,
+                    maxconn=8,
                     dsn=_clean_db_url(DATABASE_URL),
                     sslmode="require",
                     connect_timeout=10,
-                    # No query may hang forever: a lock wait or stuck
-                    # statement previously occupied threadpool threads
-                    # indefinitely until auth//start queued behind them.
-                    options=(
-                        "-c statement_timeout=60000 "
-                        "-c lock_timeout=10000 "
-                        "-c idle_in_transaction_session_timeout=60000"
-                    ),
                     keepalives=1,
                     keepalives_idle=30,
                     keepalives_interval=10,
@@ -362,7 +384,17 @@ class PooledConn:
 
         for attempt in range(2):
             try:
-                self.conn = self._pool.getconn()
+                # Bounded wait for a free connection instead of
+                # failing instantly when the small pool is busy.
+                _deadline = time.monotonic() + _POOL_WAIT_SECONDS
+                while True:
+                    try:
+                        self.conn = self._pool.getconn()
+                        break
+                    except pool.PoolError:
+                        if time.monotonic() >= _deadline:
+                            raise
+                        time.sleep(0.05)
                 if self.conn.closed:
                     self._pool.putconn(self.conn, close=True)
                     self.conn = None
@@ -378,6 +410,31 @@ class PooledConn:
                     self.conn.autocommit = self._readonly or previous_autocommit
                 elif self._readonly:
                     self.conn.autocommit = True
+                # Apply query timeouts once per connection via SET
+                # (never via startup options: the pooler rejects
+                # those). Non-fatal if the pooler refuses SET.
+                _applied = _conn_timeouts_applied.get(id(self.conn))
+                if _applied is not self.conn:
+                    _conn_timeouts_applied[id(self.conn)] = self.conn
+                    try:
+                        _prev_autocommit = self.conn.autocommit
+                        self.conn.autocommit = True
+                        with self.conn.cursor() as cursor:
+                            cursor.execute(
+                                "SET statement_timeout = 60000; "
+                                "SET lock_timeout = 10000; "
+                                "SET idle_in_transaction_session_timeout = 60000"
+                            )
+                        self.conn.autocommit = _prev_autocommit
+                    except Exception:
+                        logger.warning(
+                            "Could not apply DB session timeouts; continuing",
+                            exc_info=True,
+                        )
+                        try:
+                            self.conn.rollback()
+                        except Exception:
+                            pass
                 return self.conn
             except pool.PoolError as exc:
                 logger.warning("Database connection pool is exhausted: %s", exc)
@@ -439,6 +496,20 @@ def _schema_is_current() -> bool:
         # Fresh DB (no config table yet) or transient failure: run the
         # full idempotent DDL below.
         return False
+
+
+def _wait_for_db_init(timeout: float = 3.0):
+    """Hot paths: wait briefly if startup init is in progress, then
+    proceed regardless. Never run DDL inline and never hard-fail
+    because init is pending/failed — the schema exists in
+    production, background init retries until success, and a real
+    DB failure surfaces as a retryable 503 from the query itself."""
+    if _db_initialized:
+        return
+    if _db_init_lock.acquire(timeout=timeout):
+        # No init running (not started yet, or failed and awaiting
+        # background retry): proceed; do not run DDL on this path.
+        _db_init_lock.release()
 
 
 def init_db(blocking: bool = True):
@@ -1122,8 +1193,8 @@ def _validate_telegram_init_data(
 def verify_actor(init_data: str) -> Dict[str, Any]:
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="متغير BOT_TOKEN غير مضاف في إعدادات البيئة.")
-    # Never queue auth behind startup DDL.
-    init_db(blocking=False)
+    # Never queue auth behind startup DDL; bounded wait only.
+    _wait_for_db_init()
     try:
         parsed = _validate_telegram_init_data(init_data, BOT_TOKEN)
     except ValueError as exc:
@@ -3446,7 +3517,7 @@ def build_bot_app(webapp_url: str = ""):
         # instead of raising into PTB, which logs and swallows handler
         # exceptions, leaving the user with silence.
         try:
-            await run_in_threadpool(lambda: init_db(blocking=False))
+            await run_in_threadpool(_wait_for_db_init)
         except Exception:
             logger.exception("init_db failed during /start; continuing with fallback")
         start_payload = context.args[0] if context.args else ""
@@ -3510,9 +3581,21 @@ def build_bot_app(webapp_url: str = ""):
             profile = None
         else:
             profile = _profile_res
+        catalog_error = False
         if isinstance(_catalog_res, Exception):
-            logger.exception("start catalog failed during /start", exc_info=_catalog_res)
-            catalog = {"enabled": False, "quizzes": []}
+            # A failed catalog query must never look like "no quizzes
+            # exist" (2026-12-14: DB outage made /start claim the
+            # catalog was empty). Retry once, then report a
+            # temporary error instead of the empty state.
+            logger.exception("start catalog failed during /start; retrying",
+                             exc_info=_catalog_res)
+            await asyncio.sleep(0.5)
+            try:
+                catalog = await run_in_threadpool(_collective_start_catalog)
+            except Exception:
+                logger.exception("start catalog retry failed during /start")
+                catalog = {"enabled": False, "quizzes": []}
+                catalog_error = True
         else:
             catalog = _catalog_res
         quiz_buttons = [
@@ -3532,6 +3615,8 @@ def build_bot_app(webapp_url: str = ""):
             intro = "أهلاً بك في اختباراتنا الجماعية! 👋\n\n"
             if catalog["quizzes"]:
                 intro += "اختر الاختبار الذي تريد البدء به. ستختار المحاضرة والوسوم من داخل الاختبار:"
+            elif catalog_error:
+                intro += "تعذر تحميل قائمة الاختبارات مؤقتاً. حاول إرسال /start مرة أخرى بعد قليل."
             elif catalog["enabled"]:
                 intro += "لا توجد اختبارات جماعية متاحة حالياً. حاول مرة أخرى لاحقاً."
             else:
@@ -3551,7 +3636,9 @@ def build_bot_app(webapp_url: str = ""):
         try:
             await update.effective_message.reply_text(
                 f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(str(profile.get('tag') or 'مشرف'))}).\n"
-                "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء.",
+                "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء."
+                + ("\nتعذر تحميل قائمة الاختبارات مؤقتاً، حاول /start مرة أخرى بعد قليل."
+                   if catalog_error else ""),
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None,
             )
