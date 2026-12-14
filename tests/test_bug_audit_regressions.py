@@ -222,6 +222,19 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         # Layout must not be driven by the full/stable height.
         self.assertNotIn("--tg-viewport-stable-height", self.html)
 
+    def test_skeleton_loading_cards_with_shimmer(self):
+        # Darker card placeholders with a shiny sweep, shown while
+        # lists load; reduced-motion disables the sweep.
+        self.assertIn(".skeleton-card", self.html)
+        self.assertIn("@keyframes skeletonShimmer", self.html)
+        self.assertIn("skeletonCardsHtml", self.html)
+        self.assertIn("showSkeletonIfEmpty", self.html)
+        self.assertIn('aria-label="جارٍ التحميل"', self.html)
+        self.assertIn(".skeleton-card::after { animation: none; }", self.html)
+        # Main loaders use skeletons instead of loading text.
+        self.assertNotIn("جارٍ تحميل أسئلة البنك...", self.html)
+        self.assertGreaterEqual(self.html.count("showSkeletonIfEmpty(list"), 5)
+
     def test_esc_html_keeps_zero(self):
         self.assertIn("if (str === null || str === undefined) return \"\";", self.html)
 
