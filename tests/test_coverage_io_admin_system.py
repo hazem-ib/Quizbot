@@ -5,8 +5,8 @@ New tests only. Deterministic, no network: DB / Telegram / bot are faked,
 PDFs are generated in-memory with PyMuPDF, limits are patched down instead
 of building multi-megabyte fixtures.
 
-Known bugs are encoded as @unittest.expectedFailure with a BUG comment so
-the suite stays green today and flags the day the behaviour is fixed.
+Tests whose names/comments mention a former BUG are regression tests for
+bugs found while writing this suite and fixed afterwards.
 """
 import asyncio
 import csv
@@ -335,7 +335,6 @@ class CsvImportValidTests(unittest.TestCase):
         self.assertEqual(len(rows[0]["options"]), 10)
         self.assertEqual(rows[0]["correct_idx"], 9)
 
-    @unittest.expectedFailure
     def test_bug_reordered_option_columns_keep_column_order(self):
         # BUG (minor): option1/option2 columns swapped in the file import in
         # column order (["B", "A"]) instead of numbered order, so the
@@ -406,7 +405,6 @@ class CsvImportInvalidTests(unittest.TestCase):
                 csv_error(HDR + "".join(f"Q{i},A,B,A\n" for i in range(4))).status_code,
                 413)
 
-    @unittest.expectedFailure
     def test_bug_row_limit_off_by_one_without_header(self):
         # BUG: limit check is shape > MAX+1 (allowing for a header row), so a
         # headerless file with MAX+1 data rows is imported over the limit.
@@ -414,7 +412,6 @@ class CsvImportInvalidTests(unittest.TestCase):
             exc = csv_error("".join(f"Q{i},A,B,A\n" for i in range(4)))
             self.assertEqual(exc.status_code, 413)
 
-    @unittest.expectedFailure
     def test_bug_pipe_delimited_file_is_garbled_not_rejected(self):
         # BUG: sep=None sniffing picks a letter inside "question" as the
         # separator for pipe-delimited input and imports nonsense rows
@@ -422,7 +419,6 @@ class CsvImportInvalidTests(unittest.TestCase):
         _, rows, _ = run_csv("question|option1|option2|answer\nQ|A|B|A\n")
         self.assertEqual(rows[0]["question"], "Q")
 
-    @unittest.expectedFailure
     def test_bug_single_column_file_is_garbled_not_rejected(self):
         # BUG: same sniffing splits "question" on "u"; the explicit
         # "single column" 400 never fires and garbage is imported/rejected
@@ -430,21 +426,19 @@ class CsvImportInvalidTests(unittest.TestCase):
         exc = csv_error("question\nhello\n")
         self.assertIn("عمود واحد", exc.detail)
 
-    @unittest.expectedFailure
     def test_bug_utf16_and_nul_bytes_imported_as_garbage(self):
         # BUG: utf-16 is not in the encoding list; the latin1 fallback
         # "succeeds" and NUL-laden text is handed to the DB layer (Postgres
         # text cannot contain NUL). Same for embedded NUL bytes in utf-8.
         _, rows, _ = run_csv((HDR + "Q,A,B,A\n").encode("utf-16"))
-        self.assertNotIn("\x00", rows[0][0])
+        self.assertEqual(rows[0]["question"], "Q")
+        self.assertNotIn("\x00", rows[0]["question"])
 
-    @unittest.expectedFailure
     def test_bug_unknown_type_silently_treated_as_mcq(self):
         # BUG: type="banana" (typo for title/written) silently becomes mcq.
         exc = csv_error("question,option1,option2,answer,type\nQ,A,B,A,banana\n")
         self.assertEqual(exc.status_code, 400)
 
-    @unittest.expectedFailure
     def test_bug_written_row_without_answer_accepted(self):
         # BUG: explicit written row with empty answer imports an
         # unanswerable question instead of a row error.
@@ -559,7 +553,6 @@ class CsvExportTests(unittest.IsolatedAsyncioTestCase):
                     bank={"id": 1, "name": bank_name, "owner_id": 42})
                 self.assertEqual(result["filename"], filename)
 
-    @unittest.expectedFailure
     async def test_bug_export_title_loses_category_and_explanation(self):
         # BUG: title rows are exported with blank category/explanation even
         # when stored, so an export->import round trip loses them.
@@ -736,7 +729,6 @@ class PdfImporterParseTests(unittest.TestCase):
         result = importer.parse_mcq_to_csv_rows(lines)
         self.assertEqual(result["csv_rows"][0][6], "because Paris")
 
-    @unittest.expectedFailure
     def test_bug_numeric_answer_key_ignored(self):
         # BUG: ANSWER_KEY_LINE_RE accepts digits 1-4 but _letter_to_idx
         # returns None for them, so "Correct answer: 2" is silently dropped
@@ -745,7 +737,6 @@ class PdfImporterParseTests(unittest.TestCase):
         result = importer.parse_mcq_to_csv_rows(lines)
         self.assertEqual(result["csv_rows"][0][5], 1)
 
-    @unittest.expectedFailure
     def test_bug_fifth_option_merged_into_fourth(self):
         # BUG: OPT_START_RE only knows A-D; an "E. ..." line is treated as a
         # continuation of option D, corrupting it ("w E. v") with no review flag.
@@ -969,7 +960,6 @@ class PdfExporterHelperTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(exporter._clean_question_text(raw), expected)
 
-    @unittest.expectedFailure
     def test_bug_clean_question_text_eats_leading_year_and_dose(self):
         # BUG: numbering stripper also eats content: "2024 was a year" ->
         # "was a year" and "3.5 mg dose?" -> "5 mg dose?" in exported PDFs.
@@ -1328,7 +1318,6 @@ class TemplateCrudTests(unittest.TestCase):
                     self._call(fn, OWNER, cursor, *args)
                 self.assertEqual(raised.exception.status_code, 404)
 
-    @unittest.expectedFailure
     def test_bug_update_template_allows_empty_body_and_no_buttons(self):
         # BUG: create_template rejects empty body + no buttons (400) but
         # update_template does not, so a template can be blanked by editing.
@@ -1390,7 +1379,6 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
                             index.add_community(req, "valid")
                         self.assertEqual(raised.exception.status_code, status)
 
-    @unittest.expectedFailure
     def test_bug_community_chat_id_and_topic_not_validated(self):
         # BUG: any string is saved as chat_id ("hello") and negative topic_id
         # is accepted; failures only surface later at publish/test time.
@@ -1608,7 +1596,6 @@ class AdminUpsertTests(unittest.TestCase):
         self.assertEqual(params[1], "مشرف")
         self.assertEqual(params[2], "مشرف")
 
-    @unittest.expectedFailure
     def test_bug_admin_user_id_not_validated_positive(self):
         # BUG: user_id 0 / negative / bool(True->1) are accepted by the
         # request model and would be inserted as admin rows.
@@ -1810,7 +1797,6 @@ class UndoLogTests(unittest.TestCase):
             self._undo(OWNER, row, execute_error=integrity)
         self.assertEqual(raised.exception.status_code, 409)
 
-    @unittest.expectedFailure
     def test_bug_undo_malformed_payload_crashes_with_keyerror(self):
         # BUG: payload without bank_name (or a question without "question")
         # raises KeyError -> 500 instead of a clean 400.
@@ -2406,7 +2392,6 @@ class PooledConnTests(unittest.TestCase):
                 with index.PooledConn() as got:
                     self.assertIs(got, conn)  # checkout still succeeds
 
-    @unittest.expectedFailure
     def test_bug_set_failure_leaves_autocommit_on_and_never_retries(self):
         # BUG: when SET fails, autocommit is left True (restore is skipped)
         # and the conn is marked "timeouts applied" before SET runs, so the
@@ -2640,7 +2625,6 @@ class GzipEtagTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.body == self.html, 'body mismatch')
 
-    @unittest.expectedFailure
     def test_bug_gzip_q0_and_substring_matching(self):
         # BUG: "gzip" substring check ignores q-values and token boundaries:
         # "gzip;q=0" (explicit refusal) and "xgzip" both get gzip, while
@@ -2652,7 +2636,6 @@ class GzipEtagTests(unittest.TestCase):
         upper = self._serve({"accept-encoding": "GZIP"})
         self.assertEqual(upper.headers.get("content-encoding"), "gzip")
 
-    @unittest.expectedFailure
     def test_bug_if_none_match_weak_list_and_star(self):
         # BUG: only exact strong ETag matches; RFC weak comparison, tag
         # lists and "*" all return 200 with the full ~360KB body.

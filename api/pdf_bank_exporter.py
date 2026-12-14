@@ -157,7 +157,7 @@ def _category_colors(
 def _clean_question_text(raw: str) -> str:
     txt = _sanitize_glyphs(str(raw or "")).strip()
     txt = re.sub(
-        r"^\s*(?:Q\.?\s*|#)?\d+\s*(?:[\.\)\:\-–—]+|\s+(?=[\u0600-\u06FFA-Za-z]))\s*",
+        r"^\s*(?:(?:Q\.?\s*|#)\d+\s*(?:[\.\)\:\-–—]+|\s+)|\d{1,3}\s*(?:[\.\)\:\-–—](?!\d)|\s+(?=[\u0600-\u06FFA-Za-z])))\s*",
         "",
         txt,
         flags=re.IGNORECASE,

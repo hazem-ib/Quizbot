@@ -3,10 +3,8 @@ webhook dedupe/secret handling, and bot commands/callbacks/poll answers.
 
 Everything is mocked (scripted DB cursors, fake Telegram objects); no
 network or real database is touched. Parametrised matrices use subTest.
-A few tests are marked @unittest.expectedFailure: they encode the desired
-behaviour for real bugs found while writing this suite (see the module
-docstring notes in those tests) so the suite stays green until fixed,
-then fails loudly as an unexpected success.
+Tests whose names/comments mention a former BUG are regression tests for
+bugs found while writing this suite and fixed afterwards.
 """
 
 import asyncio
@@ -488,7 +486,6 @@ class CollectiveCreateValidationTests(StateIsolation, unittest.TestCase):
         self.assertEqual(by_id[12]["section_id"], 11)
         self.assertNotEqual(by_id[12]["section_title"], "")
 
-    @unittest.expectedFailure
     def test_eleven_options_are_rejected_not_silently_truncated(self):
         # BUG: unpack_row_options truncates to 10, so the explicit
         # ">10 options" validation in _collective_question_snapshots is
@@ -1780,7 +1777,6 @@ class PublishControlEndpointTests(StateIsolation, unittest.TestCase):
                 transition=(False, "queued"))
         self.assertEqual(raised.exception.status_code, 409)
 
-    @unittest.expectedFailure
     def test_resume_running_legacy_job_without_payload_is_not_fake_success(self):
         # BUG: resume on a 'running' job whose worker died and which has no
         # persisted payload returns 200 {"status": "running"} (idempotent
@@ -3072,7 +3068,6 @@ class StartCommandTests(StateIsolation, unittest.IsolatedAsyncioTestCase):
             await handler("start_cmd")(
                 update, make_context(args=[f"cq_{TOKEN}"]))
 
-    @unittest.expectedFailure
     async def test_deep_link_db_failure_still_replies(self):
         # BUG: unlike the catalog path (which degrades gracefully), a DB
         # failure in _collective_quiz_start_info/_collective_quiz_sections

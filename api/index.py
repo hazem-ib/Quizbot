@@ -28,7 +28,7 @@ from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Requ
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from telegram import (
     BotCommand,
     InlineKeyboardButton,
@@ -422,9 +422,8 @@ class PooledConn:
                 # those). Non-fatal if the pooler refuses SET.
                 _applied = _conn_timeouts_applied.get(id(self.conn))
                 if _applied is not self.conn:
-                    _conn_timeouts_applied[id(self.conn)] = self.conn
+                    _prev_autocommit = self.conn.autocommit
                     try:
-                        _prev_autocommit = self.conn.autocommit
                         self.conn.autocommit = True
                         with self.conn.cursor() as cursor:
                             cursor.execute(
@@ -432,7 +431,9 @@ class PooledConn:
                                 "SET lock_timeout = 10000; "
                                 "SET idle_in_transaction_session_timeout = 60000"
                             )
-                        self.conn.autocommit = _prev_autocommit
+                        # Only mark applied after success so a failed
+                        # SET is retried on the next checkout.
+                        _conn_timeouts_applied[id(self.conn)] = self.conn
                     except Exception:
                         logger.warning(
                             "Could not apply DB session timeouts; continuing",
@@ -440,6 +441,11 @@ class PooledConn:
                         )
                         try:
                             self.conn.rollback()
+                        except Exception:
+                            pass
+                    finally:
+                        try:
+                            self.conn.autocommit = _prev_autocommit
                         except Exception:
                             pass
                 return self.conn
@@ -1022,7 +1028,9 @@ def unpack_row_options(row_tuple) -> List[str]:
             parsed = []
         cleaned = [str(x).strip() for x in parsed if x is not None and str(x).strip() and str(x).strip() != "-"]
         if len(cleaned) >= 2:
-            return cleaned[:10]
+            # No silent truncation: >10 options must surface to the
+            # callers' explicit validation (Telegram poll limit).
+            return cleaned
     fallback = [str(x).strip() for x in (o1, o2, o3, o4) if x is not None and str(x).strip() not in ("", "-")]
     if len(fallback) >= 2:
         return fallback
@@ -1635,9 +1643,32 @@ def serve_home(request: Request = None):
         "Vary": "Accept-Encoding",
     }
     if request is not None:
-        if request.headers.get("if-none-match") == entry["etag"]:
+        if_none_match = request.headers.get("if-none-match", "")
+        # RFC 9110 weak comparison: W/ prefix ignored, lists and "*"
+        # (any current representation) all match for GET.
+        candidates = [tag.strip() for tag in if_none_match.split(",")]
+        def _weak(tag: str) -> str:
+            return tag[2:].strip() if tag.startswith("W/") else tag
+        if any(tag == "*" or _weak(tag) == _weak(entry["etag"])
+               for tag in candidates if tag):
             return Response(status_code=304, headers=headers)
-        if "gzip" in request.headers.get("accept-encoding", ""):
+        # Parse Accept-Encoding tokens with q-values (case-insensitive);
+        # "gzip;q=0" is an explicit refusal, "xgzip" is not gzip.
+        accepted = {}
+        for part in request.headers.get("accept-encoding", "").split(","):
+            bits = [b.strip() for b in part.split(";")]
+            if not bits or not bits[0]:
+                continue
+            q_value = 1.0
+            for param in bits[1:]:
+                if param.lower().startswith("q="):
+                    try:
+                        q_value = float(param[2:])
+                    except ValueError:
+                        q_value = 0.0
+            accepted[bits[0].lower()] = q_value
+        gzip_ok = accepted.get("gzip", accepted.get("*", 0.0)) > 0
+        if gzip_ok:
             headers["Content-Encoding"] = "gzip"
             return Response(
                 content=entry["gzip"], media_type="text/html; charset=utf-8",
@@ -1696,7 +1727,18 @@ class ExportPdfReq(BaseModel):
 class CommunityCreateReq(BaseModel):
     title: str
     chat_id: str
-    topic_id: Optional[int] = None
+    topic_id: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("chat_id", mode="before")
+    @classmethod
+    def _validate_chat_id(cls, value):
+        # Blank stays blank so the endpoint returns its Arabic 400;
+        # anything else must be a numeric chat id or an @username.
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped and not re.fullmatch(r"@[A-Za-z0-9_]{3,}|-?\d+", stripped):
+                raise ValueError("chat_id must be a numeric id or @username")
+        return value
 
 
 class CommunityTestReq(BaseModel):
@@ -1732,7 +1774,14 @@ class RetryFailedReq(BaseModel):
 
 
 class AdminUpsertReq(BaseModel):
-    user_id: int
+    user_id: int = Field(..., gt=0)
+
+    @field_validator("user_id", mode="before")
+    @classmethod
+    def _reject_bool_user_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("user_id must be a positive Telegram user id")
+        return value
     name: Optional[str] = "مشرف"
     tag: Optional[str] = "مشرف"
     can_create_bank: bool = True
@@ -3537,15 +3586,27 @@ def build_bot_app(webapp_url: str = ""):
         start_payload = context.args[0] if context.args else ""
         quiz_match = re.fullmatch(r"cq_([A-Za-z0-9_-]{10,50})", start_payload)
         if quiz_match:
-            quiz_info = await run_in_threadpool(_collective_quiz_start_info, quiz_match.group(1))
             msg = update.effective_message
             if not msg:
+                return
+            try:
+                quiz_info = await run_in_threadpool(_collective_quiz_start_info, quiz_match.group(1))
+            except Exception:
+                logger.exception("deep-link quiz lookup failed during /start")
+                await msg.reply_text(
+                    "تعذر تحميل هذا الاختبار مؤقتاً. حاول إرسال الرابط مرة أخرى بعد قليل.")
                 return
             if not quiz_info or not quiz_info["is_active"] or quiz_info["question_count"] < 1:
                 await msg.reply_text("هذا الاختبار غير متاح حالياً.")
                 return
             if quiz_info["participant_selects_topics"]:
-                sections = await run_in_threadpool(_collective_quiz_sections, quiz_match.group(1))
+                try:
+                    sections = await run_in_threadpool(_collective_quiz_sections, quiz_match.group(1))
+                except Exception:
+                    logger.exception("deep-link quiz sections failed during /start")
+                    await msg.reply_text(
+                        "تعذر تحميل هذا الاختبار مؤقتاً. حاول إرسال الرابط مرة أخرى بعد قليل.")
+                    return
                 if not sections:
                     await msg.reply_text("لا توجد عناوين أو أسئلة متاحة حالياً في هذا الاختبار.")
                     return
@@ -3727,7 +3788,7 @@ def build_bot_app(webapp_url: str = ""):
                     worker_active = job_id in _active_publish_jobs
                 if not worker_active:
                     payload = await run_in_threadpool(_load_publish_job_payload, job_id)
-                    if not payload and snap["status"] == "paused":
+                    if not payload:
                         await query.answer(
                             "تعذر استئناف هذه العملية القديمة بعد إعادة التشغيل؛ ألغها ثم أعد الإرسال.",
                             show_alert=True,
@@ -4817,7 +4878,7 @@ async def export_questions_csv(
         _, q_text, o1, o2, o3, o4, opts_json, c_idx, expl, q_type, category, written_ans = r
         q_type = (q_type or "mcq").strip().lower()
         if q_type == "title":
-            unpacked_rows.append((q_text or "", [], "", "", "title", ""))
+            unpacked_rows.append((q_text or "", [], "", expl or "", "title", category or ""))
             continue
         if q_type == "written":
             unpacked_rows.append((q_text or "", [], written_ans or "", expl or "", "written", category or ""))
@@ -5272,9 +5333,20 @@ def undo_audit_log(log_id: int, x_telegram_init_data: str = Header(default="")):
                     raise HTTPException(status_code=404, detail="السجل غير موجود.")
                 if row[4]:
                     raise HTTPException(status_code=400, detail="تم تنفيذ التراجع على هذا السجل مسبقاً.")
-                payload = row[3] if isinstance(row[3], dict) else (json.loads(row[3]) if row[3] else None)
-                if not payload or payload.get("undo_kind") != "restore_bank":
+                try:
+                    payload = row[3] if isinstance(row[3], dict) else (json.loads(row[3]) if row[3] else None)
+                except (ValueError, TypeError):
+                    payload = None
+                if not isinstance(payload, dict) or payload.get("undo_kind") != "restore_bank":
                     raise HTTPException(status_code=400, detail="هذه العملية لا تدعم التراجع التلقائي.")
+                q_list = payload.get("questions") or []
+                if (not isinstance(payload.get("bank_name"), str)
+                        or not payload["bank_name"].strip()
+                        or not isinstance(q_list, list)
+                        or any(not isinstance(q, dict)
+                               or not isinstance(q.get("question"), str)
+                               or not q["question"].strip() for q in q_list)):
+                    raise HTTPException(status_code=400, detail="بيانات التراجع المحفوظة تالفة ولا يمكن استعادة البنك منها.")
                 orig_owner_id = payload.get("owner_id")
                 if actor["role"] != "owner":
                     if orig_owner_id is None:
@@ -5432,11 +5504,51 @@ def upload_csv(
         raise HTTPException(status_code=413, detail="حجم ملف CSV يتجاوز الحد المسموح به (10 ميجابايت).")
     import pandas as pd
 
+    # Normalise UTF-16/32 (Excel "Unicode text" export) to UTF-8; a latin1
+    # fallback would otherwise import NUL-laden garbage that Postgres
+    # text columns cannot store.
+    for bom, enc in ((b"\xff\xfe\x00\x00", "utf-32"), (b"\x00\x00\xfe\xff", "utf-32"),
+                     (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if content.startswith(bom):
+            try:
+                content = content.decode(enc).encode("utf-8")
+            except (UnicodeDecodeError, ValueError):
+                raise HTTPException(status_code=400, detail="تعذر قراءة ملف CSV أو الملف فارغ.")
+            break
+    if b"\x00" in content:
+        # BOM-less UTF-16 has NULs on one side of most characters.
+        decoded = None
+        for enc in ("utf-16-le", "utf-16-be"):
+            try:
+                candidate = content.decode(enc)
+            except UnicodeDecodeError:
+                continue
+            if "\x00" not in candidate and candidate.count("\ufffd") == 0:
+                decoded = candidate
+                break
+        if decoded is None:
+            raise HTTPException(
+                status_code=400,
+                detail="ملف CSV يحتوي على أحرف غير صالحة (NUL). أعد حفظه بترميز UTF-8.",
+            )
+        content = decoded.encode("utf-8")
+
+    # Sniff only real delimiters: sep=None can pick a letter inside a word
+    # (e.g. "question" split on "u") and import garbage instead of
+    # parsing pipe files or rejecting single-column ones.
+    sample = content[:65536].decode("utf-8", errors="ignore")
+    try:
+        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except csv.Error:
+        first_line = next((ln for ln in sample.splitlines() if ln.strip()), "")
+        counts = {d: first_line.count(d) for d in ",;\t|"}
+        delimiter = max(counts, key=counts.get) if max(counts.values()) else ","
+
     df = None
     for enc in ["utf-8-sig", "utf-8", "cp1256", "windows-1256", "latin1"]:
         try:
             df = pd.read_csv(
-                io.BytesIO(content), header=None, encoding=enc, sep=None,
+                io.BytesIO(content), header=None, encoding=enc, sep=delimiter,
                 engine="python", nrows=_CSV_MAX_ROWS + 2,
             )
             break
@@ -5444,11 +5556,6 @@ def upload_csv(
             continue
     if df is None or df.empty:
         raise HTTPException(status_code=400, detail="تعذر قراءة ملف CSV أو الملف فارغ.")
-    if df.shape[0] > _CSV_MAX_ROWS + 1:
-        raise HTTPException(
-            status_code=413,
-            detail=f"ملف CSV يتجاوز الحد المسموح به ({_CSV_MAX_ROWS} صف).",
-        )
 
     if df.shape[1] < 2:
         raise HTTPException(status_code=400, detail="الملف يحتوي على عمود واحد فقط.")
@@ -5458,12 +5565,18 @@ def upload_csv(
     # Check if row 0 is a structured header row (supports Cbf-bank-organized-v2.csv)
     first_row_strs = [str(v).strip().lower() if not pd.isna(v) else "" for v in df.iloc[0].tolist()]
     col_map: Dict[str, int] = {}
-    opt_cols: List[int] = []
+    opt_cols: List[Tuple[Optional[int], int]] = []
     for idx_c, h in enumerate(first_row_strs):
         if h in ("السؤال", "question", "q", "title"):
             col_map["question"] = idx_c
         elif h.startswith("الخيار") or h.startswith("option") or h.startswith("opt"):
-            opt_cols.append(idx_c)
+            num_match = re.search(r"(\d+|[٠-٩]+)", h)
+            opt_num = None
+            if num_match:
+                digits = num_match.group(1).translate(
+                    str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+                opt_num = int(digits)
+            opt_cols.append((opt_num, idx_c))
         elif "الإجابة" in h or "answer" in h or "correct" in h:
             col_map["answer"] = idx_c
         elif "شرح" in h or "explanation" in h or "note" in h:
@@ -5472,6 +5585,11 @@ def upload_csv(
             col_map["type"] = idx_c
         elif h in ("التصنيف", "category", "tag", "source"):
             col_map["category"] = idx_c
+
+    # Numbered option columns keep their numbered order even when the
+    # spreadsheet columns are shuffled; unnumbered ones keep file order.
+    opt_cols = [idx_c for _num, idx_c in sorted(
+        opt_cols, key=lambda p: (p[0] is None, p[0] or 0, p[1]))]
 
     has_named_header = "question" in col_map and ("type" in col_map or "answer" in col_map or len(opt_cols) >= 2)
 
@@ -5511,6 +5629,11 @@ def upload_csv(
                     if ov and ov != "-" and ov.lower() != "nan":
                         raw_opts.append(ov)
 
+            if raw_type and raw_type not in ("mcq", "written", "title"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"خطأ في الصف {idx + 1} (السؤال: {q_text[:30]}...): نوع غير معروف «{raw_type}». الأنواع المسموحة: mcq أو written أو title.",
+                )
             if not raw_type:
                 if len(raw_opts) >= 2:
                     raw_type = "mcq"
@@ -5518,6 +5641,11 @@ def upload_csv(
                     raw_type = "written"
                 else:
                     raw_type = "title"
+            if raw_type == "written" and not ans_val:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"خطأ في الصف {idx + 1} (السؤال: {q_text[:30]}...): سؤال مقالي بدون إجابة.",
+                )
 
             if raw_type == "title":
                 rows_to_insert.append({
@@ -5636,6 +5764,11 @@ def upload_csv(
             rows_to_insert.append(parsed_row)
             mcq_added += 1
 
+    if len(rows_to_insert) > _CSV_MAX_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"ملف CSV يتجاوز الحد المسموح به ({_CSV_MAX_ROWS} صف).",
+        )
     if not rows_to_insert:
         raise HTTPException(status_code=400, detail="لم يتم العثور على أسئلة أو عناوين صالحة في ملف CSV.")
 
@@ -6894,6 +7027,8 @@ def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: s
     name = (req.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="يرجى إدخال اسم القالب.")
+    if not (req.body_html or "").strip() and not req.buttons:
+        raise HTTPException(status_code=400, detail="يرجى إدخال نص الرسالة أو إضافة زر رابط واحد على الأقل.")
     clean_btns = _normalize_buttons_payload(req.buttons)
 
     with PooledConn() as conn:
@@ -8172,10 +8307,11 @@ def control_publish_job(
             worker_active = req.job_id in _active_publish_jobs
         if not worker_active:
             # Worker may have died with a restart; we need the persisted
-            # payload to restart it. Legacy paused jobs without one cannot
-            # resume (a running legacy job is left to startup recovery).
+            # payload to restart it. Legacy jobs without one cannot
+            # resume — paused or running, reporting success while
+            # scheduling nothing would leave the job stuck forever.
             payload = _load_publish_job_payload(req.job_id)
-            if not payload and snap["status"] == "paused":
+            if not payload:
                 raise HTTPException(
                     status_code=409,
                     detail="تعذر استئناف هذه العملية القديمة بعد إعادة التشغيل؛ ألغها ثم أعد الإرسال.",

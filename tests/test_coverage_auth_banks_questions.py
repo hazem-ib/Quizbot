@@ -1104,9 +1104,9 @@ class UnpackRowOptionsTests(Base):
             (("-", "-", "-", "-", '["س", "-", "", "ص"]'), ["س", "ص"]),
             # Whitespace trimmed.
             (("-", "-", "-", "-", '[" س ", " ص"]'), ["س", "ص"]),
-            # Cap at 10.
+            # No silent cap: >10 options surface to caller validation.
             (("-", "-", "-", "-", json.dumps([f"خ{i}" for i in range(12)])),
-             [f"خ{i}" for i in range(10)]),
+             [f"خ{i}" for i in range(12)]),
             # Nothing usable anywhere -> [] (not a 1-option list).
             (("أ", "-", "-", "-", None), []),
             ((None, None, None, None, None), []),
