@@ -517,6 +517,37 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .pdf-progress-foot { display: flex; align-items: center; gap: 8px; color: #a7a7b0; font-size: .76rem; }
 .pdf-progress-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 11px rgba(48,209,88,.75); animation: progressPulse 1s ease-in-out infinite; }
 @keyframes progressPulse { 50% { opacity: .35; transform: scale(.75); } }
+
+/* Skeleton loading cards: darker card-shaped placeholders with a shiny
+   sweep passing through, matching real card size/radius so the layout
+   does not jump when content arrives. */
+.skeleton-list { display: block; }
+.skeleton-card {
+  position: relative; overflow: hidden;
+  background: #141416; border: 1px solid rgba(255,255,255,.05);
+  border-radius: var(--radius-card); padding: 16px; margin-bottom: 14px;
+  min-height: 118px;
+}
+.skeleton-card.skeleton-row { min-height: 64px; border-radius: 16px; margin-bottom: 10px; }
+.skeleton-line, .skeleton-pill, .skeleton-btn {
+  background: #26262a; border-radius: 8px; height: 14px; margin-bottom: 10px;
+}
+.skeleton-line.title { width: 46%; height: 18px; }
+.skeleton-line.sub { width: 68%; height: 11px; }
+.skeleton-line.wide { width: 88%; }
+.skeleton-pill { width: 76px; height: 24px; border-radius: 999px; margin: 0; }
+.skeleton-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.skeleton-btn { height: 38px; border-radius: 12px; margin: 0; }
+.skeleton-card::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.09) 50%, transparent 80%);
+  transform: translateX(100%);
+  animation: skeletonShimmer 1.4s ease-in-out infinite;
+}
+@keyframes skeletonShimmer { to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-card::after { animation: none; }
+}
 @keyframes progressFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progressCardIn { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -2330,6 +2361,48 @@ input:focus, select:focus, textarea:focus {
       return loadTokens[key] === token;
     }
 
+    // Skeleton placeholders while a list loads. Only shown when the
+    // container is empty (or already skeleton) so refreshes keep the
+    // real content on screen instead of flashing placeholders.
+    function skeletonCardsHtml(count = 3, variant = "card") {
+      const row = variant === "row";
+      let cards = "";
+      for (let i = 0; i < count; i++) {
+        cards += `<div class="skeleton-card${row ? " skeleton-row" : ""}" aria-hidden="true">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="flex:1;"><div class="skeleton-line title"></div><div class="skeleton-line sub"></div></div>
+            <div class="skeleton-pill"></div>
+          </div>
+          ${row ? "" : `<div class="skeleton-line wide"></div><div class="skeleton-actions"><div class="skeleton-btn"></div><div class="skeleton-btn"></div></div>`}
+        </div>`;
+      }
+      return `<div class="skeleton-list" role="status" aria-label="جارٍ التحميل">${cards}</div>`;
+    }
+    function showSkeletonIfEmpty(el, count = 3, variant = "card") {
+      if (!el) return;
+      if (el.innerHTML.trim() && !el.querySelector(".skeleton-list")) return;
+      el.setAttribute("aria-busy", "true");
+      el.innerHTML = skeletonCardsHtml(count, variant);
+    }
+    function clearSkeletonBusy(el) {
+      if (el) el.removeAttribute("aria-busy");
+    }
+    function hasSkeleton(el) {
+      return Boolean(el && el.querySelector(".skeleton-list"));
+    }
+    // aria-busy must not outlive the skeleton: when a loader replaces
+    // the placeholder with real content (or an error), clear it.
+    try {
+      new MutationObserver(mutations => {
+        for (const m of mutations) {
+          const el = m.target;
+          if (el && el.getAttribute && el.getAttribute("aria-busy") === "true" && !hasSkeleton(el)) {
+            el.removeAttribute("aria-busy");
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    } catch (_) {}
+
     // إعادة قيمة <select> بعد إعادة بنائه إن كانت ما تزال موجودة.
     function restoreSelectValue(select, previousValue) {
       if (!select || previousValue === null || previousValue === undefined || previousValue === "") {
@@ -3028,6 +3101,7 @@ input:focus, select:focus, textarea:focus {
       const collectiveBankSelect = document.getElementById("cqBankSelect");
       const previousPubBank = pubSelect ? pubSelect.value : "";
       const previousCollectiveBank = collectiveBankSelect ? collectiveBankSelect.value : "";
+      showSkeletonIfEmpty(list, 3);
       try {
         const banks = await api("/api/banks");
         if (!isCurrentLoad("banks", token)) return null;
@@ -3096,7 +3170,8 @@ input:focus, select:focus, textarea:focus {
         return true;
       } catch (e) {
         if (!isCurrentLoad("banks", token)) return null;
-        if (!list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (!list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="card warn-box">تعذر تحميل بنوك الأسئلة: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل قائمة البنوك: ${e.message}`, 3800, "error");
@@ -3195,7 +3270,8 @@ input:focus, select:focus, textarea:focus {
       const listEl = document.getElementById("questionsList");
       if (!isSameBank) {
         questionsCache = [];
-        listEl.innerHTML = `<div class="card" style="text-align:center; color:var(--hint);">جارٍ تحميل أسئلة البنك...</div>`;
+        listEl.setAttribute("aria-busy", "true");
+        listEl.innerHTML = skeletonCardsHtml(4);
       }
       try {
         const questions = await api(`/api/banks/${bankId}/questions`);
@@ -3929,7 +4005,7 @@ input:focus, select:focus, textarea:focus {
       document.getElementById("exportCsvModalTitle").textContent = `تصدير CSV — ${bankName}`;
       const listEl = document.getElementById("csvExportQuestionsList");
       const parts = ensureModalListStructure(listEl, "csv_sw");
-      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
+      parts.body.innerHTML = skeletonCardsHtml(3, "row");
       openModal("exportCsvModal");
 
       let loadedQuestions;
@@ -4137,7 +4213,7 @@ input:focus, select:focus, textarea:focus {
 
       const listEl = document.getElementById("pdfStudioQuestionsList");
       const parts = ensureModalListStructure(listEl, "pdf_sw");
-      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري تحميل العناصر...</div>`;
+      parts.body.innerHTML = skeletonCardsHtml(3, "row");
       openModal("pdfStudioModal");
 
       let rawItems;
@@ -4440,6 +4516,7 @@ input:focus, select:focus, textarea:focus {
       const bcSelect = document.getElementById("bcCommSelect");
       const previousPubDest = pubSelect ? pubSelect.value : "";
       const previousBcDest = bcSelect ? bcSelect.value : "";
+      showSkeletonIfEmpty(list, 2);
       try {
         const communities = await api("/api/communities");
         if (!isCurrentLoad("communities", token)) return null;
@@ -4475,7 +4552,8 @@ input:focus, select:focus, textarea:focus {
         return true;
       } catch (e) {
         if (!isCurrentLoad("communities", token)) return null;
-        if (!list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (!list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="card warn-box">تعذر تحميل الوجهات المحفوظة: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل الوجهات المحفوظة: ${e.message}`, 3800, "error");
@@ -4840,7 +4918,7 @@ input:focus, select:focus, textarea:focus {
       }
       const listEl = document.getElementById("selectiveQuestionsList");
       const parts = ensureModalListStructure(listEl, "pub_sw");
-      parts.body.innerHTML = `<div style="text-align:center; padding:12px; color:var(--hint);">جاري التحميل...</div>`;
+      parts.body.innerHTML = skeletonCardsHtml(3, "row");
 
       let rawItems;
       try {
@@ -5009,13 +5087,15 @@ input:focus, select:focus, textarea:focus {
     async function loadPublishJobs(showLoading = false, options = {}) {
       const token = nextLoadToken("publishJobs");
       const list = document.getElementById("publishJobsList");
-      if (showLoading) list.innerHTML = `<div style="text-align:center; color:var(--hint);">جاري التحديث...</div>`;
+      if (showLoading) { list.setAttribute("aria-busy", "true"); list.innerHTML = skeletonCardsHtml(2); }
+      else showSkeletonIfEmpty(list, 2);
       let jobs;
       try {
         jobs = await api("/api/publish_jobs");
       } catch (e) {
         if (!isCurrentLoad("publishJobs", token)) return null;
-        if (showLoading || !list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (showLoading || !list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="warn-box">تعذر تحميل عمليات النشر: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل عمليات النشر: ${e.message}`, 3800, "error");
@@ -5166,7 +5246,7 @@ input:focus, select:focus, textarea:focus {
         renderCollectiveQuestionOrder();
         return false;
       }
-      collectiveQuestionsSW.setItems([], `<div style="padding:12px; color:var(--hint);">جارٍ تحميل الأسئلة...</div>`);
+      collectiveQuestionsSW.setItems([], skeletonCardsHtml(3, "row"));
       try {
         const questions = await api(`/api/banks/${bankId}/questions`);
         if (loadToken !== collectiveQuestionLoadToken) return null;
@@ -5622,6 +5702,7 @@ input:focus, select:focus, textarea:focus {
       const token = nextLoadToken("collectiveQuizzes");
       const list = document.getElementById("collectiveQuizzesList");
       if (!list) return false;
+      showSkeletonIfEmpty(list, 2);
       try {
         const quizzes = await api("/api/collective_quizzes");
         if (!isCurrentLoad("collectiveQuizzes", token)) return null;
@@ -5666,7 +5747,8 @@ input:focus, select:focus, textarea:focus {
         return true;
       } catch (e) {
         if (!isCurrentLoad("collectiveQuizzes", token)) return null;
-        if (!list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (!list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="card warn-box">تعذر تحميل الاختبارات الجماعية: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل الاختبارات الجماعية: ${e.message}`, 3800, "error");
@@ -5871,12 +5953,14 @@ input:focus, select:focus, textarea:focus {
     async function loadAdmins(options = {}) {
       const token = nextLoadToken("admins");
       const list = document.getElementById("adminsList");
+      showSkeletonIfEmpty(list, 2);
       let admins;
       try {
         admins = await api("/api/admins");
       } catch (e) {
         if (!isCurrentLoad("admins", token)) return null;
-        if (!list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (!list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="card warn-box">تعذر تحميل قائمة المشرفين: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل قائمة المشرفين: ${e.message}`, 3800, "error");
@@ -6003,12 +6087,14 @@ input:focus, select:focus, textarea:focus {
     async function loadLogs(options = {}) {
       const token = nextLoadToken("logs");
       const list = document.getElementById("logsList");
+      showSkeletonIfEmpty(list, 3, "row");
       let logs;
       try {
         logs = await api("/api/logs");
       } catch (e) {
         if (!isCurrentLoad("logs", token)) return null;
-        if (!list.innerHTML.trim()) {
+        clearSkeletonBusy(list);
+        if (!list.innerHTML.trim() || hasSkeleton(list)) {
           list.innerHTML = `<div class="warn-box">تعذر تحميل سجل النشاط: ${escHtml(e.message)}</div>`;
         }
         if (!options.silent) showToast(`تعذر تحميل سجل النشاط: ${e.message}`, 3800, "error");
