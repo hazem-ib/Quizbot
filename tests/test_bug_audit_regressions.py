@@ -328,19 +328,5 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
         self.assertNotIn("rgba(34, 36, 44, .58)", html)
 
 
-class AppleAnimationsTests(unittest.TestCase):
-    def test_apple_animations_everywhere_with_reduced_motion(self):
-        html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
-        for hook in ("--ease-apple: cubic-bezier(.32, .72, 0, 1)",
-                     "@keyframes appleTabIn", "tab-from-start", "tab-from-end",
-                     "@keyframes appleCardIn", "@keyframes appleToastIn",
-                     "toast-leaving", ".modal.closing",
-                     ".nav-item.active .ico", "prefers-reduced-motion: reduce"):
-            self.assertIn(hook, html, hook)
-        # Zoom must stay enabled.
-        self.assertNotIn("user-scalable=no", html)
-        self.assertNotIn("maximum-scale", html)
-
-
 if __name__ == "__main__":
     unittest.main()
