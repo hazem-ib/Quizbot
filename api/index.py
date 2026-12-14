@@ -87,6 +87,7 @@ _active_pdf_jobs = set()
 _active_jobs_lock = threading.Lock()
 _background_job_tasks = set()
 _processed_update_ids: Dict[int, float] = {}
+_inflight_update_ids: Dict[int, float] = {}
 _processed_update_lock = threading.Lock()
 _UPDATE_DEDUPE_TTL_SECONDS = 60 * 60
 _UPDATE_DEDUPE_MAX = 10000
@@ -186,29 +187,49 @@ def _clear_job_control(job_id: int):
         _job_controls.pop(job_id, None)
 
 
-def _claim_telegram_update(update_id) -> bool:
-    """Bounded in-memory webhook dedupe. Returns False for a duplicate.
+def _claim_telegram_update(update_id) -> str:
+    """Bounded in-memory webhook dedupe.
 
-    Limitation: state is per-process, so a duplicate delivered to a second
-    replica (or after a restart within Telegram's retry window) can still be
-    processed twice; the DB-level claims in the handlers are the backstop.
+    Returns "new" (caller must process, then _complete/_release),
+    "duplicate" (already fully processed; safe to ack), or
+    "in_progress" (a concurrent/retry delivery while the first attempt
+    is still running; caller should return 503 so Telegram retries
+    later instead of acking and losing the update if the first attempt
+    dies). Previously every first delivery was acked as processed even
+    when the handler failed silently, so /start could vanish with no
+    reply and no Telegram retry.
     """
     try:
         uid = int(update_id)
     except (TypeError, ValueError):
-        return True
+        return "new"
     now = time.monotonic()
     with _processed_update_lock:
-        expired = [k for k, ts in _processed_update_ids.items()
-                   if now - ts > _UPDATE_DEDUPE_TTL_SECONDS]
-        for k in expired:
-            _processed_update_ids.pop(k, None)
+        for store in (_processed_update_ids, _inflight_update_ids):
+            expired = [k for k, ts in store.items()
+                       if now - ts > _UPDATE_DEDUPE_TTL_SECONDS]
+            for k in expired:
+                store.pop(k, None)
         if uid in _processed_update_ids:
-            return False
-        _processed_update_ids[uid] = now
+            return "duplicate"
+        if uid in _inflight_update_ids:
+            return "in_progress"
+        _inflight_update_ids[uid] = now
+        while len(_inflight_update_ids) > _UPDATE_DEDUPE_MAX:
+            _inflight_update_ids.pop(next(iter(_inflight_update_ids)), None)
+    return "new"
+
+
+def _complete_telegram_update(update_id):
+    try:
+        uid = int(update_id)
+    except (TypeError, ValueError):
+        return
+    with _processed_update_lock:
+        _inflight_update_ids.pop(uid, None)
+        _processed_update_ids[uid] = time.monotonic()
         while len(_processed_update_ids) > _UPDATE_DEDUPE_MAX:
             _processed_update_ids.pop(next(iter(_processed_update_ids)), None)
-    return True
 
 
 def _release_telegram_update(update_id):
@@ -217,7 +238,7 @@ def _release_telegram_update(update_id):
     except (TypeError, ValueError):
         return
     with _processed_update_lock:
-        _processed_update_ids.pop(uid, None)
+        _inflight_update_ids.pop(uid, None)
 
 
 def _csv_safe_cell(value) -> str:
@@ -3250,7 +3271,14 @@ def build_bot_app(webapp_url: str = ""):
         await _answer_written_callback(query, context, answer)
 
     async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        await run_in_threadpool(init_db)
+        # /start must ALWAYS reply. DB/catalog/profile failures degrade
+        # to a plain welcome (with the Mini App button when possible)
+        # instead of raising into PTB, which logs and swallows handler
+        # exceptions, leaving the user with silence.
+        try:
+            await run_in_threadpool(init_db)
+        except Exception:
+            logger.exception("init_db failed during /start; continuing with fallback")
         start_payload = context.args[0] if context.args else ""
         quiz_match = re.fullmatch(r"cq_([A-Za-z0-9_-]{10,50})", start_payload)
         if quiz_match:
@@ -3300,17 +3328,29 @@ def build_bot_app(webapp_url: str = ""):
             "username": getattr(user, "username", ""),
         })
 
-        profile = await run_in_threadpool(get_actor_profile, user.id, display_name)
-        catalog = await run_in_threadpool(_collective_start_catalog)
+        try:
+            profile = await run_in_threadpool(get_actor_profile, user.id, display_name)
+        except Exception:
+            logger.exception("get_actor_profile failed during /start")
+            profile = None
+        try:
+            catalog = await run_in_threadpool(_collective_start_catalog)
+        except Exception:
+            logger.exception("start catalog failed during /start")
+            catalog = {"enabled": False, "quizzes": []}
         quiz_buttons = [
             [
                 InlineKeyboardButton(
-                    f"{quiz['title'][:45]} • {quiz['question_count']} سؤال",
+                    f"{str(quiz.get('title') or 'اختبار')[:45]} • {quiz.get('question_count', 0)} سؤال",
                     url=quiz["share_url"],
                 )
             ]
-            for quiz in catalog["quizzes"]
+            for quiz in catalog.get("quizzes", [])
+            if isinstance(quiz.get("share_url"), str)
+            and quiz["share_url"].startswith(("https://", "http://"))
         ]
+        catalog = {"enabled": bool(catalog.get("enabled")),
+                   "quizzes": quiz_buttons}
         if not profile:
             intro = "أهلاً بك في اختباراتنا الجماعية! 👋\n\n"
             if catalog["quizzes"]:
@@ -3326,15 +3366,23 @@ def build_bot_app(webapp_url: str = ""):
             return
 
         url = webapp_url or _configured_base_url()
-        keyboard = [[InlineKeyboardButton("فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))]]
-        if quiz_buttons:
-            keyboard.extend(quiz_buttons)
-        await update.effective_message.reply_text(
-            f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(profile['tag'])}).\n"
-            "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-        )
+        keyboard = []
+        if url and url.startswith("https://"):
+            keyboard.append([InlineKeyboardButton(
+                "فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))])
+        keyboard.extend(quiz_buttons)
+        try:
+            await update.effective_message.reply_text(
+                f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(str(profile.get('tag') or 'مشرف'))}).\n"
+                "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None,
+            )
+        except Exception:
+            logger.exception("rich /start reply failed; sending plain fallback")
+            await update.effective_message.reply_text(
+                f"مرحباً {display_name}. أهلاً بك في لوحة إدارة الاختبارات."
+            )
 
     async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         msg = update.effective_message
@@ -3950,6 +3998,24 @@ def build_bot_app(webapp_url: str = ""):
             logger.exception("Failed to import questions from a PDF sent to the bot")
             await update.message.reply_text("تعذّر استخراج الأسئلة من الملف. تحقّق من سلامة ملف PDF ثم حاول مجدداً.")
 
+    async def _bot_error_handler(update, context):
+        # PTB swallows handler exceptions when no error handler is
+        # registered: the webhook returned 200, dedupe consumed the
+        # update, and the user saw silence (the /start bug). Log and
+        # always try to tell the user something went wrong.
+        logger.exception("Telegram handler failed", exc_info=context.error)
+        try:
+            if isinstance(update, Update) and update.callback_query:
+                await update.callback_query.answer(
+                    "حدث خطأ مؤقت. حاول مرة أخرى بعد قليل.", show_alert=True)
+            elif isinstance(update, Update) and update.effective_message:
+                await update.effective_message.reply_text(
+                    "حدث خطأ مؤقت أثناء تنفيذ الأمر. حاول مرة أخرى بعد قليل، "
+                    "أو أرسل /start للبدء من جديد.")
+        except Exception:
+            logger.exception("Failed to send bot error fallback reply")
+
+    application.add_error_handler(_bot_error_handler)
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
     application.add_handler(CommandHandler("skip", skip_collective_quiz_question_cmd))
@@ -4014,8 +4080,13 @@ async def telegram_webhook(request: Request):
     base_url = get_base_url(request)
     data = await request.json()
     update_id = data.get("update_id") if isinstance(data, dict) else None
-    if update_id is not None and not _claim_telegram_update(update_id):
+    claim = _claim_telegram_update(update_id) if update_id is not None else "new"
+    if claim == "duplicate":
         return {"ok": True, "duplicate": True}
+    if claim == "in_progress":
+        # First attempt still running (or died mid-flight): ask
+        # Telegram to retry instead of acking and losing the update.
+        raise HTTPException(status_code=503, detail="Update is being processed; retry.")
     try:
         bot_app = build_bot_app(base_url)
         async with bot_app:
@@ -4026,6 +4097,8 @@ async def telegram_webhook(request: Request):
         if update_id is not None:
             _release_telegram_update(update_id)
         raise
+    if update_id is not None:
+        _complete_telegram_update(update_id)
     return {"ok": True}
 
 
