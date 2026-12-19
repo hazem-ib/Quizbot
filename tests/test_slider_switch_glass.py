@@ -54,6 +54,11 @@ class SliderSwitchGlassTests(unittest.TestCase):
         self.assertIn('visitorBtn.setAttribute("aria-label"', H)
         self.assertNotIn('</svg> الدخول كزائر', H)
         self.assertNotIn('</svg> العودة إلى صفحة الإدارة', H)
+        # Dropdown chevron is a clean SF-style icon, not a small
+        # glyph in a grey circle.
+        self.assertIn('<span class="glass-select-chevron" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></span>', H)
+        self.assertNotIn('glass-select-chevron" aria-hidden="true">⌄', H)
+        self.assertIn('.glass-select-trigger[aria-expanded="true"] .glass-select-chevron', H)
         self.assertIn("#navBar .nav-liquid-lens{", H)
         self.assertIn("Project slider + switch only", H)
         self.assertIn("--glass-tone:dark", H)

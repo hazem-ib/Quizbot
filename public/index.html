@@ -1022,12 +1022,14 @@ select.glass-select-native { display: none !important; }
 }
 .glass-select-trigger .glass-select-label.is-placeholder { color: #8e8e93; }
 .glass-select-chevron {
-  flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%;
+  flex-shrink: 0; width: 18px; height: 18px;
   display: grid; place-items: center;
-  background: rgba(255, 255, 255, .09);
-  border: .5px solid rgba(255, 255, 255, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
-  color: #d1d1d6; font-size: .62rem; line-height: 1;
+  color: rgba(235, 235, 245, .55);
+  transition: transform .22s ease, color .15s ease;
+}
+.glass-select-chevron svg { width: 18px; height: 18px; fill: currentColor; }
+.glass-select-trigger[aria-expanded="true"] .glass-select-chevron {
+  transform: rotate(180deg); color: #3b9dff;
 }
 .glass-chooser-backdrop {
   position: fixed; inset: 0; z-index: 99990;
@@ -3344,7 +3346,7 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       trigger.className = "glass-select-trigger";
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-expanded", "false");
-      trigger.innerHTML = `<span class="glass-select-label"></span><span class="glass-select-chevron" aria-hidden="true">⌄</span>`;
+      trigger.innerHTML = `<span class="glass-select-label"></span><span class="glass-select-chevron" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></span>`;
       if (select.style.marginBottom) trigger.style.marginBottom = select.style.marginBottom;
       select.classList.add("glass-select-native");
       select.setAttribute("aria-hidden", "true");
