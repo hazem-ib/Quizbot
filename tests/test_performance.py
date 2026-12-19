@@ -1,4 +1,5 @@
 import gzip
+import json
 import pathlib
 import time
 import unittest
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 import api.index as index
 
 
-HTML = pathlib.Path("public/index.html").read_text(encoding="utf-8")
+HTML = pathlib.Path("public/index.html").read_text(encoding="utf-8").replace(
+    "/*__QUIZBOT_LOCALES__*/null",
+    json.dumps(index._LOCALES, ensure_ascii=False), 1)
 
 
 class CompressionAndStaticCacheTests(unittest.TestCase):

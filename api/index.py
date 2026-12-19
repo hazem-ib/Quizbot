@@ -58,21 +58,41 @@ from telegram.ext import (
 
 
 
-# --- Bilingual UI (English default, Arabic preserved) -------------------
-# Arabic remains the source text everywhere; when a user's language is
-# English (the default), outgoing bot text/buttons are translated through
-# api/i18n_en.json. Switching back to Arabic simply stops translating, so
-# no Arabic copy is ever deleted. The Mini App uses the same dictionary.
-def _load_i18n_en():
+# --- Language files (English shown, Arabic preserved) -----------------
+# One file per language in api/locales/ (en.json, ar.json) sharing the
+# same stable keys under "strings". Arabic is the source text in the
+# markup/code; outgoing bot text/buttons are translated through the
+# paired keys. Adding a language later is just a new file in that
+# folder -- the loader discovers it and no interface logic changes.
+# There is intentionally no language button in the UI right now.
+def _load_locales():
+    """Discover api/locales/<code>.json files -> {code: {key: text}}."""
+    locales = {}
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "locales")
     try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "i18n_en.json")
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-        return {str(k): str(v) for k, v in data.items() if k and v}
-    except Exception:
-        return {}
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return locales
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                data = json.load(fh)
+            strings = data.get("strings") if isinstance(data, dict) else None
+            if isinstance(strings, dict) and strings:
+                locales[name[:-5]] = {str(k): str(v) for k, v in strings.items() if k and v}
+        except Exception:
+            continue
+    return locales
 
-_I18N_EN = _load_i18n_en()
+_LOCALES = _load_locales()
+# Arabic source text -> English, paired by the shared stable keys.
+_I18N_EN = {
+    _LOCALES["ar"][key]: text
+    for key, text in _LOCALES.get("en", {}).items()
+    if key in _LOCALES.get("ar", {})
+}
 _I18N_LONG = sorted((k for k in _I18N_EN if len(k) >= 12), key=len, reverse=True)
 _USER_LANG_CACHE: Dict[Any, str] = {}
 _I18N_PATTERNS = [
@@ -2154,6 +2174,12 @@ def _load_home_page():
                 return _home_cache
             with open(path, "rb") as f:
                 raw = f.read()
+            # Inject the language files so the Mini App reads the same
+            # api/locales/*.json dictionaries as the bot (no copy in HTML).
+            marker = b"/*__QUIZBOT_LOCALES__*/null"
+            if marker in raw:
+                payload = json.dumps(_LOCALES, ensure_ascii=False).encode("utf-8")
+                raw = raw.replace(marker, payload, 1)
             entry = {
                 "key": key,
                 "raw": raw,
