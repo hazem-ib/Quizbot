@@ -646,7 +646,7 @@ class StartAttemptTests(Base):
         self.assertEqual(result["attempt"]["duration_minutes"], 0)
         insert = [p for q, p in state.queries
                   if "INSERT INTO online_exam_attempts" in q][0]
-        self.assertIsNone(insert[-2])  # expires_at
+        self.assertIsNone(insert[-4])  # expires_at
         state = self.start_state()
         result = self.run_as(
             STUDENT, state, start_online_exam_attempt, 7, "init",
@@ -660,7 +660,7 @@ class StartAttemptTests(Base):
         self.assertEqual(result["attempt"]["question_seconds"], 60)
         insert = [p for q, p in state.queries
                   if "INSERT INTO online_exam_attempts" in q][0]
-        self.assertEqual(insert[-1], 60)  # stored for resume
+        self.assertEqual(insert[-3], 60)  # stored for resume
         # User can change it, including disabling (0).
         for chosen in (30, 0):
             state = self.start_state(row=exam_row(question_seconds=60))
@@ -684,6 +684,39 @@ class StartAttemptTests(Base):
             index.OnlineExamSaveReq(title="t", bank_ids=[4],
                                     question_seconds=9999),
             FakeCursor(FakeState(fetchall=[[(4,)]]))))
+
+    def test_preview_count_live_with_section_and_category(self):
+        from api.index import preview_online_exam_count, ExamPreviewReq
+        rows = question_rows()
+        state = FakeState(fetchone=[exam_row()], fetchall=[rows])
+        result = self.run_as(STUDENT, state, preview_online_exam_count, 7,
+                             ExamPreviewReq(), "init")
+        self.assertGreater(result["effective_question_count"], 0)
+        state = FakeState(fetchone=[exam_row()], fetchall=[rows])
+        excluded_all = self.run_as(
+            STUDENT, state, preview_online_exam_count, 7,
+            ExamPreviewReq(excluded_categories=["Final 2026", "cat", ""]),
+            "init")
+        self.assertLess(excluded_all["effective_question_count"],
+                        result["effective_question_count"])
+
+    def test_own_history_lists_attempts_with_score_and_time(self):
+        from api.index import list_own_exam_history
+        row = (99, 7, "امتحان تجريبي", "محاضرة ١", ["Final 2026"], 8, 10,
+               80.0, True, BASE_DT, BASE_DT + timedelta(minutes=12), 60,
+               True, "published")
+        state = FakeState(fetchall=[[row]])
+        result = self.run_as(STUDENT, state, list_own_exam_history, "init")
+        item = result["history"][0]
+        self.assertEqual(item["score"], 8)
+        self.assertEqual(item["percent"], 80.0)
+        self.assertEqual(item["section_title"], "محاضرة ١")
+        self.assertEqual(item["excluded_categories"], ["Final 2026"])
+        self.assertEqual(item["duration_seconds"], 720)
+        self.assertTrue(item["submitted"])
+        query, params = state.queries[0]
+        self.assertIn("a.user_id = %s", query)
+        self.assertEqual(params, (STUDENT["user_id"],))
 
     def test_resume_active_attempt(self):
         active = (99, BASE_DT, BASE_DT + timedelta(minutes=30),
@@ -769,13 +802,16 @@ class AnswerSubmitTests(Base):
             STUDENT, row, ExamAnswerItem(question_id=13, text="  "))
         self.assertEqual(result, {"saved": True})
 
-    def test_answer_other_modes_reveal_nothing(self):
-        for mode in ("after_submit", "never"):
+    def test_answer_feedback_is_immediate_in_every_mode(self):
+        # Quiz model: correct/wrong + explanation right after answering.
+        for mode in ("after_question", "after_submit", "never"):
             with self.subTest(mode=mode):
                 result, _ = self.answer(
                     STUDENT, attempt_row(explanation_mode=mode),
-                    ExamAnswerItem(question_id=11, selected_index=1))
-                self.assertEqual(result, {"saved": True})
+                    ExamAnswerItem(question_id=11, selected_index=0))
+                self.assertFalse(result["correct"])
+                self.assertEqual(result["correct_index"], 1)
+                self.assertEqual(result["explanation"], "because B")
 
     def test_answer_guards(self):
         item = ExamAnswerItem(question_id=11, selected_index=1)
@@ -829,15 +865,15 @@ class AnswerSubmitTests(Base):
             ])
         self.assertEqual(result["percent"], 50.0)
         self.assertFalse(result["passed"])
-        self.assertNotIn("review", result)
-        self.assertNotIn("because", json.dumps(result))
+        self.assertIn("review", result)
+        self.assertIn("because", json.dumps(result))
 
     def test_submit_hidden_result(self):
         result, _ = self.submit(attempt_row(show_result=False), [
             ExamAnswerItem(question_id=11, selected_index=1),
         ])
         self.assertTrue(result["submitted"])
-        for hidden in ("score", "total_mcq", "percent", "passed", "review"):
+        for hidden in ("score", "total_mcq", "percent", "passed"):
             self.assertNotIn(hidden, result)
 
     def test_submit_all_written_percent_null(self):
