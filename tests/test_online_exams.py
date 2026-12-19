@@ -511,6 +511,16 @@ class ExamCrudTests(Base):
             [(c["name"], c["question_count"], c["excluded"]) for c in categories],
             [("Final 2026", 2, True), ("Quizzes", 1, False)])
 
+    def test_frontend_save_flow_has_no_schedule_leftovers(self):
+        # Regression: "Can't find variable: opensAt" on Hazem's device
+        # after open/close scheduling was removed from the form.
+        from pathlib import Path
+        html = Path("public/index.html").read_text(encoding="utf-8")
+        for leftover in ("opensAt", "closesAt", "opens_at", "closes_at",
+                         "maxAttempts", "max_attempts"):
+            self.assertNotIn(leftover, html)
+        self.assertIn("async function saveExam()", html)
+
     def test_empty_form_dates_and_bank_ids_accepted(self):
         req = OnlineExamSaveReq(title="x", bank_ids=None,
                                 opens_at="", closes_at="  ")
