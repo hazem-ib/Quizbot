@@ -1269,6 +1269,81 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .saved-question-detail { margin-top:10px; }
 .exam-review-item { padding: 13px 0; border-bottom: .5px solid var(--hairline); }
 .exam-review-item:last-child { border-bottom: none; }
+
+/* ===== Unified button system (QA pass) =====
+   One size/radius/padding scale for every pressable element:
+   primary 50px pill, secondary glass pill, small 40px pill,
+   chips/format 38px. No hover lift (layout glitch), no coloured
+   glow, bot colours only, comfortable touch targets. */
+button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.btn {
+  min-height: 50px; padding: 12px 20px; border-radius: 999px;
+  font-size: .95rem; font-weight: 700; line-height: 1.35;
+  text-align: center; overflow-wrap: anywhere; white-space: normal;
+  background: linear-gradient(160deg, rgba(58,62,74,.72), rgba(38,40,46,.92));
+  color: #64b5ff; border: .5px solid rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 3px 10px rgba(0,0,0,.25);
+}
+.btn .ico { width: 19px; height: 19px; flex: 0 0 auto; }
+.btn-primary-glass {
+  background: linear-gradient(180deg, #2f9bff, #0a84ff); color: #fff;
+  border-color: rgba(255,255,255,.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px rgba(0,0,0,.3);
+}
+.btn-outline { background: rgba(120,130,150,.2); color: #fff; border-color: rgba(255,255,255,.16); }
+.btn-success { background: rgba(10,132,255,.18); color: #8bc4ff; border-color: rgba(10,132,255,.28); }
+.btn-danger { background: rgba(255,69,58,.14); color: #ff6961; border-color: rgba(255,69,58,.22); }
+.btn-sm {
+  min-height: 40px; padding: 8px 16px !important; font-size: .84rem !important;
+  border-radius: 999px; width: auto;
+}
+.btn:active:not(:disabled), .fmt-btn:active, .cat-chip:active,
+.exam-option:active:not(:disabled), .saved-question-head:active {
+  opacity: .72; transform: scale(.985);
+}
+.btn:disabled, .fmt-btn:disabled { opacity: .38; cursor: default; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(:disabled):hover { transform: none; border-color: rgba(255,255,255,.2); }
+  .btn-primary-glass:not(:disabled):hover { background: linear-gradient(180deg, #3ea2ff, #0a84ff); }
+}
+.row-actions { gap: 8px; }
+.row-actions .btn { flex: 1 1 auto; width: auto; }
+.bank-actions-grid .btn, .bank-secondary-bar .btn { width: 100%; }
+.cat-chip {
+  min-height: 38px; display: inline-flex; align-items: center;
+  padding: 8px 15px; font-size: .82rem; font-weight: 650;
+  background: rgba(58,62,74,.72); color: #d1d1d6;
+  border: .5px solid rgba(255,255,255,.13);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1);
+}
+.cat-chip.selected { background: rgba(10,132,255,.2); color: #8bc4ff; border-color: rgba(10,132,255,.6); }
+.fmt-btn {
+  min-height: 40px; padding: 8px 15px; border-radius: 999px;
+  background: rgba(58,62,74,.72); color: var(--text);
+  border: .5px solid rgba(255,255,255,.13); font-size: .84rem; font-weight: 650;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1);
+}
+.exam-option {
+  min-height: 54px; border-radius: 18px; padding: 14px 15px;
+  background: linear-gradient(160deg, rgba(58,62,74,.55), rgba(38,40,46,.88));
+  border: 1px solid rgba(255,255,255,.1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+.saved-question-head {
+  min-height: 52px; border-radius: 18px;
+  background: linear-gradient(160deg, rgba(58,62,74,.55), rgba(38,40,46,.88));
+  border: 1px solid rgba(255,255,255,.1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+.exam-nav-row.exam-nav-small .btn { min-height: 44px; min-width: 104px; padding: 9px 20px !important; font-size: .88rem !important; }
+.runtime-error-close { min-height: 38px; padding: 7px 16px; }
+.question-order-grip, .bank-order-grip { min-width: 40px; min-height: 44px; }
+.glass-choice { min-height: 52px; }
+.glass-choice-inline, .cq-availability-tags label.glass-choice { min-height: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .fmt-btn, .cat-chip, .exam-option, .saved-question-head { transition: none; }
+  .btn:active:not(:disabled) { transform: none; }
+}
 </style>
 </head>
 <body>
@@ -4915,6 +4990,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             else if (optionIndex === answer.selected_index) cls = "is-selected";
             return `
             <button type="button" class="exam-option ${cls}" data-exam-option="${optionIndex}"
+              onclick="chooseExamOption(${optionIndex})"
               ${locked && feedback ? "disabled" : ""}>
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
               <span>${escHtml(option)}</span>
@@ -5145,6 +5221,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     document.addEventListener("click", event => {
       const btn = event.target.closest && event.target.closest("[data-exam-option]");
       if (!btn || btn.disabled) return;
+      // Inline onclick is the primary path (survives any delegation
+      // failure in Telegram WebViews); this listener is only a
+      // fallback and must not double-register the same tap.
+      if (btn.dataset.examTapHandled) return;
       primeExamAudio();
       chooseExamOption(Number(btn.dataset.examOption));
     });
@@ -5152,6 +5232,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     async function chooseExamOption(optionIndex) {
       const state = examAttemptState;
       if (!state || state.submitting) return;
+      primeExamAudio();
+      try {
+        document.querySelectorAll("[data-exam-option]").forEach(el => {
+          el.dataset.examTapHandled = "1";
+        });
+      } catch (_) {}
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
       if (current.locked && current.feedback) return;
@@ -8806,7 +8892,36 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
     }
 
+
+    // QA pass: every button is type=button (never an implicit submit)
+    // and an accidental double-tap on the same action button within
+    // 450ms is ignored, so async actions cannot fire twice. Exam
+    // options/navigation keep their own instant handling.
+    function initButtonGuards() {
+      const stamp = button => { if (!button.getAttribute("type")) button.setAttribute("type", "button"); };
+      document.querySelectorAll("button").forEach(stamp);
+      try {
+        new MutationObserver(mutations => {
+          for (const m of mutations) m.addedNodes.forEach(node => {
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            if (node.tagName === "BUTTON") stamp(node);
+            else if (node.querySelectorAll) node.querySelectorAll("button").forEach(stamp);
+          });
+        }).observe(document.body, { childList: true, subtree: true });
+      } catch (_) {}
+      document.addEventListener("click", event => {
+        const button = event.target.closest ? event.target.closest("button.btn, button.fmt-btn") : null;
+        if (button && button.hasAttribute("data-exam-option")) return;
+        if (!button || button.disabled) return;
+        const now = Date.now();
+        const last = Number(button.dataset.qaLastTap || 0);
+        if (now - last < 450) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+        button.dataset.qaLastTap = String(now);
+      }, true);
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
+      initButtonGuards();
       initGlassChoosers();
       initLiquidDockSwipe();
       initApp();

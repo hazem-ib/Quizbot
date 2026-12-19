@@ -571,7 +571,7 @@ class ExamCrudTests(Base):
         self.assertIn('data-exam-option="${optionIndex}"', html)
         self.assertIn('closest("[data-exam-option]")', html)
         self.assertIn("selected_index: optionIndex, locked: false, feedback: null", html)
-        self.assertNotIn('onclick="chooseExamOption(', html)
+        self.assertIn('onclick="chooseExamOption(${optionIndex})"', html)
         # Progress shows only question X of Y during the run.
         self.assertIn("سؤال ${escHtml(state.index + 1)} من ${escHtml(total)}", html)
         self.assertNotIn("أجبت عن ${escHtml(answered)}", html)
