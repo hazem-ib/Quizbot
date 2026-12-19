@@ -1873,6 +1873,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               <input type="number" id="examDuration" min="0" max="1440" value="30" />
             </div>
             <div>
+              <label for="examQuestionSeconds">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال، ويمكن للمستخدم تعديلها):</label>
+              <input type="number" id="examQuestionSeconds" min="0" max="3600" value="0" />
+              <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">مدة السؤال مستقلة عن مدة الاختبار الكلية: عند انتهاء مدة السؤال ينتقل المستخدم تلقائيًا إلى السؤال التالي، وتظل مدة الاختبار الكلية سارية حتى تنتهي.</div>
+            </div>
+            <div>
               <label for="examPassPercent">نسبة النجاح ٪:</label>
               <input type="number" id="examPassPercent" min="0" max="100" value="60" />
             </div>
@@ -3982,6 +3987,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       }
       chips.push(exam.duration_minutes
         ? `المدة ${escHtml(exam.duration_minutes)} دقيقة` : "بدون مدة محددة");
+      if (exam.question_seconds) chips.push(`لكل سؤال ${escHtml(exam.question_seconds)} ثانية`);
       if (exam.pass_percent != null) chips.push(`النجاح من ${escHtml(exam.pass_percent)}٪`);
       chips.push("محاولات غير محدودة");
       if (forAdmin && exam.attempts_count != null) {
@@ -4115,6 +4121,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <label style="display:block; margin-top:10px;">مدة المحاولة بالدقائق (0 = بدون مؤقّت):
               <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(exam.id)}" value="${escHtml(exam.duration_minutes || 0)}" />
             </label>
+            <label style="display:block; margin-top:10px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
+              <input type="number" min="0" max="3600" id="examQuestionSecondsChoice-${escHtml(exam.id)}" value="${escHtml(exam.question_seconds || 0)}" />
+            </label>
+            <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">عند انتهاء مدة السؤال تنتقل تلقائيًا إلى السؤال التالي مع حفظ إجابتك، ومدة الاختبار الكلية تظل سارية.</div>
             <div class="row-actions">
               <button class="btn btn-primary-glass" ${canStart ? "" : "disabled"}
                 onclick="startExam(${safeIdArg(exam.id)})">
@@ -4169,6 +4179,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examBankMode").value = "all";
       document.getElementById("examQuestionCount").value = "";
       document.getElementById("examDuration").value = 30;
+      document.getElementById("examQuestionSeconds").value = 0;
       document.getElementById("examPassPercent").value = 60;
       document.getElementById("examExplanationMode").value = "after_submit";
       document.getElementById("examStatus").value = "draft";
@@ -4199,6 +4210,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       toggleExamBankMode();
       document.getElementById("examQuestionCount").value = exam.question_count ? exam.question_count : "";
       document.getElementById("examDuration").value = exam.duration_minutes != null ? exam.duration_minutes : 0;
+      document.getElementById("examQuestionSeconds").value = exam.question_seconds != null ? exam.question_seconds : 0;
       document.getElementById("examPassPercent").value = exam.pass_percent != null ? exam.pass_percent : 60;
       document.getElementById("examExplanationMode").value = exam.explanation_mode || "after_submit";
       document.getElementById("examStatus").value = exam.status || "draft";
@@ -4235,6 +4247,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         bank_ids: bankIds,
         question_count: questionCount > 0 ? Math.round(questionCount) : 0,
         duration_minutes: Math.max(0, Math.round(Number(document.getElementById("examDuration").value) || 0)),
+        question_seconds: Math.max(0, Math.min(3600, Math.round(Number(document.getElementById("examQuestionSeconds").value) || 0))),
         shuffle_questions: document.getElementById("examShuffleQuestions").checked,
         shuffle_options: document.getElementById("examShuffleOptions").checked,
         explanation_mode: document.getElementById("examExplanationMode").value,
@@ -4476,6 +4489,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           : null;
         const payload = {};
         if (chosenDuration != null) payload.duration_minutes = chosenDuration;
+        const questionSecondsInput = document.getElementById(`examQuestionSecondsChoice-${examId}`);
+        if (questionSecondsInput) {
+          payload.question_seconds = Math.max(0, Math.min(3600,
+            Math.round(Number(questionSecondsInput.value) || 0)));
+        }
         if (sectionKey) payload.section_key = sectionKey;
         const chooserCategories = document.getElementById("examChooserCategories");
         if (chooserCategories) {
@@ -4503,6 +4521,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           answers: new Map(),
           index: 0,
           deadline: null,
+          questionSeconds: Math.max(0, Number(attempt.question_seconds != null
+            ? attempt.question_seconds : exam.question_seconds) || 0),
+          questionDeadline: null,
+          questionTimerIndex: -1,
+          questionExpiring: false,
           submitting: false,
         };
         const durationMinutes = Number(attempt.duration_minutes != null
@@ -4562,7 +4585,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
                 سؤال ${escHtml(state.index + 1)} من ${escHtml(total)} · أجبت عن ${escHtml(answered)}
               </div>
             </div>
-            ${state.deadline ? `<span class="exam-timer" id="examTimer">--:--</span>` : ""}
+            <span style="display:flex; gap:6px;">
+              ${state.questionSeconds ? `<span class="exam-timer" id="examQuestionTimer" title="الوقت المتبقي لهذا السؤال">--:--</span>` : ""}
+              ${state.deadline ? `<span class="exam-timer" id="examTimer">--:--</span>` : ""}
+            </span>
           </div>
           <div class="exam-progress-track">
             <div class="exam-progress-fill" style="width:${Math.round(((state.index + 1) / total) * 100)}%;"></div>
@@ -4618,6 +4644,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <button class="btn btn-outline" style="flex:0 0 auto; width:auto;" onclick="exitExamRunner()">خروج</button>
           </div>
         </div>`;
+      if (state.questionSeconds && state.questionTimerIndex !== state.index) {
+        state.questionTimerIndex = state.index;
+        state.questionDeadline = Date.now() + state.questionSeconds * 1000;
+      }
       updateExamTimerLabel();
     }
 
@@ -4722,23 +4752,57 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
     }
 
+    function formatExamClock(remaining) {
+      return `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
+    }
     function updateExamTimerLabel() {
       const state = examAttemptState;
+      if (!state) return;
       const label = document.getElementById("examTimer");
-      if (!state || !state.deadline || !label) return;
-      const remaining = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
-      label.textContent = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
-      label.classList.toggle("is-low", remaining <= 60);
+      if (label && state.deadline) {
+        const remaining = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
+        label.textContent = formatExamClock(remaining);
+        label.classList.toggle("is-low", remaining <= 60);
+      }
+      const questionLabel = document.getElementById("examQuestionTimer");
+      if (questionLabel && state.questionDeadline) {
+        const remaining = Math.max(0, Math.ceil((state.questionDeadline - Date.now()) / 1000));
+        questionLabel.textContent = formatExamClock(remaining);
+        questionLabel.classList.toggle("is-low", remaining <= 10);
+      }
+    }
+    async function expireExamQuestion() {
+      const state = examAttemptState;
+      if (!state || state.submitting || state.questionExpiring) return;
+      state.questionExpiring = true;
+      try {
+        await flushExamWrittenAnswer();
+        if (examAttemptState !== state || state.submitting) return;
+        if (state.index >= state.questions.length - 1) {
+          showToast("انتهت مدة السؤال الأخير، جارٍ التسليم تلقائياً.", 3600, "warning");
+          await submitExam(true);
+        } else {
+          showToast("انتهت مدة هذا السؤال، تم الانتقال إلى السؤال التالي.", 3000, "warning");
+          state.index += 1;
+          renderExamQuestion();
+          document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+        }
+      } finally {
+        if (examAttemptState === state) state.questionExpiring = false;
+      }
     }
     function startExamTimer() {
       stopExamTimer();
-      if (!examAttemptState || !examAttemptState.deadline) return;
+      if (!examAttemptState || (!examAttemptState.deadline && !examAttemptState.questionSeconds)) return;
       examTimerInterval = setInterval(() => {
         updateExamTimerLabel();
-        if (examAttemptState && examAttemptState.deadline &&
-            Date.now() >= examAttemptState.deadline && !examAttemptState.submitting) {
+        const state = examAttemptState;
+        if (!state || state.submitting) return;
+        if (state.deadline && Date.now() >= state.deadline) {
           showToast("انتهت مدة الاختبار، جارٍ التسليم تلقائياً.", 3600, "warning");
           submitExam(true);
+        } else if (state.questionDeadline && Date.now() >= state.questionDeadline) {
+          expireExamQuestion();
         }
       }, 500);
     }

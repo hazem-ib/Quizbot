@@ -558,6 +558,7 @@ _ONLINE_EXAMS_DDL = (
                         bank_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
                         question_count INTEGER NOT NULL DEFAULT 0,
                         duration_minutes INTEGER NOT NULL DEFAULT 0,
+                        question_seconds INTEGER NOT NULL DEFAULT 0,
                         shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
                         shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
                         explanation_mode TEXT NOT NULL DEFAULT 'after_submit',
@@ -588,11 +589,14 @@ _ONLINE_EXAMS_DDL = (
                         passed BOOLEAN,
                         started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
                         submitted_at TIMESTAMP WITH TIME ZONE,
-                        expires_at TIMESTAMP WITH TIME ZONE
+                        expires_at TIMESTAMP WITH TIME ZONE,
+                        question_seconds INTEGER NOT NULL DEFAULT 0
                     )
                 """,
     "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS allow_section_selection BOOLEAN NOT NULL DEFAULT TRUE",
     "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS question_seconds INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS question_seconds INTEGER NOT NULL DEFAULT 0",
     "CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)",
@@ -1999,6 +2003,7 @@ class OnlineExamSaveReq(BaseModel):
     bank_ids: List[int] = Field(default_factory=list)
     question_count: Optional[int] = 0
     duration_minutes: int = 0
+    question_seconds: int = 0
     shuffle_questions: bool = False
     shuffle_options: bool = False
     explanation_mode: str = "after_submit"
@@ -2012,7 +2017,7 @@ class OnlineExamSaveReq(BaseModel):
     excluded_categories: List[str] = Field(default_factory=list)
 
     @field_validator(
-        "bank_ids", "question_count", "duration_minutes",
+        "bank_ids", "question_count", "duration_minutes", "question_seconds",
         "pass_percent", "max_attempts", mode="before",
     )
     @classmethod
@@ -2053,6 +2058,9 @@ class ExamStartReq(BaseModel):
     # Student-chosen duration for this attempt; None = exam default,
     # 0 = no timer.
     duration_minutes: Optional[int] = None
+    # Seconds allowed per question for this attempt; None = exam
+    # default, 0 = no per-question limit.
+    question_seconds: Optional[int] = None
     # "bank_id:title_id" chosen by the user, or None for all sections.
     section_key: Optional[str] = None
     excluded_categories: List[str] = Field(default_factory=list)
@@ -6840,7 +6848,8 @@ _EXAM_COLUMNS = (
     "e.duration_minutes, e.shuffle_questions, e.shuffle_options, "
     "e.explanation_mode, e.show_result, e.pass_percent, e.max_attempts, "
     "e.opens_at, e.closes_at, e.status, e.created_by, e.created_at, "
-    "e.updated_at, e.allow_section_selection, e.excluded_categories"
+    "e.updated_at, e.allow_section_selection, e.excluded_categories, "
+    "e.question_seconds"
 )
 _EXAM_COUNT_COLUMNS = (
     "(SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id), "
@@ -6932,8 +6941,8 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
     closes_at = _aware_dt(row[13])
     status = row[14] or "draft"
     max_attempts = int(row[11] or 0)
-    attempts_used = int(row[21] or 0) if len(row) > 21 and row[21] is not None else 0
-    active_attempt_id = row[22] if len(row) > 22 else None
+    attempts_used = int(row[22] or 0) if len(row) > 22 and row[22] is not None else 0
+    active_attempt_id = row[23] if len(row) > 23 else None
 
     can_start = True
     reason = None
@@ -6953,7 +6962,7 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
     if requested_count < 0:
         requested_count = 0
     available_count = (
-        int(row[23] or 0) if len(row) > 23 and row[23] is not None else None
+        int(row[24] or 0) if len(row) > 24 and row[24] is not None else None
     )
     effective_count = (
         min(requested_count, available_count)
@@ -6980,6 +6989,7 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
         "status": status,
         "allow_section_selection": bool(row[18]) if len(row) > 18 and row[18] is not None else True,
         "excluded_categories": [str(v) for v in _json_list(row[19])] if len(row) > 19 else [],
+        "question_seconds": int(row[20] or 0) if len(row) > 20 else 0,
         "created_at": _iso_dt(row[16]),
         "updated_at": _iso_dt(row[17]),
         "attempts_used": attempts_used,
@@ -6998,7 +7008,7 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
         exam["bank_ids"] = bank_ids
         exam["created_by"] = row[15]
         exam["attempts_count"] = (
-            int(row[20] or 0) if len(row) > 20 and row[20] is not None else 0
+            int(row[21] or 0) if len(row) > 21 and row[21] is not None else 0
         )
     return exam
 
@@ -7064,6 +7074,7 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
         else _bounded_int(raw_count, "عدد الأسئلة", 100000)
     )
     duration_minutes = _bounded_int(req.duration_minutes, "مدة الاختبار بالدقائق", 1440)
+    question_seconds = _bounded_int(req.question_seconds, "مدة السؤال بالثواني", 3600)
     max_attempts = 0  # attempts are always unlimited
 
     pass_percent = req.pass_percent
@@ -7094,6 +7105,7 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
         "bank_ids": bank_ids,
         "question_count": question_count,
         "duration_minutes": duration_minutes,
+        "question_seconds": question_seconds,
         "shuffle_questions": bool(req.shuffle_questions),
         "shuffle_options": bool(req.shuffle_options),
         "explanation_mode": explanation_mode,
@@ -7160,8 +7172,9 @@ def create_online_exam(
                    (title, description, bank_ids, question_count, duration_minutes,
                     shuffle_questions, shuffle_options, explanation_mode, show_result,
                     pass_percent, max_attempts, opens_at, closes_at, status,
-                    allow_section_selection, excluded_categories, created_by)
-                   VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    allow_section_selection, excluded_categories, question_seconds,
+                    created_by)
+                   VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                    RETURNING id""",
                 (
                     data["title"], data["description"],
@@ -7172,7 +7185,7 @@ def create_online_exam(
                     data["max_attempts"], data["opens_at"], data["closes_at"],
                     data["status"], data["allow_section_selection"],
                     json.dumps(data["excluded_categories"], ensure_ascii=False),
-                    user["user_id"],
+                    data["question_seconds"], user["user_id"],
                 ),
             )
             exam_id = c.fetchone()[0]
@@ -7204,7 +7217,7 @@ def update_online_exam(
                        show_result = %s, pass_percent = %s, max_attempts = %s,
                        opens_at = %s, closes_at = %s, status = %s,
                        allow_section_selection = %s, excluded_categories = %s::jsonb,
-                       updated_at = NOW()
+                       question_seconds = %s, updated_at = NOW()
                    WHERE id = %s RETURNING id""",
                 (
                     data["title"], data["description"],
@@ -7215,7 +7228,7 @@ def update_online_exam(
                     data["max_attempts"], data["opens_at"], data["closes_at"],
                     data["status"], data["allow_section_selection"],
                     json.dumps(data["excluded_categories"], ensure_ascii=False),
-                    exam_id,
+                    data["question_seconds"], exam_id,
                 ),
             )
             if not c.fetchone():
@@ -7648,6 +7661,7 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "exam_id": exam["id"],
         "exam_title": exam["title"],
         "duration_minutes": exam["duration_minutes"],
+        "question_seconds": int(exam.get("question_seconds") or 0),
         "explanation_mode": exam["explanation_mode"],
         "show_result": exam["show_result"],
         "started_at": _iso_dt(started_at),
@@ -7683,7 +7697,8 @@ def start_online_exam_attempt(
             exam = _exam_dict(row, manager, now)
 
             c.execute(
-                """SELECT id, started_at, expires_at, questions_snapshot, answers
+                """SELECT id, started_at, expires_at, questions_snapshot, answers,
+                          question_seconds
                    FROM online_exam_attempts
                    WHERE exam_id = %s AND user_id = %s AND submitted_at IS NULL
                      AND (expires_at IS NULL OR expires_at > NOW())
@@ -7695,7 +7710,9 @@ def start_online_exam_attempt(
                 snapshot = _json_list(active[3])
                 answers = _normalize_exam_answers(active[4])
                 attempt = _attempt_payload(
-                    active[0], exam, active[1], active[2], snapshot, answers,
+                    active[0],
+                    {**exam, "question_seconds": int(active[5] or 0) if len(active) > 5 else exam["question_seconds"]},
+                    active[1], active[2], snapshot, answers,
                     resumed=True,
                 )
                 return {**attempt, "attempt": attempt}
@@ -7742,7 +7759,13 @@ def start_online_exam_attempt(
                 if isinstance(req.duration_minutes, bool) or not isinstance(req.duration_minutes, int) or req.duration_minutes < 0 or req.duration_minutes > 1440:
                     raise HTTPException(status_code=400, detail="مدة المحاولة غير صالحة.")
                 chosen_duration = req.duration_minutes
-            exam = {**exam, "duration_minutes": chosen_duration}
+            chosen_question_seconds = exam["question_seconds"]
+            if req is not None and req.question_seconds is not None:
+                if isinstance(req.question_seconds, bool) or not isinstance(req.question_seconds, int) or req.question_seconds < 0 or req.question_seconds > 3600:
+                    raise HTTPException(status_code=400, detail="مدة السؤال غير صالحة.")
+                chosen_question_seconds = req.question_seconds
+            exam = {**exam, "duration_minutes": chosen_duration,
+                    "question_seconds": chosen_question_seconds}
             expires_at = (
                 now + timedelta(minutes=chosen_duration)
                 if chosen_duration > 0 else None
@@ -7750,12 +7773,13 @@ def start_online_exam_attempt(
             c.execute(
                 """INSERT INTO online_exam_attempts
                    (exam_id, user_id, user_name, questions_snapshot, answers,
-                    started_at, expires_at)
-                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s)
+                    started_at, expires_at, question_seconds)
+                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s, %s)
                    RETURNING id, started_at, expires_at""",
                 (
                     exam_id, user["user_id"], user.get("name") or "مستخدم",
                     json.dumps(snapshot, ensure_ascii=False), now, expires_at,
+                    chosen_question_seconds,
                 ),
             )
             inserted = c.fetchone()
