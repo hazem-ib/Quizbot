@@ -1115,9 +1115,9 @@ class DocumentStructureTests(unittest.TestCase):
         self.assertEqual(html.attrs.get("lang"), "ar")
         self.assertEqual(html.attrs.get("dir"), "rtl")
 
-    def test_title_is_arabic(self):
+    def test_title_is_english(self):
         title = next(n for n in ALL_NODES if n.tag == "title")
-        self.assertIn("الاختبارات", title.text())
+        self.assertIn("Quiz and Exam Management", title.text())
 
     def test_charset_and_viewport_meta(self):
         metas = [n for n in ALL_NODES if n.tag == "meta"]
@@ -2354,11 +2354,11 @@ class ErrorOverlayBehaviourTests(NodeBehaviourCase):
     def test_post_auth_error_is_dismissible_banner(self):
         r = self.R["error_banner"]
         self.assertEqual(r["role"], "alert")
-        self.assertIn("حدث خطأ غير متوقع، لكن يمكنك متابعة العمل: later <b>fail</b>",
+        self.assertIn("An unexpected error occurred, but you can continue: later <b>fail</b>",
                       r["firstText"])
         self.assertIn("async nope", r["secondText"])  # banner reused/updated
         self.assertEqual(r["bannerCount"], 1)
-        self.assertEqual(r["closeLabel"], "إغلاق")
+        self.assertEqual(r["closeLabel"], "Close")
         self.assertTrue(r["removed"])
 
 

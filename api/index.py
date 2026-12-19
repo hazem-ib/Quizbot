@@ -455,8 +455,13 @@ async def _publish_bot_commands(bot=None):
         for scope in scopes:
             for language in languages:
                 await active_bot.set_my_commands(
-                    _bot_commands(language or "en"), scope=scope,
+                    _bot_commands("en"), scope=scope,
                     language_code=language)
+        menu_url = _configured_base_url()
+        if menu_url and menu_url.startswith("https://"):
+            await active_bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Manage Exams", web_app=WebAppInfo(url=menu_url)))
         stored = await active_bot.get_my_commands(
             scope=BotCommandScopeAllPrivateChats(), language_code="ar")
         names = [command.command for command in stored]
@@ -4363,15 +4368,15 @@ def build_bot_app(webapp_url: str = ""):
         catalog = {"enabled": bool(catalog.get("enabled")),
                    "quizzes": quiz_buttons}
         if not profile:
-            intro = "مرحبًا بك في الاختبارات الجماعية.\n\n"
+            intro = "Welcome to the group quizzes.\n\n"
             if catalog["quizzes"]:
-                intro += "اختر الاختبار الذي تريد البدء به. ستختار المحاضرة والوسوم من داخل الاختبار:"
+                intro += "Choose the quiz you want to start. You will pick the lecture and tags inside the quiz:"
             elif catalog_error:
-                intro += "تعذر تحميل قائمة الاختبارات مؤقتاً. حاول إرسال /start مرة أخرى بعد قليل."
+                intro += "The quiz list could not be loaded right now. Send /start again in a moment."
             elif catalog["enabled"]:
-                intro += "لا توجد اختبارات جماعية متاحة حالياً. حاول مرة أخرى لاحقاً."
+                intro += "No group quizzes are available right now. Try again later."
             else:
-                intro += "لا توجد اختبارات متاحة حالياً."
+                intro += "No quizzes are available right now."
             await update.effective_message.reply_text(
                 intro,
                 reply_markup=InlineKeyboardMarkup(quiz_buttons) if quiz_buttons else None,
@@ -4382,13 +4387,13 @@ def build_bot_app(webapp_url: str = ""):
         keyboard = []
         if url and url.startswith("https://"):
             keyboard.append([InlineKeyboardButton(
-                "فتح لوحة إدارة الاختبارات", web_app=WebAppInfo(url=url))])
+                "Open the exam management panel", web_app=WebAppInfo(url=url))])
         keyboard.extend(quiz_buttons)
         try:
             await update.effective_message.reply_text(
-                f"مرحباً <b>{html.escape(display_name)}</b> ({html.escape(str(profile.get('tag') or 'مشرف'))}).\n"
-                "اضغط على الزر لفتح لوحة الإدارة، أو اختر اختباراً جماعياً للبدء."
-                + ("\nتعذر تحميل قائمة الاختبارات مؤقتاً، حاول /start مرة أخرى بعد قليل."
+                f"Hello <b>{html.escape(display_name)}</b> ({html.escape(str(profile.get('tag') or 'Admin'))}).\n"
+                "Tap the button to open the management panel, or choose a group quiz to start."
+                + ("\nThe quiz list could not be loaded right now; send /start again in a moment."
                    if catalog_error else ""),
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None,
@@ -4396,7 +4401,7 @@ def build_bot_app(webapp_url: str = ""):
         except Exception:
             logger.exception("rich /start reply failed; sending plain fallback")
             await update.effective_message.reply_text(
-                f"مرحبًا {display_name}. مرحبًا بك في لوحة إدارة الاختبارات."
+                f"Hello {display_name}. Welcome to the exam management panel."
             )
 
     async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5073,7 +5078,7 @@ async def setup_webhook(
         )
         await _publish_bot_commands(bot_app.bot)
         await bot_app.bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
+            menu_button=MenuButtonWebApp(text="Manage Exams", web_app=WebAppInfo(url=base_url))
         )
     return {
         "status": "ok",

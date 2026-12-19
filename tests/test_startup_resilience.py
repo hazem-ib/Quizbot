@@ -203,5 +203,5 @@ class StartCatalogTests(unittest.TestCase):
 
     def test_catalog_failure_is_not_reported_as_empty(self):
         self.assertIn("catalog_error = True", SOURCE)
-        self.assertIn("تعذر تحميل قائمة الاختبارات مؤقتاً", SOURCE)
+        self.assertIn("The quiz list could not be loaded right now", SOURCE)
         self.assertIn("start catalog retry failed", SOURCE)
