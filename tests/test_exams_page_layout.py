@@ -137,3 +137,13 @@ class VisitorModeTests(unittest.TestCase):
         self.assertIn("العودة إلى صفحة الإدارة", HTML)
         self.assertIn("let visitorMode = false;", HTML)
         self.assertIn("function toggleVisitorMode()", HTML)
+
+
+class AdminPageOnlyTests(unittest.TestCase):
+    def test_no_embedded_student_experience_on_admin_page(self):
+        self.assertNotIn("تجربة الاختبار كمستخدم", HTML)
+        self.assertNotIn("بدء / معاينة كمستخدم", HTML)
+        self.assertIn('<div id="examStudentSection" style="display:none;">', HTML)
+        self.assertIn(
+            'studentSection.style.display = isStudentActor() ? "block" : "none";',
+            HTML)

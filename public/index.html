@@ -2132,7 +2132,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         <div id="examResultsBox"></div>
       </div>
 
-      <div id="examStudentSection">
+      <div id="examStudentSection" style="display:none;">
         <div id="examListView">
           <nav class="nav-bar exam-pane-slider" id="examPaneSlider" aria-label="أقسام الاختبارات الإلكترونية">
             <div class="nav-liquid-lens" id="examPaneLens"></div>
@@ -4331,11 +4331,16 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         adminSection.classList.toggle("perm-denied", Boolean(limitedAdmin));
         if (limitedAdmin) ensurePermBlurOverlay(adminSection);
       }
+      // Admin page is settings only: the student experience (with its
+      // slider) exists solely for students and visitor mode, reached
+      // through the compact «الدخول كزائر» header button.
+      const studentSection = document.getElementById("examStudentSection");
+      if (studentSection) {
+        studentSection.style.display = isStudentActor() ? "block" : "none";
+      }
       const heading = document.getElementById("examStudentHeading");
       if (heading) {
-        heading.innerHTML = manage
-          ? `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`
-          : `<svg class="ico"><use href="#i-exam"/></svg> الاختبارات`;
+        heading.innerHTML = `<svg class="ico"><use href="#i-exam"/></svg> الاختبارات`;
       }
       if (manage) renderExamBankChoices();
 
@@ -4352,9 +4357,6 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             </div>
             ${examMetaChipsHtml(exam, { forAdmin: true })}
             <div class="row-actions">
-              <button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(exam.id)})">
-                <svg class="ico ico-sm"><use href="#i-eye"/></svg> بدء / معاينة كمستخدم
-              </button>
               <button class="btn btn-sm btn-outline" onclick="editExam(${safeIdArg(exam.id)})">
                 <svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل
               </button>
@@ -5745,7 +5747,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       document.getElementById("examRunnerSection").innerHTML = "";
       document.getElementById("examResultSection").style.display = "none";
       document.getElementById("examResultSection").innerHTML = "";
-      document.getElementById("examStudentSection").style.display = "block";
+      document.getElementById("examStudentSection").style.display = isStudentActor() ? "block" : "none";
       const chooser = document.getElementById("examSectionChooser");
       if (chooser) { chooser.innerHTML = ""; chooser.style.display = "none"; }
       const listView = document.getElementById("examListView");
