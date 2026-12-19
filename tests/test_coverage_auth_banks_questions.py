@@ -2009,6 +2009,7 @@ EXPECTED_ROUTES = {
     '/api/saved-questions/{question_id}': ['DELETE'],
     '/api/exams/{exam_id}/status': ['PATCH'],
     '/api/exam_attempts/{attempt_id}/answer': ['POST'],
+    '/api/exam_attempts/{attempt_id}/answers': ['POST'],
     '/api/exam_attempts/{attempt_id}/submit': ['POST'],
     '/exam-categories': ['GET'],
     '/exams': ['GET', 'POST'],
@@ -2025,6 +2026,7 @@ EXPECTED_ROUTES = {
     '/saved-questions/{question_id}': ['DELETE'],
     '/exams/{exam_id}/status': ['PATCH'],
     '/exam_attempts/{attempt_id}/answer': ['POST'],
+    '/exam_attempts/{attempt_id}/answers': ['POST'],
     '/exam_attempts/{attempt_id}/submit': ['POST'],
     '/{full_path}': ['GET', 'POST'],
 }

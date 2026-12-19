@@ -1264,6 +1264,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-nav-row.exam-nav-small { justify-content: space-between; }
 .exam-nav-row.exam-nav-small .btn { flex: 0 0 auto; width: auto; min-width: 96px; padding: 8px 18px; font-size: .85rem; border-radius: 999px; }
 .exam-score-big { font-size: 2rem; font-weight: 800; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
+.saved-question-head { width:100%; display:block; text-align:right; background:var(--surface-2); color:var(--text); border:1.5px solid transparent; border-radius:16px; padding:12px 14px; cursor:pointer; font-size:.92rem; font-weight:700; line-height:1.6; }
+.saved-question-head span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.saved-question-detail { margin-top:10px; }
 .exam-review-item { padding: 13px 0; border-bottom: .5px solid var(--hairline); }
 .exam-review-item:last-child { border-bottom: none; }
 </style>
@@ -2301,6 +2304,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         <div class="switch-row">
           <span>خلط ترتيب الأسئلة عشوائياً</span>
           <input type="checkbox" id="pdfShuffleQuestions" />
+        </div>
+        <div class="switch-row">
+          <span>إرسال نسخة إضافية غير محلولة أيضاً</span>
+          <input type="checkbox" id="pdfIncludeUnsolved" />
         </div>
       </div>
 
@@ -4572,23 +4579,35 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
     let savedQuestionIds = new Set();
     async function toggleSaveQuestion(questionId, btn) {
+      // فوري في الواجهة؛ الحفظ في الخلفية مع إعادة محاولة. البطء كان
+      // انتظار الخادم ثم إعادة جلب قائمة المحفوظة كاملة ورسمها.
       const key = String(questionId);
-      try {
-        if (savedQuestionIds.has(key)) {
-          await api(`/api/saved-questions/${questionId}`, { method: "DELETE" });
-          savedQuestionIds.delete(key);
-          if (btn) btn.textContent = "حفظ السؤال";
-          showToast("أُزيل السؤال من الأسئلة المحفوظة.", 2800, "success");
-        } else {
-          await api("/api/saved-questions", {
-            method: "POST", body: JSON.stringify({ question_id: Number(questionId) }),
-          });
-          savedQuestionIds.add(key);
-          if (btn) btn.textContent = "محفوظ ✓";
-          showToast("حُفظ السؤال في الأسئلة المحفوظة.", 2800, "success");
-        }
+      const wasSaved = savedQuestionIds.has(key);
+      if (wasSaved) {
+        savedQuestionIds.delete(key);
+        const item = btn && btn.closest(".exam-review-item");
+        if (item) item.remove();
+        else if (btn) btn.textContent = "حفظ السؤال";
+        showToast("أُزيل السؤال من الأسئلة المحفوظة.", 2400, "success");
+      } else {
+        savedQuestionIds.add(key);
+        if (btn) btn.textContent = "محفوظ ✓";
+        showToast("حُفظ السؤال في الأسئلة المحفوظة.", 2400, "success");
+      }
+      let tries = 0;
+      const send = () => api(
+        wasSaved ? `/api/saved-questions/${questionId}` : "/api/saved-questions",
+        wasSaved ? { method: "DELETE" }
+          : { method: "POST", body: JSON.stringify({ question_id: Number(questionId) }) },
+      ).catch(e => {
+        tries++;
+        if (tries < 3) { setTimeout(send, 700 * tries); return; }
+        if (wasSaved) savedQuestionIds.add(key); else savedQuestionIds.delete(key);
+        if (btn && btn.isConnected) btn.textContent = wasSaved ? "محفوظ ✓" : "حفظ السؤال";
+        showToast(`تعذر ${wasSaved ? "إزالة" : "حفظ"} السؤال: ${e.message}`, 3800, "error");
         loadSavedQuestions();
-      } catch (e) { showToast(e.message, 3600, "error"); }
+      });
+      send();
     }
     async function loadSavedQuestions(filterText = "") {
       const box = document.getElementById("savedQuestionsSection");
@@ -4612,7 +4631,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             </button>
             ${visible.map(item => `
             <div class="exam-review-item">
-              <strong style="line-height:1.7;">${escHtml(item.text || "")}</strong>
+              <button type="button" class="saved-question-head"
+                onclick="this.nextElementSibling.hidden = !this.nextElementSibling.hidden">
+                <span>${escHtml(item.text || "")}</span>
+              </button>
+              <div class="saved-question-detail" hidden>
               <div style="color:var(--hint); font-size:.8rem; margin:4px 0;">
                 ${item.bank_name ? `${escHtml(item.bank_name)} · ` : ""}${item.category ? escHtml(item.category) : ""}
               </div>
@@ -4625,6 +4648,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               ${item.explanation ? `<div class="hint-box">الشرح: ${escHtml(item.explanation)}</div>` : ""}
               <button class="btn btn-sm btn-outline" style="margin-top:8px;"
                 onclick="toggleSaveQuestion(${safeIdArg(item.question_id)}, this)">إزالة من المحفوظة</button>
+              </div>
             </div>`).join("") || `<div style="color:var(--hint);">لا توجد نتائج مطابقة لبحثك.</div>`}
             ` : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8;">لا توجد أسئلة محفوظة بعد. اضغط «حفظ السؤال» أثناء الاختبار لحفظ أي سؤال هنا.</div>`}
           </div>`;
@@ -4987,21 +5011,51 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) { /* الاحتفال تجميلي فقط */ }
     }
 
+    const examAnswerSaveQueue = new Map();
+    let examAnswerSaveTimer = null;
+    let examAnswerSaveTries = 0;
     function saveExamAnswerInBackground(question, payload) {
-      // التغذية ظهرت محليًا فورًا؛ الحفظ في الخلفية مع إعادة محاولة،
-      // والتسليم النهائي يرسل كل الإجابات على أي حال.
-      let tries = 0;
-      const attemptSave = () => saveExamAnswer(question, payload).catch(e => {
-        tries++;
-        if (tries < 3) { setTimeout(attemptSave, 700 * tries); return; }
-        showToast("تعذر حفظ الإجابة على الخادم، وستُرسل مع التسليم النهائي.", 3800, "warning");
-      });
-      attemptSave();
+      // حفظ دفعي مختصر: تجميع الإجابات وإرسالها دفعة واحدة، بدل طلب
+      // لكل إجابة يحمّل لقطة البنك كاملة على الخادم فيفشل/يتأخر.
+      const state = examAttemptState;
+      if (!state) return;
+      examAnswerSaveQueue.set(String(question.id),
+        { question_id: question.id, ...payload, _attemptId: state.attemptId });
+      clearTimeout(examAnswerSaveTimer);
+      examAnswerSaveTimer = setTimeout(flushExamAnswerQueue, 700);
+    }
+    async function flushExamAnswerQueue() {
+      if (!examAnswerSaveQueue.size) return;
+      const entries = Array.from(examAnswerSaveQueue.values());
+      examAnswerSaveQueue.clear();
+      const attemptId = entries[0]._attemptId;
+      const answers = entries.map(({ _attemptId, ...rest }) => rest);
+      try {
+        await api(`/api/exam_attempts/${attemptId}/answers`, {
+          method: "POST", body: JSON.stringify({ answers }),
+        });
+        examAnswerSaveTries = 0;
+      } catch (e) {
+        examAnswerSaveTries++;
+        // الإجابات محفوظة محليًا ولا تضيع؛ إعادة محاولة ثم تنبيه صادق،
+        // والتسليم النهائي يرسل كل الإجابات على أي حال.
+        for (const entry of entries) {
+          if (!examAnswerSaveQueue.has(String(entry.question_id))) {
+            examAnswerSaveQueue.set(String(entry.question_id), entry);
+          }
+        }
+        if (examAnswerSaveTries < 4) {
+          examAnswerSaveTimer = setTimeout(flushExamAnswerQueue,
+            900 * examAnswerSaveTries);
+        } else {
+          showToast("تعذر حفظ الإجابات على الخادم مؤقتًا، وهي محفوظة على جهازك وستُرسل مع التسليم. اضغط حفظ السؤال أو تابع الحل لإعادة المحاولة.", 5200, "warning");
+          examAnswerSaveTries = 0;
+        }
+      }
     }
 
     let examAudioCtx = null;
     function playExamAnswerSound(correct) {
-      // صوت قصير وهادئ بروح أصوات آبل، عند الإجابة فقط.
       try {
         const Ctx = window.AudioContext || window.webkitAudioContext;
         if (!Ctx) return;
@@ -5021,9 +5075,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         }
       } catch (e) { /* الصوت تجميلي فقط */ }
     }
-
-    // تفويض الضغط على حاوية شاشة الحل نفسها، حتى لا تعتمد الإجابة
-    // على معالج مضمّن قد لا يصل إليه اللمس فوق طبقات الواجهة.
     document.addEventListener("click", event => {
       const btn = event.target.closest && event.target.closest("[data-exam-option]");
       if (!btn || btn.disabled) return;
@@ -5230,8 +5281,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         if (!confirmed) return;
       }
       state.submitting = true;
-      const submitBtn = document.getElementById("examSubmitBtn");
-      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "جارٍ التسليم..."; }
       const answers = state.questions.map(question => {
         const answer = examAnswerFor(question);
         const entry = { question_id: question.id };
@@ -5239,19 +5288,41 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         else if (answer.selected_index != null) entry.selected_index = answer.selected_index;
         return entry;
       });
-      try {
-        const data = await api(`/api/exam_attempts/${state.attemptId}/submit`, {
-          method: "POST", body: JSON.stringify({ answers }),
-        });
-        stopExamTimer();
-        renderExamResult(data, state);
-        examAttemptState = null;
-        loadExams({ fresh: true, silent: true }).catch(() => {});
-      } catch (e) {
-        state.submitting = false;
-        showToast(`تعذر تسليم الاختبار: ${e.message}`, 4200, "error");
-        if (examAttemptState === state) renderExamQuestion();
+      // النتيجة فورية محليًا من الإجابات المعروفة؛ التحقق والحفظ على
+      // الخادم في الخلفية مع إعادة محاولة (التسليم على الخادم idempotent).
+      let score = 0, totalMcq = 0;
+      for (const question of state.questions) {
+        const answer = examAnswerFor(question);
+        if (isWrittenExamQuestion(question)) {
+          if (answer.feedback && answer.feedback.correct != null) {
+            totalMcq++;
+            if (answer.feedback.correct) score++;
+          }
+        } else {
+          totalMcq++;
+          if (answer.selected_index != null &&
+              answer.selected_index === Number(question.correct_index)) score++;
+        }
       }
+      const percent = totalMcq ? Math.round(score * 1000 / totalMcq) / 10 : null;
+      const passPercent = Number(state.exam.pass_percent);
+      stopExamTimer();
+      renderExamResult({ score, total_mcq: totalMcq, percent,
+        passed: percent != null && Number.isFinite(passPercent)
+          ? percent >= passPercent : null }, state);
+      examAttemptState = null;
+      let tries = 0;
+      const sendSubmit = () => api(`/api/exam_attempts/${state.attemptId}/submit`, {
+        method: "POST", body: JSON.stringify({ answers }),
+      }).then(() => {
+        loadExams({ fresh: true, silent: true }).catch(() => {});
+        loadExamHistory();
+      }).catch(e => {
+        tries++;
+        if (tries < 4) { setTimeout(sendSubmit, 1000 * tries); return; }
+        showToast(`تعذر تأكيد التسليم على الخادم: ${e.message} نتيجتك معروضة، وستُعاد المحاولة عند فتح الاختبارات.`, 5200, "warning");
+      });
+      sendSubmit();
     }
 
     function renderExamResult(data, state) {
@@ -5305,7 +5376,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <button class="btn btn-outline" onclick="backToExamList()">العودة إلى الاختبارات والسجل</button>
           </div>
         </div>
-        ${items.length ? `<div class="card"><h3><svg class="ico"><use href="#i-eye"/></svg> مراجعة الإجابات والشرح</h3>${examReviewItemsHtml(items, byId)}</div>` : ""}`;
+        ${items.length ? `<div class="card"><h3><svg class="ico"><use href="#i-eye"/></svg> مراجعة الإجابات والشرح</h3>${examReviewItemsHtml(items.slice(0, 50), byId)}${items.length > 50 ? `<div style="color:var(--hint);text-align:center;padding:10px;">عُرضت أول 50 إجابة، والمراجعة الكاملة في سجل اختباراتك.</div>` : ""}</div>` : ""}`;
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
     }
 
@@ -6796,11 +6867,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             question_ids: selectedIds,
             ordered_question_ids: pdfStudioItems.map(x => x.id),
             shuffle_questions: document.getElementById("pdfShuffleQuestions").checked,
+            include_unsolved_copy: document.getElementById("pdfIncludeUnsolved").checked,
             settings,
           })
         });
         const result = await waitForPdfExport(job.job_id);
-        showToast(`تم إرسال نسختي PDF (محلولة وغير محلولة) لـ ${result.exported_count} سؤال إلى محادثتك الخاصة.`, 4200, "complete");
+        showToast(`تم إرسال ملف PDF لـ ${result.exported_count} سؤال إلى محادثتك الخاصة.`, 4200, "complete");
         closeModal("pdfStudioModal");
       } catch (e) { showToast(e.message, 4200, "error"); } finally {
         progress.hidden = true;
