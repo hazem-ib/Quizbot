@@ -1681,8 +1681,8 @@ class LogsTests(unittest.TestCase):
                 self.assertEqual(cursor.statements[0][1], params)
                 self.assertEqual([r["can_undo"] for r in result],
                                  [True, False, False])
-                self.assertEqual(result[0]["actor_tag"], "المالك")
-                self.assertEqual(result[1]["actor_tag"], "مشرف")
+                self.assertEqual(result[0]["actor_tag"], "Owner")
+                self.assertEqual(result[1]["actor_tag"], "Admin")
                 self.assertEqual(result[2]["actor_tag"], "VIP")
                 self.assertTrue(result[1]["undone"])
                 self.assertEqual(result[0]["created_at"], when.isoformat())
@@ -1900,8 +1900,9 @@ class DiagnosticsAuthShapeTests(unittest.IsolatedAsyncioTestCase):
                               return_value=[{"id": 1}]) as history:
                     if allowed:
                         result = index.get_system_diagnostics(None, "valid")
-                        self.assertEqual(result, {"system_info": self.INFO,
-                                                  "history": [{"id": 1}]})
+                        self.assertEqual(result["system_info"], self.INFO)
+                        self.assertEqual(result["history"], [{"id": 1}])
+                        self.assertIn("tests", result)
                         history.assert_called_once()
                     else:
                         with self.assertRaises(HTTPException) as raised:

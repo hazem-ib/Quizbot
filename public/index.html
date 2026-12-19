@@ -388,7 +388,7 @@ input[type="checkbox"]:checked::before {
 .btn:active:not(:disabled) { opacity: .65; transform: scale(.98); }
 .btn:disabled { opacity: .35; cursor: not-allowed; }
 .btn-primary-glass { background: linear-gradient(180deg, #2f9bff, #0a84ff); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px rgba(0, 0, 0, .3); }
-.btn-success { background: rgba(10, 132, 255, .16); color: #64b5ff; }
+.btn-success { background: rgba(120, 130, 150, .22); color: #fff; }
 .btn-outline { background: rgba(120, 130, 150, .22); color: #fff; border: .5px solid rgba(255, 255, 255, .16); }
 .btn-danger { background: rgba(255, 69, 58, .15); color: var(--danger); }
 .btn-sm { padding: 9px 14px; font-size: .8rem; width: auto; border-radius: 999px; }
@@ -804,7 +804,7 @@ body {
   border-color: rgba(255, 255, 255, .18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px rgba(0, 0, 0, .3);
 }
-.btn-success { border-color: rgba(10, 132, 255, .22); }
+.btn-success { border-color: rgba(255, 255, 255, .16); }
 .btn-danger { border-color: rgba(255, 69, 58, .12); }
 .btn:focus-visible, .fmt-btn:focus-visible, .cat-chip:focus-visible {
   outline: 2px solid var(--accent);
@@ -1373,11 +1373,12 @@ body.exam-pane-bottom #examListView {
    glow, bot colours only, comfortable touch targets. */
 button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .btn {
-  min-height: 50px; padding: 12px 20px; border-radius: 999px;
+  min-height: 50px; padding: 12px 20px; border-radius: 16px;
   font-size: .95rem; font-weight: 700; line-height: 1.35;
-  text-align: center; overflow-wrap: anywhere; white-space: normal;
+  text-align: center; overflow-wrap: normal; word-break: normal; white-space: normal;
+  flex: 0 1 auto;
   background: linear-gradient(160deg, rgba(58,62,74,.72), rgba(38,40,46,.92));
-  color: #64b5ff; border: .5px solid rgba(255,255,255,.14);
+  color: #fff; border: .5px solid rgba(255,255,255,.14);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 3px 10px rgba(0,0,0,.25);
 }
 .btn .ico { width: 19px; height: 19px; flex: 0 0 auto; }
@@ -1387,11 +1388,11 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
   box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px rgba(0,0,0,.3);
 }
 .btn-outline { background: rgba(120,130,150,.2); color: #fff; border-color: rgba(255,255,255,.16); }
-.btn-success { background: rgba(10,132,255,.18); color: #8bc4ff; border-color: rgba(10,132,255,.28); }
+.btn-success { background: rgba(120,130,150,.2); color: #fff; border-color: rgba(255,255,255,.16); }
 .btn-danger { background: rgba(255,69,58,.14); color: #ff6961; border-color: rgba(255,69,58,.22); }
 .btn-sm {
   min-height: 40px; padding: 8px 16px !important; font-size: .84rem !important;
-  border-radius: 999px; width: auto;
+  border-radius: 13px; width: auto;
 }
 .btn:active:not(:disabled), .fmt-btn:active, .cat-chip:active,
 .exam-option:active:not(:disabled), .saved-question-head:active {
@@ -1664,112 +1665,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         </div>
       </div>
       <div id="communitiesList"></div>
-    </div>
-
-    <div id="tab-broadcast" class="tab">
-      <div class="card">
-        <h3><svg class="ico"><use href="#i-layers"/></svg> مكتبة القوالب</h3>
-        <div style="display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; margin-bottom:10px;">
-          <div>
-            <label>اختيار قالب محفوظ:</label>
-            <select id="tplSelect" onchange="onTemplateSelected()">
-              <option value="">رسالة جديدة (من دون قالب)</option>
-            </select>
-          </div>
-          <button type="button" class="btn btn-sm btn-outline" style="margin-bottom:11px;" onclick="clearBroadcastDraft()">
-            جديد
-          </button>
-        </div>
-
-        <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:8px;">
-          <div>
-            <label>اسم القالب:</label>
-            <input type="text" id="tplNameInput" placeholder="مثال: إعلان محاضرة / روابط المراجعة" />
-          </div>
-          <div>
-            <label>التصنيف:</label>
-            <input type="text" id="tplCategoryInput" placeholder="محاضرات / تنبيهات" />
-          </div>
-        </div>
-
-        <div class="row-actions" style="margin-top:4px;">
-          <button type="button" class="btn btn-sm btn-success" id="btnSaveTemplate" onclick="saveAsNewTemplate()">
-            <svg class="ico ico-sm"><use href="#i-save"/></svg> حفظ كقالب جديد
-          </button>
-          <button type="button" class="btn btn-sm btn-primary-glass" id="btnUpdateTemplate" disabled onclick="updateSelectedTemplate()">
-            <svg class="ico ico-sm"><use href="#i-edit"/></svg> حفظ التعديل
-          </button>
-          <button type="button" class="btn btn-sm btn-danger" id="btnDeleteTemplate" disabled onclick="deleteSelectedTemplate()">
-            <svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف
-          </button>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3><svg class="ico"><use href="#i-edit"/></svg> محرر الرسالة وتنسيقها</h3>
-        <div class="studio-toolbar">
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<b>', '</b>')"><b>B</b></button>
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<i>', '</i>')"><i>I</i></button>
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<u>', '</u>')"><u>U</u></button>
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<s>', '</s>')"><s>S</s></button>
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<code>', '</code>')">Code</button>
-          <button type="button" class="fmt-btn" onclick="wrapSelection('<blockquote>', '</blockquote>')">Quote</button>
-          <button type="button" class="fmt-btn" onclick="insertTextLink()">
-            <svg class="ico ico-sm"><use href="#i-link"/></svg> رابط نصي
-          </button>
-        </div>
-        <textarea id="bcBodyInput" rows="6" placeholder="اكتب نص الرسالة المنسقة هنا..." oninput="renderBroadcastPreview()"></textarea>
-
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <label style="margin:0; font-weight:600; color:var(--text);">
-            <svg class="ico ico-sm" style="vertical-align:middle;"><use href="#i-link"/></svg> شبكة أزرار الروابط (صفوف وأعمدة)
-          </label>
-          <button type="button" class="btn btn-sm btn-outline" onclick="addBroadcastRow()">
-            <svg class="ico ico-sm"><use href="#i-plus"/></svg> إضافة صف أزرار
-          </button>
-        </div>
-        <div id="bcButtonsGridEditor"></div>
-      </div>
-
-      <div class="card">
-        <h3><svg class="ico"><use href="#i-eye"/></svg> معاينة مباشرة</h3>
-        <div class="tg-preview-frame">
-          <div class="tg-preview-label">
-            <span>معاينة شكل الرسالة والأزرار في تيليجرام</span>
-            <span id="bcCharCounter">0 / 4000</span>
-          </div>
-          <div id="bcPreviewBubble" class="tg-bubble"></div>
-          <div id="bcPreviewKeyboard" class="tg-kb-preview"></div>
-        </div>
-
-        <label>الوجهة المستهدفة:</label>
-        <select id="bcTargetType" onchange="toggleBcTarget()">
-          <option value="saved_comm">وجهة محفوظة (مجموعة / قناة / توبيك)</option>
-          <option value="private">المحادثة الخاصة (اختبار سريع)</option>
-        </select>
-
-        <div id="bcSavedCommBox">
-          <label>اختر الوجهة:</label>
-          <select id="bcCommSelect"></select>
-        </div>
-
-        <div class="switch-row" style="margin-top:8px;">
-          <span>إخفاء معاينة الروابط داخل النص</span>
-          <input type="checkbox" id="bcDisablePreview" checked onchange="renderBroadcastPreview()" />
-        </div>
-        <div class="switch-row">
-          <span>إرسال صامت (بدون إشعار للأعضاء)</span>
-          <input type="checkbox" id="bcSilent" />
-        </div>
-        <div class="switch-row">
-          <span>تثبيت الرسالة في الوجهة بعد الإرسال</span>
-          <input type="checkbox" id="bcPin" />
-        </div>
-
-        <button type="button" class="btn btn-success" id="btnSendBroadcast" onclick="sendBroadcastMessage()">
-          <svg class="ico"><use href="#i-send"/></svg> إرسال الرسالة الآن
-        </button>
-      </div>
     </div>
 
     <div id="tab-publish" class="tab">
@@ -2140,18 +2035,25 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
 
     <div id="tab-diagnostics" class="tab">
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div style="flex:1 1 100%;">
             <h3 style="margin:0;">مركز التشخيص</h3>
           </div>
-          <button class="btn btn-primary-glass" id="runDiagnosticsBtn" onclick="loadSystemDiagnostics(true)">
+          <button class="btn btn-primary-glass" style="flex:1 1 150px; width:auto;" id="runDiagnosticsBtn" onclick="loadSystemDiagnostics(true)">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص
           </button>
-          <button class="btn btn-outline" id="setupWebhookBtn" style="display:none;" onclick="setupTelegramWebhook()">
+          <button class="btn btn-outline" id="setupWebhookBtn" style="display:none; flex:1 1 180px; width:auto;" onclick="setupTelegramWebhook()">
             إعداد اتصال تيليجرام
           </button>
         </div>
         <div id="diagnosticSystemInfo" style="margin-top:14px;"></div>
+      </div>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; flex:1 1 100%;">اختبارات المشروع</h3>
+          <button class="btn btn-outline" style="flex:1 1 180px; width:auto;" id="runProjectTestsBtn" onclick="runProjectTests()">تشغيل الاختبارات الآن</button>
+        </div>
+        <div id="diagnosticProjectTests" style="margin-top:14px; color:var(--hint);">جارٍ التحميل…</div>
       </div>
       <div class="card">
         <h3 style="margin-top:0;">آخر نتيجة</h3>
@@ -2190,9 +2092,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
       <div class="nav-item" data-tab="communities" onclick="switchTab('communities', this)">
         <svg class="ico"><use href="#i-globe"/></svg><span>الوجهات</span>
-      </div>
-      <div class="nav-item" data-tab="broadcast" onclick="switchTab('broadcast', this)">
-        <svg class="ico"><use href="#i-broadcast"/></svg><span>النشر</span>
       </div>
       <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
@@ -3637,9 +3536,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         document.getElementById("uploadCsvBtn").disabled = true;
         document.getElementById("uploadPdfBtn").disabled = true;
       }
-      if (!isOwner && !actor.can_publish) {
-        document.getElementById("btnSendBroadcast").disabled = true;
-      }
       // المستخدم: لا nav dock أصلاً — صفحة الاختبارات كأنها الصفحة الوحيدة.
       // الأدمن (حتى محدود الصلاحيات): nav كامل ظاهر، وغير المصرّح يرى بلوراً.
       const student = actor.role === "student";
@@ -3682,7 +3578,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
               requests.push(loadBanks(startupOpts));
               if (canAccessTab("communities")) requests.push(loadCommunities(startupOpts));
               if (canAccessTab("publish")) {
-                requests.push(loadPublishJobs(false, startupOpts), loadTemplates(startupOpts));
+                requests.push(loadPublishJobs(false, startupOpts));
               }
               if (canAccessTab("collective-quizzes")) {
                 requests.push(loadCollectiveQuizzes(startupOpts), loadCollectiveQuizSettings(startupOpts));
@@ -3700,7 +3596,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           }
         }
         if (lastError) throw lastError;
-        if (canAccessTab("broadcast")) initBroadcastComposer();
         errorBox.hidden = true;
       } catch (err) {
         errorBox.hidden = false;
@@ -3984,7 +3879,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           return true;
         case "communities":
           return Boolean(actor.can_manage_destinations);
-        case "broadcast":
         case "publish":
           return Boolean(actor.can_publish);
         case "collective-quizzes":
@@ -4032,7 +3926,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       return allowed;
     }
 
-    const KNOWN_TABS = ["banks", "questions", "upload", "communities", "broadcast",
+    const KNOWN_TABS = ["banks", "questions", "upload", "communities",
       "publish", "collective-quizzes", "exams", "admins", "diagnostics", "logs"];
     function requestedInitialTab() {
       let raw = "";
@@ -5770,7 +5664,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       if (tabName === "admins") loadAdmins();
       if (tabName === "logs") loadLogs();
       if (tabName === "publish") loadPublishJobs(true);
-      if (tabName === "broadcast") { loadTemplates(); renderBroadcastPreview(); }
       if (tabName === "diagnostics") loadSystemDiagnostics();
       if (tabName === "collective-quizzes") {
         loadCollectiveQuizzes();
@@ -8961,6 +8854,45 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           </div>`).join("")}`;
     }
 
+
+    function renderProjectTests(tests) {
+      const box = document.getElementById("diagnosticProjectTests");
+      const btn = document.getElementById("runProjectTestsBtn");
+      if (!box) return;
+      if (!tests || !tests.total) {
+        box.innerHTML = `<div class="warn-box">لا توجد نتيجة اختبارات محفوظة بعد. اضغط «تشغيل الاختبارات الآن».</div>`;
+      } else {
+        const failed = (tests.failed || 0) + (tests.errors || 0);
+        const when = tests.ran_at ? new Date(tests.ran_at).toLocaleString("ar-EG") : "غير معروف";
+        box.innerHTML = `
+          <div class="diagnostic-check"><div><strong>إجمالي الاختبارات</strong><p>${escHtml(tests.total)}</p></div>
+            <span class="diagnostic-status ${failed ? "failed" : "passed"}">${failed ? "فشل" : "سليم"}</span></div>
+          <div class="diagnostic-check"><div><strong>الناجح / الفاشل</strong><p>${escHtml(tests.passed)} ناجح • ${escHtml(failed)} فاشل</p></div></div>
+          <div class="diagnostic-check"><div><strong>آخر تشغيل</strong><p>${escHtml(when)}${tests.duration_seconds != null ? ` • ${escHtml(tests.duration_seconds)} ثانية` : ""}</p></div></div>
+          ${tests.failed_tests && tests.failed_tests.length ? `<div class="warn-box" style="margin-top:10px;">الاختبارات الفاشلة:<br>${tests.failed_tests.map(name => escHtml(name)).join("<br>")}</div>` : ""}`;
+      }
+      if (btn) {
+        btn.disabled = Boolean(tests && tests.running);
+        btn.textContent = tests && tests.running ? "جارٍ تشغيل الاختبارات…" : "تشغيل الاختبارات الآن";
+      }
+    }
+
+    async function runProjectTests() {
+      try {
+        const data = await api("/api/system/diagnostics/tests/run", { method: "POST", body: JSON.stringify({}) });
+        renderProjectTests(data.tests);
+        const poll = setInterval(async () => {
+          try {
+            const fresh = await api("/api/system/diagnostics");
+            renderProjectTests(fresh.tests);
+            if (!fresh.tests || !fresh.tests.running) clearInterval(poll);
+          } catch (_) { clearInterval(poll); }
+        }, 5000);
+      } catch (e) {
+        showToast(`تعذر تشغيل الاختبارات: ${e.message}`, 3800, "error");
+      }
+    }
+
     async function loadSystemDiagnostics(runNow = false) {
       const token = nextLoadToken("diagnostics");
       const button = document.getElementById("runDiagnosticsBtn");
@@ -8981,6 +8913,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <div class="diagnostic-check"><div><strong>عنوان التطبيق</strong><p>${escHtml(info.app_url)}</p></div></div>
           <div class="diagnostic-check"><div><strong>بيئة التشغيل</strong><p>${escHtml(info.environment)} • Python ${escHtml(info.python_version)}</p></div></div>
           <div class="diagnostic-check"><div><strong>مدة تشغيل النسخة الحالية</strong><p>${escHtml(uptimeLabel)}</p></div></div>`;
+        renderProjectTests(data.tests);
         const latestRun = data.run || (data.history || [])[0];
         document.getElementById("diagnosticLatestRun").innerHTML = renderDiagnosticRun(latestRun);
         const history = data.history || [];

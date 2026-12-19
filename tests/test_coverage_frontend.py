@@ -959,7 +959,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
   // ---- switchTab -------------------------------------------------------------
   await scenario("switch_tab", () => {
     const doc = makeDocument();
-    const tabs = ["banks", "upload", "communities", "broadcast", "publish",
+    const tabs = ["banks", "upload", "communities", "publish",
       "collective-quizzes", "exams", "diagnostics", "admins", "logs", "questions"];
     tabs.forEach(t => {
       const el = doc.register("tab-" + t, new El("div"));
@@ -1067,15 +1067,15 @@ class NodeBehaviourCase(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 TAB_SECTIONS = [
-    "banks", "questions", "upload", "communities", "broadcast", "publish",
+    "banks", "questions", "upload", "communities", "publish",
     "collective-quizzes", "exams", "admins", "diagnostics", "logs",
 ]
 # "questions" is reached from a bank, not from the dock.
-NAV_TABS = ["banks", "upload", "communities", "broadcast", "publish",
+NAV_TABS = ["banks", "upload", "communities", "publish",
             "collective-quizzes", "exams", "diagnostics", "admins", "logs"]
 NAV_LABELS = {
     "banks": "البنوك", "upload": "استيراد", "communities": "الوجهات",
-    "broadcast": "النشر", "publish": "نشر الاختبارات",
+    "publish": "نشر الاختبارات",
     "collective-quizzes": "اختبار جماعي", "diagnostics": "التشخيص",
     "admins": "المشرفون", "logs": "السجل",
     "exams": "الاختبارات الإلكترونية",
@@ -1092,8 +1092,6 @@ TAB_KEY_IDS = {
                "csvStructure", "csvFile", "uploadCsvBtn"],
     "communities": ["communityManagementForm", "commTitle", "commChatId",
                     "saveCommunityBtn", "communitiesList"],
-    "broadcast": ["tplSelect", "bcBodyInput", "bcPreviewBubble",
-                  "bcTargetType", "bcCommSelect", "btnSendBroadcast"],
     "publish": ["pubTitle", "pubBankSelect", "enableSelectiveMode",
                 "selectiveQuestionsList", "pubTargetType", "startPublishBtn",
                 "progressBox", "publishJobsList"],
@@ -1289,7 +1287,6 @@ class SwitchTabStaticTests(unittest.TestCase):
         expected = {
             "admins": "loadAdmins()", "logs": "loadLogs()",
             "publish": "loadPublishJobs(true)",
-            "broadcast": "loadTemplates()",
             "diagnostics": "loadSystemDiagnostics()",
             "collective-quizzes": "loadCollectiveQuizzes()",
         }
@@ -1313,7 +1310,6 @@ class SwitchTabBehaviourTests(NodeBehaviourCase):
         results = self.R["switch_tab"]["results"]
         expected_loads = {
             "banks": [], "upload": [], "communities": [],
-            "broadcast": ["templates", "bcPreview"],
             "publish": ["publish"], "collective-quizzes": ["cq", "cqSettings", "cqBank"],
             "diagnostics": ["diagnostics"], "admins": ["admins"],
             "logs": ["logs"], "questions": [], "exams": ["exams"],
@@ -1539,8 +1535,8 @@ class DockViewportBehaviourTests(NodeBehaviourCase):
 # --------------------------------------------------------------------------
 
 STATIC_SELECTS = [
-    "filterQType", "filterQCategory", "csvStructure", "tplSelect",
-    "bcTargetType", "bcCommSelect", "pubBankSelect", "pubTargetType",
+    "filterQType", "filterQCategory", "csvStructure",
+    "pubBankSelect", "pubTargetType",
     "pubSavedCommSelect", "pubDelay", "cqBankSelect",
     "cqParticipantSelectsTopics", "cqDelay", "cqTimer",
     "examBankMode", "examExplanationMode", "examStatus",
@@ -1550,13 +1546,12 @@ STATIC_SELECTS = [
 ]
 # Selects populated from the API start empty in markup.
 DYNAMICALLY_FILLED_SELECTS = {
-    "bcCommSelect", "pubBankSelect", "pubSavedCommSelect", "cqBankSelect",
+    "pubBankSelect", "pubSavedCommSelect", "cqBankSelect",
     "questionInsertAfter", "qCorrect", "transferTargetBank",
 }
 SELECT_HOME = {  # tab or modal each select lives in
     "filterQType": "tab-questions", "filterQCategory": "tab-questions",
-    "csvStructure": "tab-upload", "tplSelect": "tab-broadcast",
-    "bcTargetType": "tab-broadcast", "bcCommSelect": "tab-broadcast",
+    "csvStructure": "tab-upload",
     "pubBankSelect": "tab-publish", "pubTargetType": "tab-publish",
     "pubSavedCommSelect": "tab-publish", "pubDelay": "tab-publish",
     "cqBankSelect": "tab-collective-quizzes",
@@ -1574,10 +1569,10 @@ SELECT_HOME = {  # tab or modal each select lives in
 
 
 class ChooserStaticTests(unittest.TestCase):
-    def test_exactly_27_static_selects_with_ids(self):
+    def test_exactly_24_static_selects_with_ids(self):
         selects = [n for n in ALL_NODES if n.tag == "select"]
         self.assertEqual([n.id for n in selects], STATIC_SELECTS)
-        self.assertEqual(len(selects), 27)
+        self.assertEqual(len(selects), 24)
 
     def test_every_select_lives_in_expected_home(self):
         for select_id, home in SELECT_HOME.items():
@@ -2380,10 +2375,6 @@ BEGIN_SUBMIT_SITES = [
     ("submitExportPdfPair", "btnConfirmExportPdf"),
     ("uploadPDF", "uploadPdfBtn"), ("uploadCSV", "uploadCsvBtn"),
     ("saveCommunity", "saveCommunityBtn"),
-    ("saveAsNewTemplate", "btnSaveTemplate"),
-    ("updateSelectedTemplate", "btnUpdateTemplate"),
-    ("deleteSelectedTemplate", "btnDeleteTemplate"),
-    ("sendBroadcastMessage", "btnSendBroadcast"),
     ("startBatchPublish", "startPublishBtn"),
     ("saveCollectiveQuiz", "cqSaveBtn"), ("saveAdmin", "btnSaveAdmin"),
     ("setupTelegramWebhook", "setupWebhookBtn"),
@@ -2405,7 +2396,7 @@ class DoubleSubmitStaticTests(unittest.TestCase):
 
     def test_every_mutating_action_is_guarded(self):
         sites = re.findall(r'beginSubmit\("([^"]+)",\s*("[^"]+"|null)\)', JS)
-        self.assertGreaterEqual(len(sites), 19)
+        self.assertGreaterEqual(len(sites), 15)
         for key, button_id in BEGIN_SUBMIT_SITES:
             with self.subTest(action=key):
                 self.assertIn(f'beginSubmit("{key}", "{button_id}")', JS)

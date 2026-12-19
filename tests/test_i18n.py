@@ -168,3 +168,38 @@ class GeneralExplanationSweepTests(unittest.TestCase):
         # Necessary status/permission/statistics copy stays.
         self.assertIn('id="adminPermissionsOwnerHint"', html)
         self.assertIn('id="examPreviewCount"', html)
+
+
+class PublishingSectionRemovedTests(unittest.TestCase):
+    def test_publishing_templates_section_removed(self):
+        html = read("public", "index.html")
+        self.assertNotIn('id="tab-broadcast"', html)
+        self.assertNotIn('data-tab="broadcast"', html)
+        self.assertNotIn("مكتبة القوالب", html)
+        # Quiz publishing and collective quizzes remain.
+        self.assertIn('id="tab-publish"', html)
+        self.assertIn('id="tab-collective-quizzes"', html)
+
+
+class DiagnosticsAndButtonsTests(unittest.TestCase):
+    def test_project_tests_in_diagnostics(self):
+        html = read("public", "index.html")
+        api = read("api", "index.py")
+        self.assertIn('id="diagnosticProjectTests"', html)
+        self.assertIn('id="runProjectTestsBtn"', html)
+        self.assertIn("/api/system/diagnostics/tests/run", api)
+        self.assertIn("test_results.json", api)
+        results = json.loads(read("api", "test_results.json"))
+        self.assertGreater(results["total"], 700)
+        self.assertIn("failed_tests", results)
+
+    def test_buttons_rounded_rectangles_no_word_breaking(self):
+        html = read("public", "index.html")
+        self.assertIn("border-radius: 16px;", html)
+        self.assertIn("overflow-wrap: normal; word-break: normal;", html)
+        self.assertNotIn("overflow-wrap: anywhere; white-space: normal;", html)
+
+    def test_history_written_and_shown_in_english(self):
+        api = read("api", "index.py")
+        self.assertIn("_tr_en(description)", api)
+        self.assertIn('"description": _tr_en(r[5])', api)

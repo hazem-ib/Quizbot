@@ -15,6 +15,8 @@ import random
 import secrets
 import time
 import threading
+import subprocess
+import sys
 import uuid
 import math
 from contextlib import asynccontextmanager
@@ -106,6 +108,8 @@ _I18N_PATTERNS = [
     (re.compile(r"(\d+) مشارك"), r"\1 participants"),
     (re.compile(r"(\d+) إجابة"), r"\1 answers"),
     (re.compile(r"(\d+) دقيقة و(\d+) ثانية"), r"\1 min \2 sec"),
+    (re.compile(r"من (\d+)"), r"from \1"),
+    (re.compile(r"إلى «"), "to «"),
     (re.compile(r"(\d+) يوم"), r"\1 days"),
     (re.compile(r"(\d+) ساعة"), r"\1 hours"),
     (re.compile(r"(\d+) دقيقة"), r"\1 min"),
@@ -214,6 +218,8 @@ def _install_bot_translation():
     orig_edit_text = Bot.edit_message_text
     orig_send_document = Bot.send_document
     orig_answer_cb = Bot.answer_callback_query
+    orig_send_poll = Bot.send_poll
+    orig_send_photo = Bot.send_photo
 
     async def send_message(self, chat_id, text, *args, **kwargs):
         if _get_user_lang(chat_id) == "en":
@@ -243,7 +249,27 @@ def _install_bot_translation():
             kwargs["text"] = _tr_en(kwargs["text"])
         return await orig_answer_cb(self, callback_query_id, *args, **kwargs)
 
+    async def send_poll(self, chat_id, question, options, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            question = _tr_en(question)
+            options = [_tr_en(o) if isinstance(o, str) else o for o in options]
+            if kwargs.get("explanation"):
+                kwargs["explanation"] = _tr_en(kwargs["explanation"])
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_poll(self, chat_id, question, options, *args, **kwargs)
+
+    async def send_photo(self, chat_id, photo, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            if kwargs.get("caption"):
+                kwargs["caption"] = _tr_en(kwargs["caption"])
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_photo(self, chat_id, photo, *args, **kwargs)
+
     Bot.send_message = send_message
+    Bot.send_poll = send_poll
+    Bot.send_photo = send_photo
     Bot.edit_message_text = edit_message_text
     Bot.send_document = send_document
     Bot.answer_callback_query = answer_callback_query
@@ -1685,7 +1711,7 @@ def write_audit_log(
                     actor.get("role", "admin"),
                     actor.get("tag", "مشرف"),
                     action_type,
-                    description,
+                    _tr_en(description),
                     json.dumps(payload, ensure_ascii=False) if payload is not None else None,
                 ),
             )
@@ -5321,6 +5347,75 @@ def _read_recent_diagnostic_runs(limit: int = 10) -> List[Dict[str, Any]]:
     ]
 
 
+
+# ---- Project test results for Diagnostics -------------------------------
+# The repo's real unittest suite result, embedded at ship time in
+# api/test_results.json so opening Diagnostics never runs the suite.
+# "Run tests now" re-runs it on demand in a background thread
+# (single-flight, hard timeout) and caches the fresh result in memory.
+_TEST_RESULTS_CACHE: Dict[str, Any] = {}
+_TEST_RUN_LOCK = threading.Lock()
+_TEST_RUN_STATE: Dict[str, Any] = {"running": False}
+
+
+def _load_embedded_test_results() -> Dict[str, Any]:
+    if _TEST_RESULTS_CACHE:
+        return dict(_TEST_RESULTS_CACHE)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_results.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and data.get("total"):
+            return data
+    except Exception:
+        pass
+    return {"total": 0, "passed": 0, "failed": 0, "errors": 0,
+            "failed_tests": [], "ran_at": None, "duration_seconds": None,
+            "source": "embedded"}
+
+
+def _run_project_tests() -> None:
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+            cwd=root, capture_output=True, text=True, timeout=600)
+        out = (proc.stderr or "") + (proc.stdout or "")
+        total_match = re.search(r"Ran (\d+) tests", out)
+        total = int(total_match.group(1)) if total_match else 0
+        failed_names = re.findall(r"^(?:FAIL|ERROR): (\S+)", out, re.M)
+        failures = len(re.findall(r"^FAIL: ", out, re.M))
+        errors = len(re.findall(r"^ERROR: ", out, re.M))
+        _TEST_RESULTS_CACHE.clear()
+        _TEST_RESULTS_CACHE.update({
+            "total": total,
+            "passed": max(0, total - failures - errors),
+            "failed": failures,
+            "errors": errors,
+            "failed_tests": failed_names[:50],
+            "ran_at": datetime.now(timezone.utc).isoformat(),
+            "duration_seconds": round(time.monotonic() - started, 1),
+            "source": "on_demand",
+        })
+    except Exception as exc:  # timeout or spawn failure: show it, never hide
+        _TEST_RESULTS_CACHE.clear()
+        _TEST_RESULTS_CACHE.update({
+            "total": 0, "passed": 0, "failed": 0, "errors": 1,
+            "failed_tests": [f"test run failed: {exc}"],
+            "ran_at": datetime.now(timezone.utc).isoformat(),
+            "duration_seconds": round(time.monotonic() - started, 1),
+            "source": "on_demand",
+        })
+    finally:
+        _TEST_RUN_STATE["running"] = False
+
+
+def _project_test_results() -> Dict[str, Any]:
+    data = _load_embedded_test_results()
+    data["running"] = bool(_TEST_RUN_STATE.get("running"))
+    return data
+
 @app.get("/api/system/diagnostics")
 def get_system_diagnostics(
     request: Request,
@@ -5331,6 +5426,7 @@ def get_system_diagnostics(
     return {
         "system_info": _system_diagnostic_info(request),
         "history": _read_recent_diagnostic_runs(),
+        "tests": _project_test_results(),
     }
 
 
@@ -5386,7 +5482,25 @@ async def run_system_diagnostics(
         "system_info": _system_diagnostic_info(request),
         "run": run,
         "history": _read_recent_diagnostic_runs(),
+        "tests": _project_test_results(),
     }
+
+
+@app.post("/api/system/diagnostics/tests/run")
+def run_project_tests(
+    x_telegram_init_data: str = Header(default=""),
+):
+    actor = verify_actor(x_telegram_init_data)
+    require_perm(actor, "can_view_diagnostics", "مركز الفحوصات متاح للمالك والمشرفين المخولين بهذه الصلاحية.")
+    if _TEST_RUN_LOCK.acquire(blocking=False):
+        def _target():
+            try:
+                _run_project_tests()
+            finally:
+                _TEST_RUN_LOCK.release()
+        _TEST_RUN_STATE["running"] = True
+        threading.Thread(target=_target, daemon=True).start()
+    return {"tests": _project_test_results()}
 
 
 @app.get("/api/banks")
@@ -11419,9 +11533,9 @@ def get_logs(x_telegram_init_data: str = Header(default="")):
             "id": r[0],
             "actor_name": r[1],
             "actor_role": r[2],
-            "actor_tag": r[3] or ("المالك" if r[2] == "owner" else "مشرف"),
+            "actor_tag": _tr_en(r[3] or ("المالك" if r[2] == "owner" else "مشرف")),
             "action_type": r[4],
-            "description": r[5],
+            "description": _tr_en(r[5]),
             "can_undo": can_undo,
             "undone": bool(r[7]),
             "created_at": r[8].isoformat() if r[8] else None,
