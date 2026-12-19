@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import pathlib
 import unittest
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -1135,6 +1136,37 @@ class EnsureExamsSchemaTests(Base):
         select_at = next(i for i, q in enumerate(sql)
                          if q.strip().upper().startswith("SELECT"))
         self.assertLess(create_at, select_at)
+
+
+class RunnerUiTests(unittest.TestCase):
+    def test_runner_has_no_question_number_grid(self):
+        html = (pathlib.Path(__file__).resolve().parent.parent
+                / "public" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("exam-numbers", html)
+        self.assertNotIn("exam-number-btn", html)
+        # Compact progress indicator stays: bar + "question X of Y" + counters.
+        self.assertIn("exam-progress-track", html)
+        self.assertIn("exam-progress-fill", html)
+        self.assertIn("صحيحة", html)
+        self.assertIn("خاطئة", html)
+
+    def test_instant_feedback_and_particles_wired(self):
+        html = (pathlib.Path(__file__).resolve().parent.parent
+                / "public" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("celebrateCorrectAnswer", html)
+        self.assertIn("prefers-reduced-motion", html)
+        self.assertIn("saveExamAnswerInBackground", html)
+        self.assertIn("question.correct_index != null", html)
+
+    def test_reveal_only_in_after_question_mode(self):
+        snap = [{"id": 1, "type": "mcq", "text": "q", "options": ["a", "b"],
+                 "category": "", "correct_index": 1, "explanation": "why",
+                 "written_answer": ""}]
+        hidden = index._public_exam_questions(snap)
+        self.assertNotIn("correct_index", hidden[0])
+        shown = index._public_exam_questions(snap, reveal=True)
+        self.assertEqual(shown[0]["correct_index"], 1)
+        self.assertEqual(shown[0]["explanation"], "why")
 
 
 if __name__ == "__main__":

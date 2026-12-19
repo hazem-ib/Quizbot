@@ -7688,14 +7688,25 @@ def _build_exam_snapshot(rows, shuffle_questions, shuffle_options, question_coun
     return snapshot
 
 
-def _public_exam_questions(snapshot) -> List[Dict[str, Any]]:
-    return [{
-        "id": question.get("id"),
-        "type": question.get("type") or "mcq",
-        "text": question.get("text") or "",
-        "options": list(question.get("options") or []),
-        "category": question.get("category") or "",
-    } for question in snapshot]
+def _public_exam_questions(snapshot, reveal=False) -> List[Dict[str, Any]]:
+    # reveal only when explanation_mode == "after_question": the client
+    # then shows correct/wrong instantly on tap instead of waiting for a
+    # server round-trip per answer. Other modes never receive answers.
+    questions = []
+    for question in snapshot:
+        item = {
+            "id": question.get("id"),
+            "type": question.get("type") or "mcq",
+            "text": question.get("text") or "",
+            "options": list(question.get("options") or []),
+            "category": question.get("category") or "",
+        }
+        if reveal:
+            item["correct_index"] = question.get("correct_index")
+            item["explanation"] = question.get("explanation") or ""
+            item["written_answer"] = question.get("written_answer") or ""
+        questions.append(item)
+    return questions
 
 
 def _normalize_exam_answers(raw) -> Dict[str, Dict[str, Any]]:
@@ -7848,7 +7859,8 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "expires_at": _iso_dt(expires_at),
         "submitted_at": None,
         "resumed": bool(resumed),
-        "questions": _public_exam_questions(snapshot),
+        "questions": _public_exam_questions(
+            snapshot, reveal=exam["explanation_mode"] == "after_question"),
         "answers": _exam_answers_list(snapshot, answers),
     }
 

@@ -1214,14 +1214,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-feedback { border-radius: 16px; padding: 12px 14px; font-size: .87rem; line-height: 1.7; margin: 4px 0 12px; }
 .exam-feedback.is-correct { background: rgba(48,209,88,.13); color: #a7f0bc; }
 .exam-feedback.is-wrong { background: rgba(255,69,58,.12); color: #ffb3ad; }
-.exam-numbers { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 4px; }
-.exam-number-btn {
-  width: 38px; height: 38px; border-radius: 50%; border: .5px solid rgba(255,255,255,.16);
-  background: rgba(120,130,150,.18); color: #d1d1d6; font-weight: 700; font-size: .82rem; cursor: pointer;
-  font-variant-numeric: tabular-nums;
-}
-.exam-number-btn.is-answered { background: var(--accent-soft); color: #64b5ff; border-color: rgba(10,132,255,.5); }
-.exam-number-btn.is-current { background: var(--accent); color: #fff; border-color: var(--accent); }
 .exam-nav-row { display: flex; gap: 8px; margin-top: 14px; }
 .exam-nav-row .btn { flex: 1; }
 .exam-score-big { font-size: 2rem; font-weight: 800; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
@@ -4714,10 +4706,19 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           explanationMode: attempt.explanation_mode || data.explanation_mode ||
             exam.explanation_mode || "after_submit",
           questions,
-          answers: new Map((attempt.answers || []).map(entry => [
-            String(entry.question_id),
-            { selected_index: entry.selected_index, text: entry.text || "" },
-          ])),
+          answers: new Map((attempt.answers || []).map(entry => {
+            const q = questions.find(item => String(item.id) === String(entry.question_id));
+            const restored = { selected_index: entry.selected_index, text: entry.text || "" };
+            if (q && q.correct_index != null && entry.selected_index != null) {
+              restored.feedback = {
+                correct: entry.selected_index === Number(q.correct_index),
+                correct_index: q.correct_index,
+                explanation: q.explanation || "",
+              };
+              restored.locked = true;
+            }
+            return [String(entry.question_id), restored];
+          })),
           index: Math.max(0, Math.min(
             Number(attempt.current_index) || 0, questions.length - 1)),
           deadline: null,
@@ -4830,16 +4831,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               onclick="${state.index >= total - 1 ? "submitExam(false)" : `goToExamQuestion(${state.index + 1})`}">
               ${state.index >= total - 1 ? "تسليم الاختبار وعرض النتيجة" : "السؤال التالي"}
             </button>` : ""}
-          <div class="exam-numbers" aria-label="أرقام الأسئلة">
-            ${state.questions.map((item, itemIndex) => {
-              const itemAnswer = examAnswerFor(item);
-              const done = isWrittenExamQuestion(item)
-                ? Boolean(String(itemAnswer.text || "").trim())
-                : itemAnswer.selected_index != null;
-              return `<button type="button" class="exam-number-btn ${done ? "is-answered" : ""} ${itemIndex === state.index ? "is-current" : ""}"
-                onclick="goToExamQuestion(${itemIndex})">${itemIndex + 1}</button>`;
-            }).join("")}
-          </div>
           <div class="exam-nav-row">
             <button class="btn btn-outline" ${state.index === 0 ? "disabled" : ""}
               onclick="goToExamQuestion(${state.index - 1})">السابق</button>
@@ -4880,12 +4871,79 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       return data;
     }
 
+
+    function celebrateCorrectAnswer() {
+      try {
+        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const canvas = document.createElement("canvas");
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;";
+        document.body.appendChild(canvas);
+        const ctx = canvas.getContext("2d");
+        const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        ctx.scale(dpr, dpr);
+        const colors = ["#0a84ff", "#30d158", "#ffffff", "#64b5ff"];
+        const cx = window.innerWidth / 2, cy = window.innerHeight * 0.42;
+        const pieces = Array.from({ length: 42 }, (_, i) => {
+          const angle = (Math.PI * 2 * i) / 42 + Math.random() * 0.35;
+          const speed = 2.2 + Math.random() * 3.4;
+          return { x: cx, y: cy, vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 2.4, size: 3 + Math.random() * 4,
+            color: colors[i % colors.length], rot: Math.random() * Math.PI };
+        });
+        const started = performance.now();
+        (function frame(now) {
+          const elapsed = now - started;
+          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+          for (const piece of pieces) {
+            piece.x += piece.vx; piece.y += piece.vy; piece.vy += 0.14; piece.rot += 0.08;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, 1 - elapsed / 950);
+            ctx.translate(piece.x, piece.y); ctx.rotate(piece.rot);
+            ctx.fillStyle = piece.color;
+            ctx.fillRect(-piece.size / 2, -piece.size / 2, piece.size, piece.size * 0.62);
+            ctx.restore();
+          }
+          if (elapsed < 950) requestAnimationFrame(frame);
+          else canvas.remove();
+        })(started);
+      } catch (e) { /* الاحتفال تجميلي فقط */ }
+    }
+
+    function saveExamAnswerInBackground(question, payload) {
+      // التغذية ظهرت محليًا فورًا؛ الحفظ في الخلفية مع إعادة محاولة،
+      // والتسليم النهائي يرسل كل الإجابات على أي حال.
+      let tries = 0;
+      const attemptSave = () => saveExamAnswer(question, payload).catch(e => {
+        tries++;
+        if (tries < 3) { setTimeout(attemptSave, 700 * tries); return; }
+        showToast("تعذر حفظ الإجابة على الخادم، وستُرسل مع التسليم النهائي.", 3800, "warning");
+      });
+      attemptSave();
+    }
+
     async function chooseExamOption(optionIndex) {
       const state = examAttemptState;
       if (!state || state.submitting) return;
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
       if (current.locked || current.saving) return;
+      if (question.correct_index != null) {
+        // وضع الشرح الفوري: صح/غلط والشرح يظهران لحظيًا من دون انتظار
+        // الخادم، والحفظ يتم في الخلفية.
+        const correct = optionIndex === Number(question.correct_index);
+        state.answers.set(String(question.id), {
+          ...current, selected_index: optionIndex, locked: true,
+          feedback: { correct, correct_index: question.correct_index,
+            explanation: question.explanation || "" },
+        });
+        renderExamQuestion();
+        if (correct) celebrateCorrectAnswer();
+        saveExamAnswerInBackground(question, { selected_index: optionIndex });
+        return;
+      }
       state.answers.set(String(question.id), {
         ...current, selected_index: optionIndex,
         saving: true,
@@ -4896,7 +4954,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) {
         const answer = examAnswerFor(question);
         answer.saving = false;
-        // لم تصل الإجابة إلى الخادم: فك القفل ليعيد المستخدم المحاولة.
         delete answer.selected_index;
         state.answers.set(String(question.id), answer);
         showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
@@ -4926,6 +4983,17 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const answer = examAnswerFor(question);
       if (!String(answer.text || "").trim()) {
         return showToast("اكتب إجابتك أولاً.", 3000, "warning");
+      }
+      if (question.written_answer != null || question.explanation != null) {
+        const explanation = [question.written_answer, question.explanation]
+          .filter(Boolean).join("\n");
+        state.answers.set(String(question.id), {
+          ...answer, locked: true,
+          feedback: { correct: null, correct_index: null, explanation },
+        });
+        renderExamQuestion();
+        saveExamAnswerInBackground(question, { text: answer.text });
+        return;
       }
       try {
         await saveExamAnswer(question, { text: answer.text });
