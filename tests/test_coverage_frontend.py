@@ -1030,7 +1030,7 @@ def node_results():
         "sw": segment("const SW_CHUNK_ITEMS", "let mainQuestionsSW"),
         "api": segment("const _apiCache", "async function _apiFetch"),
         "perfHead": SCRIPTS[0],
-        "viewport": segment("let viewportSyncQueued",
+        "viewport": segment("const syncVisibleViewport",
                             "if (window.visualViewport) {"),
         "errorHead": SCRIPTS[1],
         "auth": segment("function setAuthStep", "function updateNavLens"),
@@ -1518,8 +1518,8 @@ class DockViewportBehaviourTests(NodeBehaviourCase):
 
     def test_panned_zoom_geometry_follows_visible_area(self):
         panned = self.R["viewport"]["panned"]
-        self.assertEqual(panned["left"], "49px")   # offsetLeft 40 + margin 9
-        self.assertEqual(panned["width"], "282px")  # 300 - 2*9
+        self.assertEqual(panned["left"], "4px")    # centred on visible area
+        self.assertEqual(panned["width"], "372px")  # full dock width, counter-scaled
         self.assertEqual(panned["right"], "auto")
         self.assertEqual(panned["margin"], "0")
         self.assertEqual(panned["transform"], "")

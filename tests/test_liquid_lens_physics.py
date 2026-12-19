@@ -14,14 +14,13 @@ class LiquidLensPhysicsTests(unittest.TestCase):
 
     def test_drag_stretch_bulge_and_settle_physics(self):
         for marker in (
-            "state.mode === \"drag\" ? 300 : 105",   # trailing drag spring / settle spring
+            "state.x = state.targetX",                  # drag follows finger directly
+            "105 * (state.targetX - state.x)",          # settle spring
             "speed * 0.00042",                          # stretch grows with speed
             "desired = Math.min(desired, 0.94)",        # bulge on deceleration/reverse
             "state.vx * 0.09",                          # velocity-aware release target
             "Rubber-band past the ends",
             "Pull the leading edge ahead",
-            "is-lifted",
-            "--lens-shine-x",
         ):
             self.assertIn(marker, HTML)
 

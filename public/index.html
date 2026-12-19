@@ -183,7 +183,8 @@ label { font-weight: 600; }
 
 input[type="checkbox"] {
   -webkit-appearance: none; appearance: none;
-  width: 22px; height: 22px; min-width: 22px;
+  width: 22px; height: 22px; min-width: 22px; min-height: 0;
+  padding: 0; margin: 0; flex: 0 0 auto;
   border-radius: 50%;
   border: 1.5px solid #636366;
   background: transparent;
@@ -197,7 +198,8 @@ input[type="checkbox"]:checked::before {
   clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
 }
 .switch-row input[type="checkbox"] {
-  width: 51px; height: 31px; min-width: 51px; border-radius: 999px;
+  width: 51px; height: 31px; min-width: 51px; min-height: 0;
+  padding: 0; margin: 0; border-radius: 999px;
   border: none; background: #39393d; position: relative; display: inline-block;
   transition: background-color .22s;
 }
@@ -405,7 +407,7 @@ input, select, textarea {
   transition: border-color .15s;
 }
 .card input, .card select, .card textarea { background: #2c2c2e; }
-input[type="color"] { width: 44px; height: 32px; padding: 2px; margin-bottom: 0; border-radius: 10px; cursor: pointer; }
+input[type="color"] { width: 44px; height: 32px; min-height: 0; padding: 2px; margin-bottom: 0; border-radius: 10px; cursor: pointer; }
 input[type="file"] { padding: 10px; font-size: .82rem; color: var(--hint); }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 ::placeholder { color: #636366; }
@@ -455,29 +457,6 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   transform-origin: 50% 50%;
   will-change: transform;
   z-index: 1;
-}
-/* Specular crown + refractive rim: the bright top edge and the
-   darker compressed band at the long sides are what read as a lens
-   rather than a flat pill. Pure gradients, no backdrop repaint. */
-.nav-liquid-lens::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit;
-  background:
-    linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.05) 42%, rgba(255,255,255,0) 62%),
-    radial-gradient(120% 90% at var(--lens-shine-x, 50%) -20%, rgba(255,255,255,.28), rgba(255,255,255,0) 55%);
-}
-.nav-liquid-lens::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit;
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.42),
-    inset 0 -1px 0 rgba(255,255,255,.10),
-    inset 10px 0 14px -10px rgba(255,255,255,.35),
-    inset -10px 0 14px -10px rgba(255,255,255,.35),
-    inset 0 8px 12px -8px rgba(0,0,0,.28),
-    inset 0 -8px 12px -8px rgba(0,0,0,.22);
-}
-.nav-liquid-lens.is-dragging, .nav-liquid-lens.is-lifted {
-  background: rgba(150, 162, 184, 0.44);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 8px 22px rgba(0,0,0,.30);
 }
 .nav-item .ico, .nav-item span, .exam-pane-item .ico, .exam-pane-item span {
   transform-origin: 50% 50%;
@@ -873,11 +852,10 @@ input:focus, select:focus, textarea:focus {
   box-shadow: var(--glass-shadow), var(--glass-lens-highlight);
 }
 .nav-liquid-lens {
-  background: linear-gradient(145deg, rgba(140, 150, 170, .38), rgba(120, 130, 150, .28));
-  border: .5px solid rgba(255, 255, 255, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 3px 12px rgba(0, 0, 0, .12);
+  background: var(--glass-lens);
+  border: none;
+  box-shadow: var(--glass-lens-highlight);
 }
-.nav-liquid-lens.is-dragging, .nav-liquid-lens.is-lifted { background: linear-gradient(145deg, rgba(160,172,196,.48), rgba(128,140,162,.34)); }
 .nav-item.active { color: #0a84ff; }
 
 .question-order-item, .question-picker-row, .diagnostic-check, .grid-row-card {
@@ -1382,9 +1360,10 @@ body.exam-pane-bottom #examListView {
    to the active pane so opening never flashes the wrong tab. */
 #examPaneLens { opacity: 0; }
 #examPaneLens.is-positioned { opacity: 1; }
-.exam-pane-item { position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:clamp(.68rem,3.4vw,.78rem); font-weight:600; cursor:pointer; padding:8px 6px; border-radius:999px; user-select:none; transition:color .18s; }
+.exam-pane-item { height:54px; min-height:54px; position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:clamp(.68rem,3.4vw,.78rem); font-weight:600; cursor:pointer; padding:8px 6px; border-radius:999px; user-select:none; transition:color .18s; }
 .exam-pane-item.active { color:#0a84ff; font-weight:800; }
 .exam-pane-item .ico { width:21px; height:21px; }
+.exam-pane-item[data-exam-pane="saved"] span { font-size:.66rem; line-height:1.1; }
 .exam-pane-item span { max-width:100%; overflow:visible; white-space:normal; overflow-wrap:break-word; text-align:center; line-height:1.15; }
 .exam-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .exam-card-head h3 { flex:1; min-width:0; margin:0; line-height:1.45; }
@@ -1514,7 +1493,7 @@ body{padding:var(--sp-4) var(--page-pad) 112px;line-height:1.5}
 .title-divider-card .sec-text{font-size:var(--fs-body)}
 .btn{min-height:var(--btn-h);padding:var(--sp-3) var(--sp-5);font-size:var(--fs-callout);gap:var(--sp-2);line-height:1.3;border-radius:var(--r-btn)}
 .btn-sm{min-height:var(--btn-h-sm);padding:var(--sp-2) var(--sp-4);font-size:var(--fs-subhead);border-radius:var(--r-btn-sm)}
-input,select,textarea{min-height:var(--input-h);padding:var(--sp-3) var(--sp-4);border-radius:var(--r-md);margin-bottom:var(--sp-3);font-size:var(--fs-callout);line-height:1.4}
+input:not([type="checkbox"]):not([type="color"]),select,textarea{min-height:var(--input-h);padding:var(--sp-3) var(--sp-4);border-radius:var(--r-md);margin-bottom:var(--sp-3);font-size:var(--fs-callout);line-height:1.4}
 textarea{min-height:96px}
 label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 .badge,.badge-tag,.badge-cat,.badge-written{min-height:26px;padding:var(--sp-1) 10px;font-size:var(--fs-caption)}
@@ -1523,9 +1502,9 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 .dyn-opt-row{gap:var(--sp-2);margin-bottom:var(--sp-2)}
 .dyn-opt-badge{width:28px;height:28px;font-size:var(--fs-footnote)}
 .nav-dock-wrap{left:var(--sp-3);right:var(--sp-3);max-width:var(--page-max)}
-.nav-bar{padding:var(--sp-1)}
+.nav-bar{padding:var(--sp-1);height:62px}
 .nav-liquid-lens{top:var(--sp-1);bottom:var(--sp-1);left:var(--sp-1)}
-.nav-item{gap:2px;padding:var(--sp-2);min-height:52px}
+.nav-item{gap:2px;padding:var(--sp-2);height:54px;min-height:54px}
 .diagnostic-check{padding:var(--sp-3);margin-top:var(--sp-2);border-radius:var(--r-lg);gap:var(--sp-3)}
 .diagnostic-check p{margin:var(--sp-1) 0 0;font-size:var(--fs-footnote)}
 .pdf-import-status{gap:var(--sp-3);margin:var(--sp-3) 0;padding:var(--sp-3);border-radius:var(--r-md)}
@@ -2595,79 +2574,80 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
     // the visible bottom from visualViewport + Telegram's current
     // viewportHeight (not the stable/full height) and lift the dock
     // by the difference.
-    let viewportSyncQueued = false;
+    // Synchronous pin: no rAF queue, so the sliders never float a
+    // frame behind the page while zooming/scrolling. Both sliders
+    // (admin dock + visitor exams slider) get the same treatment.
     const syncVisibleViewport = () => {
-      if (viewportSyncQueued) return;
-      viewportSyncQueued = true;
-      requestAnimationFrame(() => {
-        viewportSyncQueued = false;
-        try {
-          const layoutHeight = window.innerHeight || 0;
-          const layoutWidth = window.innerWidth || 0;
-          let visibleBottom = layoutHeight;
-          let visibleLeft = 0;
-          let visibleWidth = layoutWidth;
-          const vv = window.visualViewport;
-          if (vv) {
-            visibleBottom = Math.min(visibleBottom, vv.offsetTop + vv.height);
-            visibleLeft = vv.offsetLeft || 0;
-            visibleWidth = Math.min(visibleWidth, vv.width || layoutWidth);
-          }
-          if (tg && tg.viewportHeight) {
-            // Current visible height; viewportStableHeight is the
-            // full-height value and must not drive layout, or a
-            // shrunk/zoomed-out sheet pushes the dock off screen.
-            visibleBottom = Math.min(visibleBottom, tg.viewportHeight);
-          }
-          // Cached writes only: setting CSS vars on :root or dock
-          // geometry every visualViewport frame forces whole-document
-          // style recalc over thousands of nodes. Dock lift is a
-          // transform (compositor-only), geometry writes only on
-          // actual change (zoom/resize, not scroll).
-          const bottomOffset = Math.max(0, layoutHeight - visibleBottom);
-          const dock = document.getElementById("navDockWrap");
-          // The slider is independent of the page: fixed position and
-          // fixed apparent size whatever the scroll, content height or
-          // pinch zoom (zoom itself stays unlocked on the content).
-          // Counter-scale by 1/visualViewport.scale so zooming the
-          // page does not grow/shrink the dock.
-          const zoomScale = (vv && vv.scale) || 1;
-          const dockKey = `${Math.round(bottomOffset)}|${zoomScale.toFixed(3)}`;
-          if (dock && dockKey !== syncVisibleViewport._dockKey) {
-            syncVisibleViewport._dockKey = dockKey;
-            dock.style.transformOrigin = "50% 100%";
-            dock.style.transform = (!bottomOffset && zoomScale === 1) ? ""
+      try {
+        const layoutHeight = window.innerHeight || 0;
+        const layoutWidth = window.innerWidth || 0;
+        const vv = window.visualViewport;
+        const zoomScale = (vv && vv.scale) || 1;
+        let visibleBottom = layoutHeight;
+        let visibleLeft = 0;
+        let visibleWidth = layoutWidth;
+        if (vv) {
+          visibleBottom = Math.min(visibleBottom, vv.offsetTop + vv.height);
+          visibleLeft = vv.offsetLeft || 0;
+          visibleWidth = vv.width || layoutWidth;
+        }
+        if (tg && tg.viewportHeight) {
+          // Telegram reports apparent (screen) height; convert to
+          // layout coordinates by dividing by the zoom scale, or a
+          // zoomed-out page lifts the slider away from the screen.
+          visibleBottom = Math.min(visibleBottom, tg.viewportHeight / zoomScale);
+        }
+        const bottomOffset = Math.max(0, layoutHeight - visibleBottom);
+        const margin = layoutWidth <= 420 ? 9 : 12;
+        // Layout width stays the full dock width; counter-scaling by
+        // 1/zoom keeps the apparent size identical zoomed in or out.
+        const dockWidth = Math.min(820, Math.max(0, layoutWidth - margin * 2));
+        const dockLeft = visibleLeft + (visibleWidth - dockWidth) / 2;
+        const pinKey = [Math.round(bottomOffset), zoomScale.toFixed(3),
+          Math.round(dockLeft), Math.round(dockWidth),
+          document.body && document.body.classList.contains("exam-pane-bottom") ? 1 : 0].join("|");
+        const examSlider = document.getElementById("examPaneSlider");
+        const examPinned = document.body &&
+          document.body.classList.contains("exam-pane-bottom");
+        const targets = [document.getElementById("navDockWrap"),
+          examPinned ? examSlider : null];
+        if (examSlider && !examPinned && examSlider.dataset.pinned) {
+          delete examSlider.dataset.pinned;
+          examSlider.style.transform = "";
+          examSlider.style.left = "";
+          examSlider.style.right = "";
+          examSlider.style.width = "";
+          examSlider.style.margin = "";
+        }
+        if (pinKey !== syncVisibleViewport._pinKey) {
+          syncVisibleViewport._pinKey = pinKey;
+          const full = !bottomOffset && zoomScale === 1 &&
+            Math.abs(dockLeft - margin) < 1;
+          for (const el of targets) {
+            if (!el) continue;
+            el.dataset.pinned = "1";
+            el.style.transformOrigin = "50% 100%";
+            el.style.transform = (!bottomOffset && zoomScale === 1) ? ""
               : `translate3d(0, ${-bottomOffset}px, 0)` +
                 (zoomScale === 1 ? "" : ` scale(${1 / zoomScale})`);
-          }
-          if (visibleBottom > 0 &&
-              Math.abs(visibleBottom - (syncVisibleViewport._vh || 0)) > 1) {
-            syncVisibleViewport._vh = visibleBottom;
-            document.documentElement.style.setProperty(
-              "--app-visible-height", `${visibleBottom}px`);
-          }
-          if (dock) {
-            const margin = layoutWidth <= 420 ? 9 : 12;
-            const dockWidth = Math.min(820, Math.max(0, visibleWidth - margin * 2));
-            const geoKey = visibleLeft > 0 || dockWidth < Math.min(820, layoutWidth - margin * 2)
-              ? `${Math.round(visibleLeft + margin)}|${Math.round(dockWidth)}` : "";
-            if (geoKey !== syncVisibleViewport._geo) {
-              syncVisibleViewport._geo = geoKey;
-              if (geoKey) {
-                dock.style.left = `${visibleLeft + margin}px`;
-                dock.style.right = "auto";
-                dock.style.width = `${dockWidth}px`;
-                dock.style.margin = "0";
-              } else {
-                dock.style.left = "";
-                dock.style.right = "";
-                dock.style.width = "";
-                dock.style.margin = "";
-              }
+            if (full) {
+              el.style.left = ""; el.style.right = "";
+              el.style.width = ""; el.style.margin = "";
+            } else {
+              el.style.left = `${dockLeft}px`;
+              el.style.right = "auto";
+              el.style.width = `${dockWidth}px`;
+              el.style.margin = "0";
             }
           }
-        } catch (_) {}
-      });
+        }
+        if (visibleBottom > 0 &&
+            Math.abs(visibleBottom - (syncVisibleViewport._vh || 0)) > 1) {
+          syncVisibleViewport._vh = visibleBottom;
+          document.documentElement.style.setProperty(
+            "--app-visible-height", `${visibleBottom}px`);
+        }
+      } catch (_) {}
     };
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", syncVisibleViewport);
@@ -3877,48 +3857,26 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
       const cachedGeometry = (item) => state.geoCache.get(item) || geometry(item);
       const refreshGeometry = () => {
         state.geoCache.clear();
+        state.barRect = bar.getBoundingClientRect();
+        state.barScrollLeft = bar.scrollLeft;
         for (const item of items()) state.geoCache.set(item, geometry(item));
       };
 
       function render() {
         if (state.x == null) return;
-        const liftScale = 1 + state.lift * 0.055;
-        const sx = state.stretch * liftScale;
-        // Volume-ish conservation: stretching thins the lens, squashing
-        // bulges it; lift adds the Apple overhang magnification.
-        const sy = (1 + (1 - state.stretch) * 0.55) * (1 + state.lift * 0.13);
+        const sx = state.stretch;
+        // Volume-ish conservation: stretching thins, squashing bulges.
+        const sy = 1 + (1 - state.stretch) * 0.55;
         // Pull the leading edge ahead of the centre while travelling.
         const lead = Math.sign(state.vx) * Math.max(0, state.stretch - 1) * state.w * 0.30;
         const left = state.x + lead - state.w / 2 - 4;
-        lens.style.width = `${state.w}px`;
+        if (Math.abs((state.renderedW || 0) - state.w) > 0.5) {
+          state.renderedW = state.w;
+          lens.style.width = `${state.w}px`;
+        }
         lens.style.transform =
-          `translate3d(${left}px, ${-state.lift * 1.5}px, 0) scale(${sx}, ${sy})`;
-        lens.style.setProperty("--lens-shine-x",
-          `${Math.max(18, Math.min(82, 50 + state.vx * 0.018))}%`);
-        lens.classList.toggle("is-lifted", state.lift > 0.35);
-        // Magnify the tab under the lifted lens, like the native lens
-        // bending the selected item; neighbours ease off with distance.
-        if (state.lift > 0.02 || state.mode === "drag") {
-          for (const item of items()) {
-            const g = cachedGeometry(item);
-            const d = Math.abs(g.center - state.x) / Math.max(1, g.width);
-            const m = Math.max(0, 1 - d) * state.lift;
-            const ico = item.querySelector(".ico");
-            const label = item.querySelector("span");
-            if (ico) ico.style.transform = m > 0.01 ? `scale(${1 + m * 0.16})` : "";
-            if (label) label.style.transform = m > 0.01 ? `scale(${1 + m * 0.07})` : "";
-          }
-        }
+          `translate3d(${left}px, 0, 0) scale(${sx}, ${sy})`;
       }
-      function clearMagnify() {
-        for (const item of items()) {
-          const ico = item.querySelector(".ico");
-          const label = item.querySelector("span");
-          if (ico) ico.style.transform = "";
-          if (label) label.style.transform = "";
-        }
-      }
-
       function step(now) {
         state.raf = 0;
         if (!state.lastT) state.lastT = now;
@@ -3928,11 +3886,11 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
         for (let i = 0; i < sub; i++) {
           // Centre spring: drag trails the finger (stiffer, still laggy);
           // settle is near-critically damped for the ~0.75s Apple landing.
-          const k = state.mode === "drag" ? 300 : 105;
-          const c = state.mode === "drag" ? 34 : 20.5;
-          const ax = k * (state.targetX - state.x) - c * state.vx;
-          state.vx += ax * h;
-          state.x += state.vx * h;
+          if (state.mode !== "drag") {
+            const ax = 105 * (state.targetX - state.x) - 20.5 * state.vx;
+            state.vx += ax * h;
+            state.x += state.vx * h;
+          }
           const aw = 160 * (state.targetW - state.w) - 25 * state.vw;
           state.vw += aw * h;
           state.w += state.vw * h;
@@ -3969,7 +3927,6 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
           state.vx = 0; state.vw = 0; state.stretch = 1; state.stretchV = 0;
           state.lift = 0; state.liftV = 0; state.mode = "idle"; state.lastT = 0;
           lens.classList.remove("is-dragging", "is-lifted");
-          clearMagnify();
           render();
           return;
         }
@@ -3992,7 +3949,6 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
         state.raf = 0; state.lastT = 0;
         lens.classList.remove("is-dragging", "is-lifted");
         lens.classList.add("is-positioned");
-        clearMagnify();
         render();
       }
 
@@ -4009,8 +3965,9 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
       }
 
       function nearestItem(clientX, projectVelocity = 0) {
-        const barRect = bar.getBoundingClientRect();
-        const local = clientX - barRect.left + bar.scrollLeft + projectVelocity;
+        const barRect = state.barRect || bar.getBoundingClientRect();
+        const local = clientX - barRect.left +
+          (state.barScrollLeft || 0) + projectVelocity;
         let best = null, bestDist = Infinity;
         for (const item of items()) {
           const d = Math.abs(cachedGeometry(item).center - local);
@@ -4066,14 +4023,25 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
         const list = items();
         if (!list.length) return;
         const first = cachedGeometry(list[0]), last = cachedGeometry(list[list.length - 1]);
-        const barRect = bar.getBoundingClientRect();
-        const local = e.clientX - barRect.left + bar.scrollLeft;
+        const barRect = state.barRect || bar.getBoundingClientRect();
+        const local = e.clientX - barRect.left + (state.barScrollLeft || 0);
         // Rubber-band past the ends instead of a hard stop.
         const lo = Math.min(first.center, last.center), hi = Math.max(first.center, last.center);
         state.targetX = local < lo ? lo - (lo - local) * 0.32
           : local > hi ? hi + (local - hi) * 0.32 : local;
         const near = nearestItem(e.clientX);
         if (near) { state.targetW = cachedGeometry(near).width; setHover(near); }
+        // Follow the finger directly in this same touch event: no
+        // spring lag while dragging, stretch from finger velocity.
+        const now = performance.now();
+        const dt = Math.max(1, now - (state.lastMoveT || now)) / 1000;
+        state.vx = (state.targetX - state.x) / dt;
+        state.lastMoveT = now;
+        state.x = state.targetX;
+        state.w += (state.targetW - state.w) * 0.5;
+        const desired = 1 + Math.min(0.30, Math.abs(state.vx) * 0.00042);
+        state.stretch += (desired - state.stretch) * 0.55;
+        render();
         kick();
       });
       const finish = (e) => {
@@ -4419,6 +4387,7 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 
     function renderExams() {
       document.body.classList.toggle("exam-pane-bottom", isStudentActor());
+      syncVisibleViewport();
       requestAnimationFrame(() => { if (typeof positionExamPaneLens === "function") positionExamPaneLens(false); });
       const manage = canManageExams();
       const adminSection = document.getElementById("examAdminSection");
