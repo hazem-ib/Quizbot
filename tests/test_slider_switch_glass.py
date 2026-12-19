@@ -19,10 +19,17 @@ class SliderSwitchGlassTests(unittest.TestCase):
         self.assertNotIn("cdn.jsdelivr.net/gh/millkivey", H)
         self.assertIn('@app.get("/liquid-glass-1.4.1.min.js")', API)
 
-    def test_both_sliders_are_library_tabs_dark(self):
-        self.assertEqual(H.count('data-glass="tabs"'), 2)
+    def test_visitor_slider_is_library_tabs_dark(self):
+        # Only the visitor slider (three tabs, no scrolling) is the
+        # library control. The admin dock scrolls horizontally with
+        # many tabs, which the library's drop/label geometry does not
+        # support (it ignores scrollLeft and overlaps labels), so it
+        # uses the scroll-aware in-house lens in the same dark style.
+        self.assertEqual(H.count('data-glass="tabs"'), 1)
         self.assertIn('id="examPaneSlider" data-glass="tabs"', H)
-        self.assertIn('id="navBar" data-glass="tabs"', H)
+        self.assertIn('<nav class="nav-bar" id="navBar">', H)
+        self.assertIn("#navBar .nav-item{flex:0 0 auto;min-width:64px;max-width:96px}", H)
+        self.assertIn("#navBar .nav-liquid-lens{", H)
         self.assertIn("Project slider + switch only", H)
         self.assertIn("--glass-tone:dark", H)
         self.assertIn("--glass-accent:#3b9dff", H)
@@ -45,6 +52,11 @@ class SliderSwitchGlassTests(unittest.TestCase):
         self.assertIn("--glass-blur:8", H)
         self.assertIn("background:rgba(36,42,60,.78)", H)
         self.assertNotIn('data-glass="button"', H)
+        # Same card as the project picture: no white highlight line
+        # on the top edge of cards or inner cards.
+        self.assertIn("border:1px solid rgba(255,255,255,.12);\n  box-shadow:0 14px 36px rgba(0,0,0,.45);", H)
+        self.assertIn("border:1px solid rgba(255,255,255,.10);\n  box-shadow:0 6px 18px rgba(0,0,0,.32);", H)
+        self.assertNotIn("--glass-shine:.35", H)
 
     def test_scope_limited_and_perf_lightened(self):
         self.assertIn("html.perf-mode .nav-bar", H)
