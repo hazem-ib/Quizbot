@@ -10,7 +10,7 @@ class ExamsPageLayoutTests(unittest.TestCase):
         card = HTML.split('id="examListView"', 1)[1].split('id="examResumeSection"', 1)[0]
         self.assertIn('id="examStudentHeading"', card)
         self.assertIn('id="examStudentList"', card)
-        self.assertIn("اختر اختبارًا لبدء التدريب. تُحفظ إجاباتك تلقائيًا", HTML)
+        self.assertNotIn("اختر اختبارًا لبدء التدريب", HTML)
         self.assertNotIn("اختر الاختبار المناسب وابدأ الحل مباشرة هنا", HTML)
 
     def test_glass_slider_panes_with_chevrons_on_saved_questions(self):
@@ -48,7 +48,7 @@ class ExamsPageLayoutTests(unittest.TestCase):
     def test_refresh_button_aligned_clear_of_intro_message(self):
         self.assertIn('class="exam-card-head"', HTML)
         self.assertIn("exam-refresh-btn", HTML)
-        self.assertIn("#examStudentHint { margin-top:12px; }", HTML)
+        self.assertNotIn('id="examStudentHint"', HTML)
         self.assertIn(".exam-card-head h3 { flex:1; min-width:0;", HTML)
 
     def test_each_exam_is_inner_card_inside_chooser(self):

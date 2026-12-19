@@ -1614,9 +1614,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     <div id="tab-upload" class="tab">
       <div class="card">
         <h3><svg class="ico"><use href="#i-upload"/></svg> استيراد أسئلة PDF</h3>
-        <div class="hint-box">
-          يستخرج المحتوى النصي من ملف PDF، ويعزل المقدمات والعناوين التمهيدية والأسئلة المقالية، ويحلل أسئلة الاختيار من متعدد لتحديد الخيار الملوّن أو المظلل تلقائياً.
-        </div>
         <div class="pdf-import-status" role="status">
           <span class="pdf-import-status-icon"><svg class="ico"><use href="#i-shield"/></svg></span>
           <div class="pdf-import-status-copy">
@@ -1636,14 +1633,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
 
       <div class="card">
         <h3><svg class="ico"><use href="#i-upload"/></svg> استيراد بنك أسئلة من CSV</h3>
-        <div class="hint-box">
-          يدعم ملفات CSV المنظمة التي تحتوي على <b>أسئلة الاختيار من متعدد</b> و<b>الأسئلة المقالية</b> و<b>العناوين</b> و<b>التصنيفات</b>.
-        </div>
         <label>اسم البنك الجديد:</label>
         <input type="text" id="csvBankName" placeholder="مثال: بنك البايو والفسيولوجي" oninput="csvUploadRequestId=''" />
-        <small style="display:block; color:var(--hint); margin-top:-6px;">
-          يجب أن يكون الاسم جديداً. لإضافة الملف إلى بنك موجود، افتح البنك واختر «دمج» حتى لا تختلط الملفات دون قصد.
-        </small>
         <label>بنية الأعمدة في الملف (Structure):</label>
         <select id="csvStructure">
           <option value="auto">تلقائي (مطابقة بنية الأعمدة تلقائياً)</option>
@@ -1661,9 +1652,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     <div id="tab-communities" class="tab">
       <div class="card" id="communityManagementForm" style="display:none;">
         <h3 id="communityFormHeading"><svg class="ico"><use href="#i-globe"/></svg> إضافة وجهة محفوظة</h3>
-        <div class="hint-box">
-          أضف البوت كمشرف في القناة أو المجموعة مع صلاحية النشر، ثم أدخل اسم الوجهة ومعرّفها (Chat ID أو @username) ورقم الموضوع (Topic ID) إن وجد.
-        </div>
         <label>اسم الوجهة:</label>
         <input type="text" id="commTitle" placeholder="مثال: قناة الاختبارات - سكشن 1" />
         <label>معرّف الوجهة (Chat ID أو @username):</label>
@@ -1794,9 +1782,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <label>مصدر الأسئلة:</label>
         <select id="pubBankSelect" onchange="onPublishBankChange()"></select>
 
-        <div class="hint-box">
-          يظهر السؤال المقالي في حقل السؤال، وتظهر الإجابة في Add Description (optional) بصيغة Answer: ومخفية بتغبيش Telegram. الاختياران: «Yes, I solved it» و«No, I did not».
-        </div>
 
         <div class="switch-row" style="margin-top:4px; padding-top:10px; border-top:1px solid var(--hairline);">
           <span>إظهار عناوين الأقسام ضمن النشر</span>
@@ -1805,9 +1790,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row">
           <div>
             <span>إظهار عدد الأسئلة تحت كل عنوان</span>
-            <small style="display:block; color:var(--hint); font-size:.75rem;">
-              يرسل عنوان كل قسم وعدد الأسئلة تحته قبل أسئلته، ويُظهر العناوين تلقائياً.
-            </small>
           </div>
           <input type="checkbox" id="pubShowSectionCounts" />
         </div>
@@ -1873,9 +1855,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row">
           <div>
             <span>إخفاء هوية المصوّتين عن بقية المجموعة</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">
-              عند التعطيل، يظهر اسم كل مصوّت واختياره لجميع أعضاء المجموعة داخل استطلاع تيليجرام.
-            </small>
           </div>
           <input type="checkbox" id="pubAnonymous" checked />
         </div>
@@ -1883,11 +1862,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row">
           <div>
             <span>عرض المشاركين وإجاباتهم في لوحة الموقع</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">
-              يتطلب تصويتاً غير مجهول، لذلك ستظهر أسماء المصوّتين واختياراتهم لبقية أعضاء المجموعة أيضاً. لا يعمل مع القنوات.
-              للمقالي يُرسل استطلاع تقييم ذاتي.
-              يُسجّل من يصوّت فقط؛ تيليجرام لا يكشف من شاهد الاستطلاع دون إجابة.
-            </small>
           </div>
           <input type="checkbox" id="pubTrackResponses" onchange="togglePublishResponseTracking(this.checked)" />
         </div>
@@ -1927,18 +1901,12 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row">
           <div>
             <span>عرض قائمة الاختبارات للمشاركين عند إرسال /start</span>
-            <small style="display:block; color:var(--hint); font-size:.75rem;">
-              عند التفعيل، تظهر للمشاركين أزرار الاختبارات الجماعية الكاملة المفعّلة، والتي سمحت بعرضها في إعدادات كل اختبار.
-            </small>
           </div>
           <input type="checkbox" id="cqShowStartCatalog" onchange="saveCollectiveQuizSettings()" />
         </div>
       </div>
       <div class="card">
         <h3 id="collectiveQuizFormTitle"><svg class="ico"><use href="#i-layers"/></svg> إنشاء اختبار جماعي</h3>
-        <div class="hint-box">
-          الاختبار الجماعي يجعل لكل مشارك محاولة خاصة بالبنك الذي اخترته. اختر طريقة إتاحة الأسئلة ثم شارك الرابط. عند انتهاء وقت السؤال غير المجاب ينتقل الاختبار تلقائياً، ويمكن للمشارك إرسال /skip لتخطيه أو /stop لإنهاء المحاولة.
-        </div>
         <input type="hidden" id="cqEditId" />
         <label>عنوان الاختبار:</label>
         <input type="text" id="cqTitle" maxlength="120" placeholder="مثال: مراجعة الجهاز التنفسي" />
@@ -1949,41 +1917,26 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <option value="manual">اختيار الأسئلة يدوياً — يبدأ الاختبار مباشرة</option>
           <option value="participant">بنك كامل — المشارك يختار المحاضرة والوسوم</option>
         </select>
-        <small style="display:block; color:var(--hint); margin-top:-6px;">
-          «اختيار الأسئلة يدوياً»: تبدأ المحاولة بكل سؤال تحدده هنا. «بنك كامل»: يختار المشارك بنفسه عنوان المحاضرة والوسوم، ثم يبدأ اختباراً منفصلاً لكل عنوان. فقط الأسئلة المختارة والمتاحة تظهر له.
-        </small>
         <div class="switch-row" id="cqShowInStartRow" style="display:none;">
           <div>
             <span>إظهار هذا الاختبار في قائمة /start</span>
-            <small style="display:block; color:var(--hint); font-size:.75rem;">
-              يظهر زر باسم الاختبار لكل شخص يرسل /start، بشرط تفعيل القائمة العامة وأن يكون الرابط نشطاً.
-            </small>
           </div>
           <input type="checkbox" id="cqShowInStart" checked />
         </div>
         <div class="switch-row" id="cqParticipantTimingRow" style="display:none; margin-top:10px;">
           <div>
             <span>السماح للمشارك باختيار المؤقت والفاصل</span>
-            <small style="display:block; color:var(--hint); font-size:.74rem;">
-              يظهر هذا الاختيار في وضع البنك الكامل فقط. عند الإيقاف تستخدم القيم أدناه، وعند التفعيل يختار المشارك المؤقت والفاصل قبل اختبار كل محاضرة.
-            </small>
           </div>
           <input type="checkbox" id="cqParticipantConfiguresTiming" />
         </div>
         <div class="switch-row">
           <div>
             <span>إظهار تصنيف السؤال للمشارك</span>
-            <small style="display:block; color:var(--hint); font-size:.75rem;">
-              يضيف اسم الوسم قبل نص السؤال، مثل [med66]، ولا يغيّر عدد الأسئلة أو ترتيبها.
-            </small>
           </div>
           <input type="checkbox" id="cqShowQuestionCategory" />
         </div>
         <div id="cqParticipantAvailability" class="card" style="display:none; padding:10px; margin:10px 0;">
           <strong>العناوين والوسوم المتاحة للمشاركين</strong>
-          <small style="display:block; color:var(--hint); margin:4px 0 8px;">
-            أوقف عنواناً أو وسماً لإخفاء جميع أسئلته، أو عدّل إتاحة سؤال منفرد من قائمته أدناه.
-          </small>
           <div id="cqAvailabilityList"></div>
         </div>
         <label>ابحث عن سؤال أو محاضرة أو وسم:</label>
@@ -2004,9 +1957,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row">
           <div>
             <span>إظهار المشاركين وإجاباتهم في لوحة الموقع</span>
-            <small style="display:block; color:var(--hint); font-size:0.75rem;">
-              يخوض كل مشارك الاختبار في محادثة خاصة منفصلة؛ لا تظهر إجاباته للمشاركين الآخرين. عند تعطيل هذا الخيار، تُعرض الإحصاءات الإجمالية فقط.
-            </small>
           </div>
           <input type="checkbox" id="cqTrackResponses" />
         </div>
@@ -2050,9 +2000,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <div id="examAdminSection" style="display:none;">
         <div class="card">
           <h3 id="examFormTitle"><svg class="ico"><use href="#i-exam"/></svg> إنشاء اختبار إلكتروني</h3>
-          <div class="hint-box">
-            أنشئ اختباراً يُحل داخل التطبيق مباشرة: اختر مصدر الأسئلة وإعدادات الوقت والشرح، ثم انشره ليظهر للمستخدمين في صفحة الاختبارات الإلكترونية.
-          </div>
           <input type="hidden" id="examEditId" />
           <label for="examTitle">عنوان الاختبار:</label>
           <input type="text" id="examTitle" maxlength="160" placeholder="مثال: اختبار الجهاز التنفسي" />
@@ -2068,14 +2015,12 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <div id="examBankList" class="select-list"></div>
           </div>
           <label>تصنيفات الأسئلة:</label>
-          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">ألغِ تحديد أي تصنيف لاستبعاده من الاختبار، فلا يظهر منه أي سؤال.</div>
           <div id="examCategoryList" class="select-list"></div>
           <button class="btn btn-sm btn-outline" type="button" onclick="loadExamCategories()" style="margin:6px 0 10px;">تحديث التصنيفات</button>
           <div class="exam-form-grid">
             <div>
               <label for="examQuestionCount">عدد الأسئلة (اختياري):</label>
               <input type="number" id="examQuestionCount" min="0" placeholder="اتركه فارغاً لاستخدام جميع الأسئلة" />
-              <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">اتركه فارغاً أو اكتب 0 لاستخدام جميع أسئلة البنك المختار.</div>
             </div>
             <div>
               <label for="examDuration">المدة الافتراضية بالدقائق (0 = بدون مؤقّت، ويمكن للمستخدم تعديلها):</label>
@@ -2084,7 +2029,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <div>
               <label for="examQuestionSeconds">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال، ويمكن للمستخدم تعديلها):</label>
               <input type="number" id="examQuestionSeconds" min="0" max="3600" value="0" />
-              <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">مدة السؤال مستقلة عن مدة الاختبار الكلية: عند انتهاء مدة السؤال ينتقل المستخدم تلقائيًا إلى السؤال التالي، وتظل مدة الاختبار الكلية سارية حتى تنتهي.</div>
             </div>
             <div>
               <label for="examPassPercent">نسبة النجاح ٪:</label>
@@ -2145,9 +2089,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
                 <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
               </button>
             </div>
-            <div class="hint-box" id="examStudentHint">
-              اختر اختبارًا لبدء التدريب. تُحفظ إجاباتك تلقائيًا، ويمكنك ضبط مدة الاختبار ومدة كل سؤال قبل البدء.
-            </div>
             <div id="examStudentList"></div>
           </div>
           <div id="examResumeSection"></div>
@@ -2169,9 +2110,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     <div id="tab-admins" class="tab">
       <div class="card">
         <h3><svg class="ico"><use href="#i-shield"/></svg> إدارة المشرفين والصلاحيات</h3>
-        <div class="hint-box">
-          أضف المشرف عبر معرّف حسابه في تيليجرام (User ID)، وحدد له وسماً مخصصاً وصلاحياته بدقة.
-        </div>
         <label>معرّف المستخدم (User ID):</label>
         <input type="number" id="admUserId" placeholder="مثال: 123456789" />
         <label>اسم المشرف:</label>
@@ -2205,7 +2143,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div>
             <h3 style="margin:0;">مركز التشخيص</h3>
-            <small style="display:block; color:var(--hint); margin-top:5px;">فحوصات جاهزية البوت وخدماته الأساسية</small>
           </div>
           <button class="btn btn-primary-glass" id="runDiagnosticsBtn" onclick="loadSystemDiagnostics(true)">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تشغيل الفحص
@@ -2449,7 +2386,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div id="pdfIndexBody">
           <label>عنوان الفهرس:</label>
           <input type="text" id="pdfIndexTitle" value="فهرس المحاضرات" style="margin-bottom:4px;" />
-          <small style="color:var(--hint); font-size:0.75rem; display:block;">يُولّد تلقائياً بروابط داخلية (Hyperlinks) تنتقل مباشرة لصفحة كل محاضرة.</small>
         </div>
       </div>
 
@@ -4542,7 +4478,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
                 </tbody>
               </table>
             </div>
-            <small style="display:block; color:var(--hint); margin-top:8px;">اضغط على أي محاولة لعرض تفاصيل إجاباتها.</small>`
+`
             : `<div style="text-align:center; color:var(--hint); padding:14px 0;">لا توجد محاولات مسجلة لهذا الاختبار بعد.</div>`}
             <div id="examAttemptDetailBox"></div>
           </div>`;

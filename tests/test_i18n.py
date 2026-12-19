@@ -148,3 +148,23 @@ class CollectiveHintBoxesRemovedTests(unittest.TestCase):
         html = read("public", "index.html")
         self.assertNotIn("السؤال المقالي يظهر كسؤال Quiz عادي", html)
         self.assertNotIn("في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه", html)
+
+
+class GeneralExplanationSweepTests(unittest.TestCase):
+    def test_general_explanation_boxes_removed_site_wide(self):
+        html = read("public", "index.html")
+        for gone in [
+            "يستخرج المحتوى النصي من ملف PDF",
+            "يدعم ملفات CSV المنظمة",
+            "أضف البوت كمشرف في القناة",
+            "الاختبار الجماعي يجعل لكل مشارك",
+            "أنشئ اختباراً يُحل داخل التطبيق",
+            "اختر اختبارًا لبدء التدريب",
+            "أضف المشرف عبر معرّف حسابه",
+            "يجب أن يكون الاسم جديداً",
+            "مدة السؤال مستقلة عن مدة الاختبار",
+        ]:
+            self.assertNotIn(gone, html)
+        # Necessary status/permission/statistics copy stays.
+        self.assertIn('id="adminPermissionsOwnerHint"', html)
+        self.assertIn('id="examPreviewCount"', html)
