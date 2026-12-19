@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from api.index import ExportPdfReq, _execute_pdf_export_job
+from api.index import ExportPdfReq, _execute_pdf_export_job, export_saved_questions_pdf
 
 
 class _FakeCursor:
@@ -73,7 +73,7 @@ class _FakeBotApplication:
 
 
 class PdfExportJobTests(unittest.IsolatedAsyncioTestCase):
-    async def test_job_default_sends_one_solved_pdf_only(self):
+    async def test_job_default_sends_solved_and_unsolved_pdfs(self):
         question_rows = [(11, "Question", "A", "B", "", "", None, 1, "", "mcq", "", "")]
         bot_app = _FakeBotApplication()
         progress_updates = []
@@ -97,16 +97,17 @@ class PdfExportJobTests(unittest.IsolatedAsyncioTestCase):
                 {"name": "Sample Bank"},
             )
 
-        self.assertEqual(bot_app.bot.sent_documents, ["Sample_Bank_Solved.pdf"])
+        self.assertEqual(bot_app.bot.sent_documents,
+                         ["Sample_Bank_Solved.pdf", "Sample_Bank_Unsolved.pdf"])
         self.assertEqual(progress_updates[-1][1:4], ("completed", "completed", 100))
-        self.assertNotIn("building_unsolved", [u[2] for u in progress_updates])
+        self.assertIn("building_unsolved", [u[2] for u in progress_updates])
 
-    async def test_job_explicit_opt_in_sends_unsolved_copy_too(self):
+    async def test_job_explicit_opt_out_sends_solved_copy_only(self):
         question_rows = [(11, "Question", "A", "B", "", "", None, 1, "", "mcq", "", "")]
         bot_app = _FakeBotApplication()
         request = ExportPdfReq(bank_id=7, question_ids=[11],
                                ordered_question_ids=[11],
-                               include_unsolved_copy=True)
+                               include_unsolved_copy=False)
         with (
             patch("api.index.PooledConn", side_effect=lambda **kw: _FakePooledConn(question_rows, **kw)),
             patch("api.index._update_pdf_export_job"),
@@ -116,8 +117,29 @@ class PdfExportJobTests(unittest.IsolatedAsyncioTestCase):
         ):
             await _execute_pdf_export_job(93, request, {"user_id": 123},
                                           {"name": "Sample Bank"})
+        self.assertEqual(bot_app.bot.sent_documents, ["Sample_Bank_Solved.pdf"])
+
+    async def test_saved_questions_standard_export_sends_both_pdfs(self):
+        snapshot = {"id": 11, "text": "Question", "options": ["A", "B"],
+                    "correct_index": 1, "explanation": "because",
+                    "type": "mcq", "category": "cat", "written_answer": ""}
+        bot_app = _FakeBotApplication()
+        with (
+            patch("api.index.verify_user", return_value={"user_id": 123}),
+            patch("api.index._ensure_online_exams_schema"),
+            patch("api.index.PooledConn",
+                  side_effect=lambda **kw: _FakePooledConn([(snapshot,)], **kw)),
+            patch("api.index._build_pdf_guarded",
+                  side_effect=[b"solved", b"unsolved"]) as build_pdf,
+            patch("api.index.build_bot_app", return_value=bot_app),
+        ):
+            result = await export_saved_questions_pdf("init")
+        self.assertEqual(result, {"sent": True, "count": 1, "files": 2})
         self.assertEqual(bot_app.bot.sent_documents,
-                         ["Sample_Bank_Solved.pdf", "Sample_Bank_Unsolved.pdf"])
+                         ["saved_questions_solved.pdf",
+                          "saved_questions_unsolved.pdf"])
+        self.assertEqual([call.args[3] for call in build_pdf.call_args_list],
+                         [True, False])
 
     async def test_job_records_failure_when_bank_is_empty(self):
         progress_updates = []

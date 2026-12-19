@@ -16,6 +16,8 @@ import hmac
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import unittest
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -578,6 +580,116 @@ class ExamCrudTests(Base):
         self.assertIn("keepScrollY", html)
         self.assertIn("length: 90", html)
         self.assertIn("playExamAnswerSound(correct)", html)
+
+
+    def test_answer_sounds_play_distinct_layered_correct_and_wrong_cues(self):
+        if not shutil.which("node"):
+            self.skipTest("node unavailable")
+        html = pathlib.Path("public/index.html").read_text(encoding="utf-8")
+        start = html.index("let examAudioCtx = null;")
+        end = html.index('document.addEventListener("click"', start)
+        code = html[start:end]
+        script = r"""
+const played = [];
+class Param { constructor(){this.value=0;} setValueAtTime(v){this.value=v;}
+  exponentialRampToValueAtTime(v){this.value=v;} }
+class Node { constructor(kind){this.kind=kind;this.gain=new Param();
+  this.frequency=new Param();this.Q=new Param();this.pan=new Param();
+  this.threshold=new Param();this.knee=new Param();this.ratio=new Param();
+  this.attack=new Param();this.release=new Param();this.detune=new Param();}
+  connect(){} }
+class Oscillator extends Node { constructor(){super("oscillator");}
+  start(t){played.push({frequency:this.frequency.value,type:this.type,start:t});}
+  stop(){} }
+class AudioContext { constructor(){this.currentTime=10;this.state="running";
+  this.destination=new Node("destination");}
+  createGain(){return new Node("gain");}
+  createOscillator(){return new Oscillator();}
+  createBiquadFilter(){return new Node("filter");}
+  createStereoPanner(){return new Node("panner");}
+  createDynamicsCompressor(){return new Node("compressor");}
+  resume(){this.state="running";return Promise.resolve();} }
+global.window = {AudioContext};
+""" + code + r"""
+playExamAnswerSound(true);
+const correct = played.splice(0);
+playExamAnswerSound(false);
+console.log(JSON.stringify({correct, wrong: played}));
+"""
+        result = subprocess.run(["node", "-e", script], check=True,
+                                capture_output=True, text=True)
+        cues = json.loads(result.stdout)
+        # Three layered notes for correct, two lower layered notes for wrong.
+        self.assertEqual(len(cues["correct"]), 9)
+        self.assertEqual(len(cues["wrong"]), 6)
+        self.assertGreater(min(n["frequency"] for n in cues["correct"]), 600)
+        self.assertLess(max(n["frequency"] for n in cues["wrong"]), 700)
+        self.assertIn("primeExamAudio();", html)
+        self.assertIn('id="pdfIncludeUnsolved" checked', html)
+
+    def test_real_option_click_shows_solution_immediately(self):
+        # Regression: tapping an option sometimes showed no solution.
+        # Simulate the actual delegated click handler in Node.
+        if not shutil.which("node"):
+            self.skipTest("node unavailable")
+        html = pathlib.Path("public/index.html").read_text(encoding="utf-8")
+        start = html.index('document.addEventListener("click", event => {')
+        end = html.index("function markWrittenAnswered()", start)
+        code = html[start:end]
+        script = r"""
+let clickHandler = null;
+global.document = { addEventListener: (name, fn) => { clickHandler = fn; } };
+let examAttemptState = null;
+let renders = 0, sounds = [], celebrations = 0, saves = 0;
+function examAnswerFor(q) {
+  return examAttemptState.answers.get(String(q.id)) || {};
+}
+function renderExamQuestion() { renders++; }
+function primeExamAudio() {}
+function playExamAnswerSound(correct) { sounds.push(correct); }
+function celebrateCorrectAnswer() { celebrations++; }
+function saveExamAnswerInBackground() { saves++; }
+async function saveExamAnswer() { return { saved: true }; }
+function showToast() {}
+""" + code + r"""
+function freshState(mode, question) {
+  examAttemptState = { index: 0, submitting: false,
+    explanationMode: mode, questions: [question], answers: new Map() };
+  renders = 0; sounds = []; celebrations = 0; saves = 0;
+}
+function tap(index) {
+  const btn = { disabled: false, dataset: { examOption: String(index) } };
+  clickHandler({ target: { closest: () => btn } });
+}
+const mcq = { id: 5, correct_index: 1, explanation: "because" };
+freshState("after_question", mcq); tap(1);
+const immediate = { ...examAttemptState.answers.get("5"), renders, sounds, celebrations };
+freshState("after_question", mcq); tap(0);
+const wrong = { ...examAttemptState.answers.get("5"), sounds, celebrations };
+freshState("after_submit", { id: 5 }); tap(1);
+const deferred = { ...examAttemptState.answers.get("5"), sounds, celebrations };
+freshState("never", { id: 5 }); tap(1);
+const never = { ...examAttemptState.answers.get("5"), sounds, celebrations };
+console.log(JSON.stringify({ immediate, wrong, deferred, never }));
+"""
+        result = subprocess.run(["node", "-e", script], check=True,
+                                capture_output=True, text=True)
+        out = json.loads(result.stdout)
+        # Immediate mode: solution visible in the same tap, no timer.
+        self.assertTrue(out["immediate"]["locked"])
+        self.assertTrue(out["immediate"]["feedback"]["correct"])
+        self.assertEqual(out["immediate"]["feedback"]["explanation"], "because")
+        self.assertEqual(out["immediate"]["sounds"], [True])
+        self.assertEqual(out["immediate"]["celebrations"], 1)
+        self.assertFalse(out["wrong"]["feedback"]["correct"])
+        self.assertEqual(out["wrong"]["sounds"], [False])
+        self.assertEqual(out["wrong"]["celebrations"], 0)
+        # Deferred/never: selection only, nothing revealed early.
+        for mode in ("deferred", "never"):
+            self.assertEqual(out[mode]["selected_index"], 1)
+            self.assertIsNone(out[mode]["feedback"])
+            self.assertEqual(out[mode]["sounds"], [])
+        self.assertNotIn("}, 320);", html)
 
     def test_saved_collapsible_batch_save_and_instant_submit(self):
         from pathlib import Path
