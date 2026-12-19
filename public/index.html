@@ -1525,6 +1525,15 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   :root{--page-pad:24px;--card-pad:20px}
   body{padding-top:var(--sp-6)}
 }
+
+/* Project slider + switch only; rest of site unchanged */
+.nav-bar{background:linear-gradient(180deg,rgba(52,56,66,.72),rgba(28,30,38,.78));border:1px solid rgba(255,255,255,.22);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08)}
+.nav-liquid-lens{background:linear-gradient(180deg,rgba(210,220,240,.34),rgba(130,145,175,.22));border:1px solid rgba(255,255,255,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -8px 16px rgba(255,255,255,.08),0 4px 14px rgba(0,0,0,.28)}
+.nav-item.active,.exam-pane-item.active{color:#3b9dff}
+.switch-row input[type="checkbox"]{background:rgba(90,95,110,.55);border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 3px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.22)}
+.switch-row input[type="checkbox"]::before{width:34px;height:27px;border-radius:999px;background:linear-gradient(180deg,#fff,#e8ecf4);box-shadow:0 2px 7px rgba(0,0,0,.38),inset 0 1px 0 #fff}
+.switch-row input[type="checkbox"]:checked{background:linear-gradient(180deg,#3ddc68,#1fbf4d);border-color:rgba(255,255,255,.35)}
+.switch-row input[type="checkbox"]:checked::before{transform:translateX(13px);width:34px;height:27px}
 </style>
 </head>
 <body>
