@@ -325,13 +325,18 @@ input[type="checkbox"]:checked::before {
 .pdf-import-status-title { display: block; margin: 1px 0 4px; color: #dcecff; font-size: .88rem; font-weight: 700; }
 .pdf-import-status-copy p { margin: 0; color: var(--hint); font-size: .79rem; line-height: 1.55; }
 #pdfBankName:disabled, #pdfFile:disabled { opacity: .48; cursor: not-allowed; }
+.badge, .badge-tag, .badge-cat, .badge-written {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 26px; line-height: 1.15; text-align: center;
+  vertical-align: middle; white-space: nowrap;
+}
 .badge {
   background: rgba(255,255,255,.07); color: #e4e4e7;
   padding: 5px 10px; border: 1px solid rgba(255,255,255,.06); border-radius: 999px; font-size: .69rem; font-weight: 650;
 }
-.badge-tag { background: rgba(10,132,255,.14); color: #8bc4ff; padding: 5px 10px; border: 1px solid rgba(10,132,255,.16); border-radius: 999px; font-size: .68rem; font-weight: 650; max-width: 128px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.badge-cat { background: rgba(10, 132, 255, .18); color: #64b5ff; padding: 3px 10px; border-radius: 999px; font-size: .72rem; font-weight: 700; display: inline-block; }
-.badge-written { background: rgba(255, 255, 255, .08); color: #d1d1d6; padding: 3px 10px; border-radius: 999px; font-size: .72rem; font-weight: 700; display: inline-block; }
+.badge-tag { background: rgba(10,132,255,.14); color: #8bc4ff; padding: 5px 10px; border: 1px solid rgba(10,132,255,.16); border-radius: 999px; font-size: .68rem; font-weight: 650; max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
+.badge-cat { background: rgba(10, 132, 255, .18); color: #64b5ff; padding: 4px 11px; border-radius: 999px; font-size: .72rem; font-weight: 700; }
+.badge-written { background: rgba(255, 255, 255, .08); color: #d1d1d6; padding: 4px 11px; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .badge-owner { background: rgba(10, 132, 255, .16); color: #64b5ff; }
 
 .card {
@@ -564,8 +569,9 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .bank-order-toolbar { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 9px; }
 .question-modal-context { margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(10,132,255,.09); border: 1px solid rgba(10,132,255,.16); color: #bcd9ff; font-size: .78rem; line-height: 1.5; }
 .question-type-badge {
-  display: inline-flex; align-items: center; padding: 2px 7px; margin-inline-start: 4px;
-  border-radius: 999px; font-size: .68rem; font-weight: 700; line-height: 1.4;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 22px;
+  padding: 2px 7px; margin-inline-start: 4px; text-align: center;
+  border-radius: 999px; font-size: .68rem; font-weight: 700; line-height: 1.15;
   vertical-align: middle; white-space: nowrap;
 }
 .question-type-mcq { color: #8bc4ff; background: rgba(10,132,255,.16); }
@@ -1259,6 +1265,24 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-feedback { border-radius: 16px; padding: 12px 14px; font-size: .87rem; line-height: 1.7; margin: 4px 0 12px; }
 .exam-feedback.is-correct { background: rgba(48,209,88,.13); color: #a7f0bc; }
 .exam-feedback.is-wrong { background: rgba(255,69,58,.12); color: #ffb3ad; }
+.exam-option-text { flex: 1; min-width: 0; }
+.exam-option-check {
+  flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; align-self: center;
+  background: var(--accent); color: #fff; font-size: .86rem; font-weight: 900; line-height: 1;
+}
+.exam-answer-confirmation {
+  display: flex; align-items: center; gap: 10px; margin: 4px 0 12px;
+  padding: 11px 13px; border-radius: 16px; line-height: 1.55;
+  background: rgba(10,132,255,.13); color: #c9e5ff;
+  border: 1px solid rgba(10,132,255,.28); font-size: .86rem;
+}
+.exam-answer-confirmation-icon {
+  flex: 0 0 auto; width: 27px; height: 27px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent);
+  color: #fff; font-weight: 900; line-height: 1;
+}
+.exam-answer-confirmation small { display: block; color: #9dccff; font-size: .78rem; }
 .exam-nav-row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
 .exam-nav-row .btn { flex: 1; }
 .exam-nav-row.exam-nav-small { justify-content: space-between; }
@@ -1272,8 +1296,14 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
 
 /* Exams page layout: merged list card, collapsible sections, setup page */
-.exam-list-item { padding:14px 0 4px; border-top:.5px solid var(--hairline); margin-top:14px; }
-.exam-list-empty { text-align:center; color:var(--hint); padding:16px 4px 6px; border-top:.5px solid var(--hairline); margin-top:14px; }
+/* Each exam is an inner card inside the chooser card itself. */
+.exam-list-item {
+  padding:14px; margin-top:12px; border-radius:20px;
+  background:linear-gradient(160deg, rgba(58,62,74,.55), rgba(38,40,46,.88));
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07);
+}
+.exam-list-empty { text-align:center; color:var(--hint); padding:16px 10px; margin-top:12px; border-radius:20px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); }
 .collapsible-head { width:100%; display:flex; align-items:center; gap:10px; background:none; border:none; color:var(--text); cursor:pointer; padding:2px 0; text-align:right; font-size:1rem; font-weight:800; }
 .collapsible-head .collapsible-title { flex:1; display:flex; align-items:center; gap:8px; }
 .collapsible-chevron, .saved-question-chevron { flex:0 0 auto; width:22px; height:22px; color:var(--hint); transition:transform .25s ease; }
@@ -1284,10 +1314,34 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .saved-question-head[aria-expanded="true"] .saved-question-chevron { transform:rotate(180deg); }
 .exam-back-btn { width:auto; margin-bottom:12px; }
 .exam-pane-slider { margin-bottom:14px; }
+/* Visitor/student: the pane slider is the bottom navigation bar.
+   Admin keeps it in flow on the single management page, so it never
+   stacks on top of the admin dock. */
+body.exam-pane-bottom #examPaneSlider {
+  position: fixed; left: 12px; right: 12px; max-width: 820px;
+  margin: 0 auto; z-index: 100;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--tg-content-safe-area-inset-bottom, 0px) + var(--nav-bottom-offset, 0px));
+  transform: translateZ(0);
+}
+body.exam-pane-bottom #examListView {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 420px) {
+  body.exam-pane-bottom #examPaneSlider { left: 9px; right: 9px; }
+}
+/* The lens starts unpositioned (its CSS default sits at the left,
+   over "saved" in RTL); keep it invisible until JS has matched it
+   to the active pane so opening never flashes the wrong tab. */
+#examPaneLens { opacity: 0; }
+#examPaneLens.is-positioned { opacity: 1; }
 .exam-pane-item { position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:.78rem; font-weight:600; cursor:pointer; padding:8px 4px; border-radius:999px; user-select:none; transition:color .18s; }
 .exam-pane-item.active { color:#0a84ff; font-weight:800; }
 .exam-pane-item .ico { width:21px; height:21px; }
 .exam-pane-item span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.15; }
+.exam-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.exam-card-head h3 { flex:1; min-width:0; margin:0; line-height:1.45; }
+.exam-refresh-btn { flex:0 0 auto; align-self:center; white-space:nowrap; }
+#examStudentHint { margin-top:12px; }
 @media (prefers-reduced-motion: reduce) { .collapsible-chevron, .saved-question-chevron { transition:none; } }
 
 /* ===== Unified button system (QA pass) =====
@@ -2072,9 +2126,9 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           </nav>
           <div id="examPaneExams">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <h3 id="examStudentHeading" style="margin:0;"><svg class="ico"><use href="#i-exam"/></svg> اختر الاختبار الذي تريد التدرب عليه</h3>
-              <button class="btn btn-sm btn-outline" style="flex:0 0 auto; white-space:nowrap;" onclick="loadExams({ fresh: true })">
+            <div class="exam-card-head">
+              <h3 id="examStudentHeading"><svg class="ico"><use href="#i-exam"/></svg> الاختبارات</h3>
+              <button class="btn btn-sm btn-outline exam-refresh-btn" onclick="loadExams({ fresh: true })">
                 <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
               </button>
             </div>
@@ -4041,7 +4095,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       renderUserHeader(currentActor);
       renderExams();
       switchTab(visitorMode ? "exams" : (tabBeforeVisitorMode || "banks"));
-      if (visitorMode) switchExamPane("exams");
+      if (visitorMode) switchExamPane("exams", null, false);
     }
     function isOwnerActor(actor = currentActor) {
       return Boolean(actor && actor.role === "owner");
@@ -4245,6 +4299,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     }
 
     function renderExams() {
+      document.body.classList.toggle("exam-pane-bottom", isStudentActor());
+      requestAnimationFrame(() => { if (typeof positionExamPaneLens === "function") positionExamPaneLens(false); });
       const manage = canManageExams();
       const adminSection = document.getElementById("examAdminSection");
       if (adminSection) {
@@ -4257,7 +4313,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       if (heading) {
         heading.innerHTML = manage
           ? `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`
-          : `<svg class="ico"><use href="#i-exam"/></svg> اختر الاختبار الذي تريد التدرب عليه`;
+          : `<svg class="ico"><use href="#i-exam"/></svg> الاختبارات`;
       }
       if (manage) renderExamBankChoices();
 
@@ -4627,7 +4683,25 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     }
 
     let examSetupState = null;
-    function switchExamPane(name, el) {
+    function positionExamPaneLens(animate = true) {
+      const slider = document.getElementById("examPaneSlider");
+      const lens = document.getElementById("examPaneLens");
+      const active = slider && slider.querySelector(".exam-pane-item.active");
+      if (!slider || !lens || !active || !slider.clientWidth) return;
+      const sliderRect = slider.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      if (!activeRect.width) return;
+      if (!animate) lens.classList.add("is-dragging");
+      lens.style.width = `${activeRect.width}px`;
+      lens.style.transform =
+        `translate3d(${activeRect.left - sliderRect.left + slider.scrollLeft - 5}px, 0, 0)`;
+      lens.classList.add("is-positioned");
+      if (!animate) {
+        void lens.offsetWidth;
+        lens.classList.remove("is-dragging");
+      }
+    }
+    function switchExamPane(name, el, animate = true) {
       const panes = { exams: "examPaneExams", history: "examPaneHistory", saved: "examPaneSaved" };
       for (const [key, id] of Object.entries(panes)) {
         const pane = document.getElementById(id);
@@ -4637,22 +4711,16 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       if (!slider) return;
       slider.querySelectorAll(".exam-pane-item").forEach(item =>
         item.classList.toggle("active", item.dataset.examPane === name));
-      const active = el || slider.querySelector(`[data-exam-pane="${name}"]`);
-      const lens = document.getElementById("examPaneLens");
-      if (active && lens) {
-        lens.style.width = `${active.offsetWidth}px`;
-        lens.style.transform = `translateX(${active.offsetLeft - 5}px)`;
-      }
+      positionExamPaneLens(animate);
     }
-    window.addEventListener("resize", () => {
-      const active = document.querySelector("#examPaneSlider .exam-pane-item.active");
-      if (active) switchExamPane(active.dataset.examPane, active);
-    });
+    window.addEventListener("resize", () => positionExamPaneLens(false));
+    window.addEventListener("load", () => positionExamPaneLens(false));
     function backFromExamSetup() {
       const box = document.getElementById("examSectionChooser");
       const listView = document.getElementById("examListView");
       if (box) { box.innerHTML = ""; box.style.display = "none"; }
       if (listView) listView.style.display = "block";
+      requestAnimationFrame(() => { if (typeof positionExamPaneLens === "function") positionExamPaneLens(false); });
       examSetupState = null;
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
     }
@@ -5000,7 +5068,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         questions,
         answers: new Map((attempt.answers || []).map(entry => {
           const q = questions.find(item => String(item.id) === String(entry.question_id));
-          const restored = { selected_index: entry.selected_index, text: entry.text || "" };
+          const restored = { selected_index: entry.selected_index, text: entry.text || "",
+            confirmed: entry.selected_index != null || Boolean(entry.text) };
           if (q && isWrittenExamQuestion(q) && entry.text) {
             restored.revealed = true;
             restored.locked = entry.text !== "__revealed__";
@@ -5132,7 +5201,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           <div class="exam-progress-track">
             <div class="exam-progress-fill" style="width:${Math.round(((state.index + 1) / total) * 100)}%;"></div>
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;">
             ${question.category ? `<span class="badge-cat">${escHtml(question.category)}</span>` : ""}
             ${written ? `<span class="badge-written">سؤال مقالي</span>` : ""}
             ${locked ? `<span class="badge">تم قفل إجابة هذا السؤال</span>` : ""}
@@ -5154,12 +5223,24 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             else if (optionIndex === answer.selected_index) cls = "is-selected";
             return `
             <button type="button" class="exam-option ${cls}" data-exam-option="${optionIndex}"
+              aria-pressed="${optionIndex === answer.selected_index ? "true" : "false"}"
               onclick="chooseExamOption(${optionIndex})"
               ${locked && feedback ? "disabled" : ""}>
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
-              <span>${escHtml(option)}</span>
+              <span class="exam-option-text">${escHtml(option)}</span>
+              ${!feedback && optionIndex === answer.selected_index
+                ? `<span class="exam-option-check" aria-hidden="true">✓</span>` : ""}
             </button>`;
           }).join("")}
+          ${!feedback && (answer.saving || answer.selected_index != null ||
+              (written && locked && answer.text === "__answered__")) ? `
+            <div class="exam-answer-confirmation" role="status" aria-live="polite">
+              <span class="exam-answer-confirmation-icon" aria-hidden="true">✓</span>
+              <span><strong>${answer.saving ? "جارٍ تسجيل إجابتك…" : "تم تسجيل إجابتك."}</strong>
+              ${answer.saving ? "" : `<small>${written
+                ? "ستظهر النتيجة وفق إعدادات الاختبار."
+                : "يمكنك تغيير اختيارك قبل التسليم، وستظهر النتيجة وفق إعدادات الاختبار."}</small>`}</span>
+            </div>` : ""}
           ${feedback ? `
             <div class="exam-feedback ${feedback.correct === false ? "is-wrong" : "is-correct"}">
               <strong>${written && feedback.correct == null ? "الإجابة النموذجية" : feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
@@ -5204,7 +5285,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         method: "POST",
         body: JSON.stringify({ question_id: question.id, ...payload }),
       });
-      const answer = { ...examAnswerFor(question), ...payload, saving: false };
+      const answer = { ...examAnswerFor(question), ...payload, saving: false, confirmed: true };
       if (data &&
           (data.correct !== undefined || data.correct_index !== undefined || data.explanation)) {
         answer.feedback = {
@@ -5410,6 +5491,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         // ولا شرح ولا احتفال أو صوت يكشف النتيجة قبل وقتها.
         state.answers.set(String(question.id), {
           ...current, selected_index: optionIndex, locked: false, feedback: null,
+          confirmed: true,
         });
         renderExamQuestion();
         saveExamAnswerInBackground(question, { selected_index: optionIndex });
@@ -5433,7 +5515,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       }
       state.answers.set(String(question.id), {
         ...current, selected_index: optionIndex,
-        saving: true,
+        saving: true, confirmed: false,
       });
       renderExamQuestion();
       try {
@@ -5457,7 +5539,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       const question = state.questions[state.index];
       const answer = examAnswerFor(question);
       state.answers.set(String(question.id), {
-        ...answer, text: "__answered__", locked: true, feedback: null,
+        ...answer, text: "__answered__", locked: true, feedback: null, confirmed: true,
       });
       renderExamQuestion();
       saveExamAnswerInBackground(question, { text: "__answered__" });
@@ -5581,6 +5663,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       if (chooser) { chooser.innerHTML = ""; chooser.style.display = "none"; }
       const listView = document.getElementById("examListView");
       if (listView) listView.style.display = "block";
+      requestAnimationFrame(() => { if (typeof positionExamPaneLens === "function") positionExamPaneLens(false); });
       examSetupState = null;
       document.getElementById("examAdminSection").style.display = canManageExams() ? "block" : "none";
     }
@@ -5746,7 +5829,10 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       // أدمن بلا صلاحية: بلور على skeleton وهمي، ولا يُنادى أي loader.
       if (!applyTabPermission(tabName)) return;
 
-      if (tabName === "exams") loadExams().catch(() => {});
+      if (tabName === "exams") {
+        requestAnimationFrame(() => { if (typeof positionExamPaneLens === "function") positionExamPaneLens(false); });
+        loadExams().catch(() => {});
+      }
       if (tabName === "admins") loadAdmins();
       if (tabName === "logs") loadLogs();
       if (tabName === "publish") loadPublishJobs(true);

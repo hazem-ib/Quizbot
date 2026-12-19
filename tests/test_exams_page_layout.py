@@ -24,6 +24,39 @@ class ExamsPageLayoutTests(unittest.TestCase):
         self.assertIn("saved-question-chevron", HTML)
         self.assertNotIn("toggleCollapsibleSection", HTML)
 
+    def test_pane_lens_matches_active_tab_on_open_and_slider_is_bottom(self):
+        # Lens CSS default sits left (over "saved" in RTL); it stays
+        # invisible until JS matches it to the active pane, instantly
+        # (no slide/jump) whenever the page opens or returns.
+        self.assertIn("#examPaneLens { opacity: 0; }", HTML)
+        self.assertIn("#examPaneLens.is-positioned { opacity: 1; }", HTML)
+        self.assertIn("function positionExamPaneLens(animate = true)", HTML)
+        self.assertIn("positionExamPaneLens(false)", HTML)
+        self.assertIn('switchExamPane("exams", null, false)', HTML)
+        # Visitor/student slider is a fixed bottom bar with safe-area
+        # clearance and content padding so nothing is hidden under it;
+        # admin keeps it in flow (single page, own dock below).
+        self.assertIn("body.exam-pane-bottom #examPaneSlider", HTML)
+        self.assertIn("position: fixed", HTML.split(
+            "body.exam-pane-bottom #examPaneSlider", 1)[1].split("}", 1)[0])
+        self.assertIn("env(safe-area-inset-bottom)", HTML)
+        self.assertIn("body.exam-pane-bottom #examListView", HTML)
+        self.assertIn(
+            'document.body.classList.toggle("exam-pane-bottom", isStudentActor())',
+            HTML)
+
+    def test_refresh_button_aligned_clear_of_intro_message(self):
+        self.assertIn('class="exam-card-head"', HTML)
+        self.assertIn("exam-refresh-btn", HTML)
+        self.assertIn("#examStudentHint { margin-top:12px; }", HTML)
+        self.assertIn(".exam-card-head h3 { flex:1; min-width:0;", HTML)
+
+    def test_each_exam_is_inner_card_inside_chooser(self):
+        self.assertIn("Each exam is an inner card inside the chooser card", HTML)
+        item = HTML.split(".exam-list-item {", 1)[1].split("}", 1)[0]
+        self.assertIn("border-radius:20px", item)
+        self.assertIn("background:linear-gradient", item)
+
     def test_setup_replaces_page_with_back_button(self):
         self.assertIn('id="examListView"', HTML)
         self.assertIn('listView.style.display = "none"', HTML)

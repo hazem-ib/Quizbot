@@ -684,12 +684,35 @@ console.log(JSON.stringify({ immediate, wrong, deferred, never }));
         self.assertFalse(out["wrong"]["feedback"]["correct"])
         self.assertEqual(out["wrong"]["sounds"], [False])
         self.assertEqual(out["wrong"]["celebrations"], 0)
-        # Deferred/never: selection only, nothing revealed early.
+        # Deferred/never: selection is visibly registered, but nothing
+        # about correctness or the explanation is revealed early.
         for mode in ("deferred", "never"):
             self.assertEqual(out[mode]["selected_index"], 1)
+            self.assertTrue(out[mode]["confirmed"])
             self.assertIsNone(out[mode]["feedback"])
             self.assertEqual(out[mode]["sounds"], [])
+            self.assertEqual(out[mode]["celebrations"], 0)
         self.assertNotIn("}, 320);", html)
+
+    def test_badge_centering_and_registered_answer_confirmation(self):
+        html = pathlib.Path("public/index.html").read_text(encoding="utf-8")
+        # Category pills must not stretch to the save button's height
+        # with their text stranded at the top (the Med66 screenshot).
+        self.assertIn(
+            ".badge, .badge-tag, .badge-cat, .badge-written {", html)
+        self.assertIn(
+            "display: inline-flex; align-items: center; justify-content: center;",
+            html)
+        self.assertIn(
+            'style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;"',
+            html)
+        # Deferred/no-explanation modes give an unmistakable registered
+        # state without revealing correctness or the explanation.
+        self.assertIn("exam-answer-confirmation", html)
+        self.assertIn("تم تسجيل إجابتك.", html)
+        self.assertIn("يمكنك تغيير اختيارك قبل التسليم", html)
+        self.assertIn('aria-pressed="${optionIndex === answer.selected_index', html)
+        self.assertIn("exam-option-check", html)
 
     def test_saved_export_no_explanation_title_then_category_order(self):
         from api.index import _saved_export_items
