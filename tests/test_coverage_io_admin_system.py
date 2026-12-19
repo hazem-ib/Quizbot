@@ -2445,13 +2445,14 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             index.init_db()
 
     def test_init_db_full_ddl_writes_schema_version_once(self):
+        index._online_exams_schema_ready = False
         cursor = FakeCursor()
         conn = FakeConn(cursor)
         with patch.object(index, "_schema_is_current", return_value=False), \
                 pooled(conn):
             index.init_db()
         self.assertTrue(index._db_initialized)
-        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.commits, 2)  # exams tables first, then full DDL
         self.assertGreater(len(cursor.statements), 100)  # full DDL pass
         last_query, last_params = cursor.statements[-1]
         self.assertIn("INSERT INTO config", last_query)

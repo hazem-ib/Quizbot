@@ -63,8 +63,8 @@ def make_user(role="student", user_id=STUDENT_ID, **perms):
         "user_id": user_id,
         "name": "مستخدم تجريبي",
         "role": role,
-        "role_label": {"owner": "المالك", "admin": "مشرف"}.get(role, "طالب"),
-        "tag": {"owner": "المالك", "admin": "مشرف"}.get(role, "طالب"),
+        "role_label": {"owner": "المالك", "admin": "مشرف"}.get(role, "زائر"),
+        "tag": {"owner": "المالك", "admin": "مشرف"}.get(role, "زائر"),
         "can_create_bank": False,
         "can_edit_others_banks": False,
         "can_delete": False,
@@ -201,7 +201,7 @@ def question_rows():
     ]
 
 
-def sign_init_data(user_id, first_name="طالب"):
+def sign_init_data(user_id, first_name="زائر"):
     fields = {
         "auth_date": str(NOW),
         "user": json.dumps(
@@ -262,8 +262,8 @@ class VerifyUserTests(Base):
         state = FakeState(fetchone=[(str(OWNER_ID),), None])
         me = self.run_verify(get_me, STUDENT_ID, state)
         self.assertEqual(me["role"], "student")
-        self.assertEqual(me["role_label"], "طالب")
-        self.assertEqual(me["tag"], "طالب")
+        self.assertEqual(me["role_label"], "زائر")
+        self.assertEqual(me["tag"], "زائر")
         self.assertEqual(me["user_id"], STUDENT_ID)
         for key, value in me.items():
             if key.startswith("can_"):
@@ -397,22 +397,20 @@ class ExamListVisibilityTests(Base):
         self.assertEqual(exams[1]["reason_code"], "closed")
 
     def test_student_can_start_reasons(self):
-        cases = [
-            ("not yet", exam_row(opens_at=BASE_DT + timedelta(hours=1)),
-             "not_open_yet"),
-            ("window closed", exam_row(closes_at=BASE_DT - timedelta(hours=1)),
-             "closed"),
-            ("exhausted", exam_row(max_attempts=2, attempts_used=2),
-             "attempts_exhausted"),
-        ]
-        for label, row, code in cases:
+        # Published exams are always available: legacy schedule and
+        # attempt-cap values in stored rows no longer block anyone.
+        for label, row in [
+            ("future opens", exam_row(opens_at=BASE_DT + timedelta(hours=1))),
+            ("past closes", exam_row(closes_at=BASE_DT - timedelta(hours=1))),
+            ("attempt cap hit", exam_row(max_attempts=2, attempts_used=2)),
+        ]:
             with self.subTest(label):
                 state = FakeState(fetchall=[[row]])
                 exam = self.run_as(STUDENT, state, list_online_exams, "init")[0]
-                self.assertFalse(exam["can_start"])
-                self.assertEqual(exam["reason_code"], code)
-                self.assertTrue(exam["reason"])
-        # Active attempt => resumable even at the attempt cap.
+                self.assertTrue(exam["can_start"])
+                self.assertEqual(exam["max_attempts"], 0)
+                self.assertIsNone(exam["opens_at"])
+                self.assertIsNone(exam["closes_at"])
         state = FakeState(fetchall=[[
             exam_row(max_attempts=1, attempts_used=1, active_attempt_id=99)]])
         exam = self.run_as(STUDENT, state, list_online_exams, "init")[0]
@@ -420,7 +418,7 @@ class ExamListVisibilityTests(Base):
         self.assertEqual(exam["active_attempt_id"], 99)
 
 
-# ---------------------------------------------------------------------------
+# -+
 # Exam CRUD + validation + manager permission
 # ---------------------------------------------------------------------------
 
@@ -481,16 +479,12 @@ class ExamCrudTests(Base):
             {"question_count": 1001},
             {"duration_minutes": -5},
             {"duration_minutes": 1441},
-            {"max_attempts": -1},
-            {"max_attempts": 101},
             {"pass_percent": -1},
             {"pass_percent": 100.5},
             {"explanation_mode": "sometimes"},
             {"status": "live"},
             {"bank_ids": [0]},
             {"bank_ids": [-3]},
-            {"opens_at": BASE_DT, "closes_at": BASE_DT},
-            {"opens_at": BASE_DT + timedelta(hours=2), "closes_at": BASE_DT},
         ]
         for over in invalid:
             with self.subTest(over=over):
@@ -539,7 +533,6 @@ class StartAttemptTests(Base):
             fetchone=[
                 row if row is not None else exam_row(),
                 active,
-                (used,),
                 (99, BASE_DT, BASE_DT + timedelta(minutes=30)),
             ],
             fetchall=[questions if questions is not None else question_rows()],
@@ -588,6 +581,21 @@ class StartAttemptTests(Base):
             ADMIN_NO_PERM, state, start_online_exam_attempt, 7, "init")
         self.assertEqual(result["attempt"]["id"], 99)
 
+    def test_student_can_adjust_duration_including_no_timer(self):
+        state = self.start_state()
+        result = self.run_as(
+            STUDENT, state, start_online_exam_attempt, 7, "init",
+            req=index.ExamStartReq(duration_minutes=0))
+        self.assertEqual(result["attempt"]["duration_minutes"], 0)
+        insert = [p for q, p in state.queries
+                  if "INSERT INTO online_exam_attempts" in q][0]
+        self.assertIsNone(insert[-1])  # expires_at
+        state = self.start_state()
+        result = self.run_as(
+            STUDENT, state, start_online_exam_attempt, 7, "init",
+            req=index.ExamStartReq(duration_minutes=45))
+        self.assertEqual(result["attempt"]["duration_minutes"], 45)
+
     def test_resume_active_attempt(self):
         active = (99, BASE_DT, BASE_DT + timedelta(minutes=30),
                   snapshot_questions(),
@@ -604,11 +612,6 @@ class StartAttemptTests(Base):
         cases = [
             ("draft", exam_row(status="draft"), None, 0),
             ("closed status", exam_row(status="closed"), None, 0),
-            ("not open yet", exam_row(opens_at=BASE_DT + timedelta(hours=1)),
-             None, 0),
-            ("window passed", exam_row(closes_at=BASE_DT - timedelta(hours=1)),
-             None, 0),
-            ("exhausted", exam_row(max_attempts=2), None, 2),
         ]
         for label, row, active, used in cases:
             with self.subTest(label):
@@ -793,7 +796,7 @@ class AnswerSubmitTests(Base):
 
 class ManagerResultsTests(Base):
     def test_attempts_list_and_detail(self):
-        rows = [(99, 7, STUDENT_ID, "طالب", 1, 2, 50.0, True,
+        rows = [(99, 7, STUDENT_ID, "زائر", 1, 2, 50.0, True,
                  BASE_DT, BASE_DT, BASE_DT)]
         state = FakeState(fetchone=[(7,)], fetchall=[rows])
         attempts = self.run_as(
@@ -870,7 +873,7 @@ def bot_handlers(webapp_url="https://example.com"):
 class BotAppCommandTests(unittest.IsolatedAsyncioTestCase):
     def make_update(self):
         message = SimpleNamespace(reply_text=AsyncMock())
-        user = SimpleNamespace(id=STUDENT_ID, first_name="طالب",
+        user = SimpleNamespace(id=STUDENT_ID, first_name="زائر",
                                last_name="", username="")
         return SimpleNamespace(
             effective_message=message, effective_user=user), message
@@ -907,6 +910,59 @@ class BotAppCommandTests(unittest.IsolatedAsyncioTestCase):
         button = message.reply_text.await_args.kwargs[
             "reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.web_app.url, "https://example.com/?tab=exams")
+
+
+class BotCommandsTests(Base):
+    def test_app_command_in_menu_with_formal_description(self):
+        commands = index._bot_commands()
+        self.assertEqual([c.command for c in commands],
+                         ["start", "app", "stop", "skip", "id"])
+        app_cmd = commands[1]
+        self.assertEqual(app_cmd.description, "فتح الاختبارات الإلكترونية")
+
+
+class EnsureExamsSchemaTests(Base):
+    """Regression: right after the exams deploy the owner got
+    Internal Server Error on the dashboard and the exams list
+    because the tables only existed once the large init_db DDL
+    transaction finished. Endpoints must ensure the tables first."""
+
+    def setUp(self):
+        super().setUp()
+        index._online_exams_schema_ready = False
+
+    def tearDown(self):
+        index._online_exams_schema_ready = False
+        super().tearDown()
+
+    def test_ensure_creates_tables_commits_and_caches(self):
+        state = FakeState()
+        with self.patched(PooledConn={"new": pooled(state)}):
+            index._ensure_online_exams_schema()
+            index._ensure_online_exams_schema()
+        sql = "\n".join(state.sql())
+        self.assertIn("CREATE TABLE IF NOT EXISTS online_exams", sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS online_exam_attempts", sql)
+        self.assertEqual(state.commits, 1)
+
+    def test_ensure_failure_is_retryable_503_not_500(self):
+        def boom(*args, **kwargs):
+            raise RuntimeError("relation does not exist")
+        with self.patched(PooledConn={"new": boom}):
+            exc = self.assert_http(503, index._ensure_online_exams_schema)
+        self.assertIn("غير متاحة مؤقتًا", exc.detail)
+        self.assertFalse(index._online_exams_schema_ready)
+
+    def test_list_ensures_schema_before_querying(self):
+        state = FakeState(fetchall=[[]])
+        exams = self.run_as(OWNER, state, list_online_exams, "init")
+        self.assertEqual(exams, [])
+        sql = state.sql()
+        create_at = next(i for i, q in enumerate(sql)
+                         if "CREATE TABLE IF NOT EXISTS online_exams" in q)
+        select_at = next(i for i, q in enumerate(sql)
+                         if q.strip().upper().startswith("SELECT"))
+        self.assertLess(create_at, select_at)
 
 
 if __name__ == "__main__":
