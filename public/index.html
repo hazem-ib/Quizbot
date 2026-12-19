@@ -1472,7 +1472,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M4.8 6.4A9 9 0 1 1 3.2 13.6" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M2.3 3.2v4.6c0 .6.6 1 1.2.8l4.2-1.8c.6-.3.6-1.2 0-1.5L3.6 3.5c-.6-.3-1.3.1-1.3.7z" transform="translate(.3 .2)"/><path d="M12 7.2V12l3.7 2.2" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7.4 10.6V7.9a4.6 4.6 0 0 1 9.2 0v2.7" stroke="currentColor" stroke-width="2.7" fill="none" stroke-linecap="round"/><rect x="4.4" y="10.2" width="15.2" height="10.6" rx="3.2"/><circle cx="12" cy="14.7" r="1.9" fill="rgba(0,0,0,.4)"/><rect x="11.2" y="15.4" width="1.6" height="2.8" rx=".8" fill="rgba(0,0,0,.4)"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M21 10.3H9.9V6.2c0-.9-1.1-1.4-1.8-.8l-5.2 5.2c-.6.6-.6 1.5 0 2.1l5.2 5.2c.7.6 1.8.1 1.8-.8v-4.1H21c.4 0 .7-.3.7-.7v-1.3c0-.4-.3-.7-.7-.7z"/></symbol>
-      <symbol id="i-broadcast" viewBox="0 0 24 24"><path d="M5 10.4a10 10 0 0 1 14 0M7.7 13.1a6 6 0 0 1 8.6 0" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="12" cy="15.9" r="2.2"/><path d="M10.7 17.6h2.6l.8 4.6H9.9l.8-4.6z"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2.6 21.4 7 12 11.4 2.6 7 12 2.6z"/><path opacity=".72" d="M3.4 11.2 12 15.2l8.6-4 1.8 1-10.4 4.9L1.6 12.2l1.8-1z" transform="translate(0 .6)"/><path opacity=".45" d="M3.4 15.4 12 19.4l8.6-4 1.8 1L12 21.3 1.6 16.4l1.8-1z"/></symbol>
       <symbol id="i-exam" viewBox="0 0 24 24"><rect x="4.4" y="3.1" width="15.2" height="18.6" rx="3.1"/><rect x="8.9" y="1.6" width="6.2" height="3.7" rx="1.85"/><circle cx="12" cy="3.45" r="1.05" fill="rgba(0,0,0,.4)"/><path d="m7.1 10.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="9.2" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><circle cx="8.6" cy="14.6" r="1.65" fill="none" stroke="rgba(0,0,0,.42)" stroke-width="1.7"/><rect x="12.7" y="13.7" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><path d="m7.1 19.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="18.2" width="3.4" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.9c5.1 0 9.4 3.2 11.1 7.1-1.7 3.9-6 7.1-11.1 7.1S2.6 15.9.9 12C2.6 8.1 6.9 4.9 12 4.9z"/><circle cx="12" cy="12" r="3.3" fill="rgba(0,0,0,.45)"/><circle cx="13.1" cy="10.9" r="1" fill="rgba(255,255,255,.85)"/></symbol>
@@ -2620,8 +2619,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     let csvUploadRequestId = "";
     let appendCsvRequestId = "";
 
-    let templatesCache = [];
-    let bcButtonRows = [];
 
     // =========================================================================
     // Incremental list renderer: render a first chunk, then append more
@@ -3392,7 +3389,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     const _apiInflight = new Map();
     const _API_CACHE_TTLS = [
       [/\/api\/banks\/\d+\/questions$/, 30000],
-      [/\/api\/(banks|communities|templates|admins|collective_quiz_settings)$/, 30000],
+      [/\/api\/(banks|communities|admins|collective_quiz_settings)$/, 30000],
       [/\/api\/(collective_quizzes|publish_jobs|logs)$/, 15000],
     ];
     function _apiCacheTtl(url) {
@@ -3963,7 +3960,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       if (!value) return "";
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return String(value);
-      return date.toLocaleString("ar-EG", {
+      return date.toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB", {
         day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
       });
     }
@@ -4818,7 +4815,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <div class="history-meta-grid">
               <div class="history-meta"><small>الدرجة</small><strong>${item.score != null ? `${escHtml(item.score)}${item.total_mcq != null ? ` من ${escHtml(item.total_mcq)}` : ""}` : "—"}</strong></div>
               <div class="history-meta"><small>النسبة</small><strong>${item.percent != null ? `${escHtml(Math.round(Number(item.percent) * 10) / 10)}٪` : "—"}</strong></div>
-              <div class="history-meta"><small>التاريخ</small><strong>${item.submitted_at ? escHtml(new Date(item.submitted_at).toLocaleString("ar-EG")) : "غير مسلَّمة بعد"}</strong></div>
+              <div class="history-meta"><small>التاريخ</small><strong>${item.submitted_at ? escHtml(new Date(item.submitted_at).toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB")) : "غير مسلَّمة بعد"}</strong></div>
               <div class="history-meta"><small>الوقت المستغرق</small><strong>${item.duration_seconds != null ? `${escHtml(Math.floor(item.duration_seconds / 60))} دقيقة و${escHtml(item.duration_seconds % 60)} ثانية` : "—"}</strong></div>
             </div>
             ${historyDeleteMode !== "select" ? `
@@ -7235,9 +7232,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       const token = nextLoadToken("communities");
       const list = document.getElementById("communitiesList");
       const pubSelect = document.getElementById("pubSavedCommSelect");
-      const bcSelect = document.getElementById("bcCommSelect");
       const previousPubDest = pubSelect ? pubSelect.value : "";
-      const previousBcDest = bcSelect ? bcSelect.value : "";
       showSkeletonIfEmpty(list, 2);
       try {
         const communities = await api("/api/communities", { fresh: Boolean(options.fresh) });
@@ -7267,10 +7262,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           ? listFrag.join("")
           : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد وجهات محفوظة بعد.</div>`;
         pubSelect.innerHTML = optionsFrag.join("");
-        if (bcSelect) bcSelect.innerHTML = optionsFrag.join("");
-        // الحفاظ على وجهة النشر/الإذاعة المختارة عبر التحديثات.
+        // الحفاظ على وجهة النشر المختارة عبر التحديثات.
         restoreSelectValue(pubSelect, previousPubDest);
-        if (bcSelect) restoreSelectValue(bcSelect, previousBcDest);
         return true;
       } catch (e) {
         if (!isCurrentLoad("communities", token)) return null;
@@ -7349,261 +7342,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           () => loadCommunities({ silent: true, rethrow: true }), "تحديث قائمة الوجهات"
         );
       } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
-    }
-
-    function initBroadcastComposer() {
-      if (bcButtonRows.length === 0) bcButtonRows = [[]];
-      renderBcButtonsEditor();
-      renderBroadcastPreview();
-    }
-
-    function toggleBcTarget() {
-      const val = document.getElementById("bcTargetType").value;
-      document.getElementById("bcSavedCommBox").style.display = val === "saved_comm" ? "block" : "none";
-    }
-
-    function wrapSelection(openTag, closeTag) {
-      const ta = document.getElementById("bcBodyInput");
-      const start = ta.selectionStart || 0;
-      const end = ta.selectionEnd || 0;
-      const val = ta.value;
-      const selected = val.substring(start, end) || "نص";
-      ta.value = val.substring(0, start) + openTag + selected + closeTag + val.substring(end);
-      ta.focus();
-      renderBroadcastPreview();
-    }
-
-    function insertTextLink() {
-      const url = prompt("أدخل الرابط (https://...):", "https://");
-      if (!url) return;
-      wrapSelection(`<a href="${escHtml(url)}">`, "</a>");
-    }
-
-    function addBroadcastRow() {
-      if (bcButtonRows.length >= 10) return;
-      bcButtonRows.push([{ text: "", url: "" }]);
-      renderBcButtonsEditor();
-      renderBroadcastPreview();
-    }
-
-    function addBroadcastBtnToRow(rIdx) {
-      if (!bcButtonRows[rIdx] || bcButtonRows[rIdx].length >= 4) return;
-      bcButtonRows[rIdx].push({ text: "", url: "" });
-      renderBcButtonsEditor();
-      renderBroadcastPreview();
-    }
-
-    function renderBcButtonsEditor() {
-      const box = document.getElementById("bcButtonsGridEditor");
-      box.innerHTML = "";
-      bcButtonRows.forEach((row, rIdx) => {
-        const btnsHtml = row.map((b, bIdx) => `
-          <div class="grid-btn-slot">
-            <input type="text" placeholder="عنوان الزر" value="${escHtml(b.text)}" oninput="bcButtonRows[${Number(rIdx)}][${Number(bIdx)}].text=this.value; renderBroadcastPreview();" />
-            <input type="url" placeholder="https://..." value="${escHtml(b.url)}" oninput="bcButtonRows[${Number(rIdx)}][${Number(bIdx)}].url=this.value; renderBroadcastPreview();" />
-            <button type="button" class="btn btn-sm btn-danger" style="padding:8px 10px;" onclick="bcButtonRows[${Number(rIdx)}].splice(${Number(bIdx)},1); renderBcButtonsEditor(); renderBroadcastPreview();">✕</button>
-          </div>
-        `).join("");
-        box.innerHTML += `
-          <div class="grid-row-card">
-            <div class="grid-row-head">
-              <span>صف أزرار #${Number(rIdx) + 1}</span>
-              <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px; font-size:0.72rem;" onclick="addBroadcastBtnToRow(${Number(rIdx)})">+ زر بالصف</button>
-                ${bcButtonRows.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:4px 8px; font-size:0.72rem;" onclick="bcButtonRows.splice(${Number(rIdx)},1); renderBcButtonsEditor(); renderBroadcastPreview();">حذف الصف</button>` : ""}
-              </div>
-            </div>
-            ${btnsHtml}
-          </div>`;
-      });
-    }
-
-    function renderBroadcastPreview() {
-      const body = document.getElementById("bcBodyInput").value || "";
-      document.getElementById("bcCharCounter").textContent = `${body.length} / 4000`;
-      const bubble = document.getElementById("bcPreviewBubble");
-      if (body.trim()) {
-        bubble.replaceChildren(sanitizeTelegramHtml(body));
-      } else {
-        bubble.innerHTML = `<span style="opacity:.5;">ستظهر معاينة الرسالة هنا...</span>`;
-      }
-
-      const kbBox = document.getElementById("bcPreviewKeyboard");
-      kbBox.innerHTML = "";
-      bcButtonRows.forEach(row => {
-        const valid = row.filter(b => (b.text || "").trim());
-        if (!valid.length) return;
-        const pills = valid.map(b => `<div class="tg-kb-pill">${escHtml(b.text)} ↗</div>`).join("");
-        kbBox.innerHTML += `<div class="tg-kb-row">${pills}</div>`;
-      });
-    }
-
-    function getCleanBcButtons() {
-      return bcButtonRows
-        .map(row => row.filter(b => (b.text || "").trim() && (b.url || "").trim()))
-        .filter(row => row.length > 0);
-    }
-
-    function updateTemplateButtons() {
-      const hasTpl = Boolean(document.getElementById("tplSelect").value);
-      document.getElementById("btnUpdateTemplate").disabled = !hasTpl;
-      document.getElementById("btnDeleteTemplate").disabled = !hasTpl;
-    }
-
-    // إعادة تحميل القوالب تحدّث القائمة فقط ولا تلمس مسودة الإذاعة
-    // الحالية (النص والأزرار والاسم)؛ تطبيق قالب يحدث فقط عند اختيار
-    // المستخدم له صراحة في onTemplateSelected.
-    async function loadTemplates(options = {}) {
-      const token = nextLoadToken("templates");
-      const sel = document.getElementById("tplSelect");
-      const curVal = sel.value;
-      try {
-        const templates = await api("/api/templates", { fresh: Boolean(options.fresh) });
-        if (!isCurrentLoad("templates", token)) return null;
-        templatesCache = Array.isArray(templates) ? templates : [];
-        sel.innerHTML = `<option value="">رسالة جديدة (من دون قالب)</option>` +
-          templatesCache.map(t =>
-            `<option value="${escHtml(t.id)}">[${escHtml(t.category)}] ${escHtml(t.name)}</option>`
-          ).join("");
-        restoreSelectValue(sel, curVal);
-        updateTemplateButtons();
-        return true;
-      } catch (e) {
-        if (!isCurrentLoad("templates", token)) return null;
-        if (!options.silent) showToast(`تعذر تحميل قوالب الرسائل: ${e.message}`, 3800, "error");
-        if (options.rethrow) throw e;
-        return false;
-      }
-    }
-
-    function onTemplateSelected() {
-      const id = parseInt(document.getElementById("tplSelect").value, 10);
-      updateTemplateButtons();
-      if (!id) return;
-      const tpl = templatesCache.find(t => t.id === id);
-      if (!tpl) return;
-      document.getElementById("tplNameInput").value = tpl.name;
-      document.getElementById("tplCategoryInput").value = tpl.category || "عام";
-      document.getElementById("bcBodyInput").value = tpl.body_html || "";
-      document.getElementById("bcDisablePreview").checked = tpl.disable_preview;
-      bcButtonRows = (tpl.buttons && tpl.buttons.length) ? JSON.parse(JSON.stringify(tpl.buttons)) : [[]];
-      renderBcButtonsEditor();
-      renderBroadcastPreview();
-    }
-
-    function clearBroadcastDraft() {
-      document.getElementById("tplSelect").value = "";
-      document.getElementById("tplNameInput").value = "";
-      document.getElementById("tplCategoryInput").value = "عام";
-      document.getElementById("bcBodyInput").value = "";
-      bcButtonRows = [[]];
-      onTemplateSelected();
-      renderBcButtonsEditor();
-      renderBroadcastPreview();
-    }
-
-    async function saveAsNewTemplate() {
-      const name = document.getElementById("tplNameInput").value.trim();
-      if (!name) return showToast("يرجى إدخال اسم القالب.", 3200, "warning");
-      const release = beginSubmit("saveAsNewTemplate", "btnSaveTemplate");
-      if (!release) return;
-      try {
-        const res = await api("/api/templates", {
-          method: "POST",
-          body: JSON.stringify({
-            name,
-            category: document.getElementById("tplCategoryInput").value.trim() || "عام",
-            body_html: document.getElementById("bcBodyInput").value,
-            buttons: getCleanBcButtons(),
-            disable_preview: document.getElementById("bcDisablePreview").checked,
-          })
-        });
-        showToast("تم حفظ القالب بنجاح.", 3200, "success");
-        const refreshed = await refreshAfterMutation(
-          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
-        );
-        if (refreshed && res && res.id !== undefined) {
-          document.getElementById("tplSelect").value = res.id;
-          updateTemplateButtons();
-        }
-      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
-    }
-
-    async function updateSelectedTemplate() {
-      const id = parseInt(document.getElementById("tplSelect").value, 10);
-      if (!id) return;
-      const release = beginSubmit("updateSelectedTemplate", "btnUpdateTemplate");
-      if (!release) return;
-      try {
-        await api(`/api/templates/${id}`, {
-          method: "PUT",
-          body: JSON.stringify({
-            name: document.getElementById("tplNameInput").value.trim(),
-            category: document.getElementById("tplCategoryInput").value.trim() || "عام",
-            body_html: document.getElementById("bcBodyInput").value,
-            buttons: getCleanBcButtons(),
-            disable_preview: document.getElementById("bcDisablePreview").checked,
-          })
-        });
-        showToast("تم تحديث القالب.", 3200, "success");
-        await refreshAfterMutation(
-          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
-        );
-      } catch (e) { showToast(e.message, 3800, "error"); } finally {
-        release();
-        updateTemplateButtons();
-      }
-    }
-
-    async function deleteSelectedTemplate() {
-      const id = parseInt(document.getElementById("tplSelect").value, 10);
-      if (!id) return;
-      if (!confirm("هل تريد حذف هذا القالب؟")) return;
-      const release = beginSubmit("deleteSelectedTemplate", "btnDeleteTemplate");
-      if (!release) return;
-      try {
-        await api(`/api/templates/${id}`, { method: "DELETE" });
-        clearBroadcastDraft();
-        showToast("تم حذف القالب.", 3200, "success");
-        await refreshAfterMutation(
-          () => loadTemplates({ silent: true, rethrow: true }), "تحديث قائمة القوالب"
-        );
-      } catch (e) { showToast(e.message, 3800, "error"); } finally {
-        release();
-        updateTemplateButtons();
-      }
-    }
-
-    async function sendBroadcastMessage() {
-      const target_type = document.getElementById("bcTargetType").value;
-      const comm_id = target_type === "saved_comm" ? parseInt(document.getElementById("bcCommSelect").value) : null;
-      const tplId = parseInt(document.getElementById("tplSelect").value);
-      const tpl = templatesCache.find(t => t.id === tplId);
-
-      const release = beginSubmit("sendBroadcastMessage", "btnSendBroadcast");
-      if (!release) return;
-      const btn = document.getElementById("btnSendBroadcast");
-      btn.textContent = "جاري الإرسال...";
-      try {
-        const res = await api("/api/broadcast_message", {
-          method: "POST",
-          timeoutMs: 60000,
-          body: JSON.stringify({
-            target_type,
-            comm_id,
-            body_html: document.getElementById("bcBodyInput").value,
-            buttons: getCleanBcButtons(),
-            disable_preview: document.getElementById("bcDisablePreview").checked,
-            silent: document.getElementById("bcSilent").checked,
-            pin_message: document.getElementById("bcPin").checked,
-            template_name: tpl ? tpl.name : null,
-          })
-        });
-        showToast(`تم إرسال الرسالة بنجاح إلى «${res.target_label}».`, 3800, "complete");
-      } catch (e) { showToast(e.message, 4200, "error"); } finally {
-        release();
-        btn.innerHTML = `<svg class="ico"><use href="#i-send"/></svg> إرسال الرسالة الآن`;
-      }
     }
 
     function togglePublishTarget() {
@@ -8813,7 +8551,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <div class="log-item">
             <div class="log-meta">
               <span>${escHtml(l.actor_name)} (${escHtml(l.actor_tag)})</span>
-              <span>${escHtml(l.created_at ? new Date(l.created_at).toLocaleString("ar-EG") : "")}</span>
+              <span>${escHtml(l.created_at ? new Date(l.created_at).toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB") : "")}</span>
             </div>
             <div class="log-desc">${escHtml(l.description)}</div>
             ${undoBtn ? `<div class="log-actions">${undoBtn}</div>` : ""}
@@ -8846,7 +8584,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <strong>نتيجة الفحص #${escHtml(run.id)}</strong>
           <span class="diagnostic-status ${escHtml(run.status)}">${statusLabels[run.status] || "غير معروف"}</span>
         </div>
-        <small style="color:var(--hint);">${escHtml(run.created_at ? new Date(run.created_at).toLocaleString("ar-EG") : "")}</small>
+        <small style="color:var(--hint);">${escHtml(run.created_at ? new Date(run.created_at).toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB") : "")}</small>
         ${(run.checks || []).map(check => `
           <div class="diagnostic-check">
             <div><strong>${escHtml(check.name)}</strong><p>${escHtml(check.message)}</p></div>
@@ -8863,7 +8601,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         box.innerHTML = `<div class="warn-box">لا توجد نتيجة اختبارات محفوظة بعد. اضغط «تشغيل الاختبارات الآن».</div>`;
       } else {
         const failed = (tests.failed || 0) + (tests.errors || 0);
-        const when = tests.ran_at ? new Date(tests.ran_at).toLocaleString("ar-EG") : "غير معروف";
+        const when = tests.ran_at ? new Date(tests.ran_at).toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB") : "غير معروف";
         box.innerHTML = `
           <div class="diagnostic-check"><div><strong>إجمالي الاختبارات</strong><p>${escHtml(tests.total)}</p></div>
             <span class="diagnostic-status ${failed ? "failed" : "passed"}">${failed ? "فشل" : "سليم"}</span></div>
@@ -8920,7 +8658,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         document.getElementById("diagnosticHistory").innerHTML = history.length
           ? history.map(run => `
             <div class="diagnostic-check">
-              <strong>فحص #${escHtml(run.id)} — ${escHtml(new Date(run.created_at).toLocaleString("ar-EG"))}</strong>
+              <strong>فحص #${escHtml(run.id)} — ${escHtml(new Date(run.created_at).toLocaleString(window.__quizbotLang === "ar" ? "ar-EG" : "en-GB"))}</strong>
               <span class="diagnostic-status ${escHtml(run.status)}">${run.status === "passed" ? "سليم" : run.status === "warning" ? "تحذير" : "فشل"}</span>
             </div>`).join("")
           : "لا توجد نتائج محفوظة.";
@@ -9037,14 +8775,24 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     [/(\d+) أسئلة/g, "$1 questions"],
     [/(\d+) مشارك/g, "$1 participants"],
     [/(\d+) إجابة/g, "$1 answers"],
-    [/(\d+) دقيقة و(\d+) ثانية/g, "$1 min $2 sec"],
+    [/(\d+) دقيقة و\s?(\d+) ثانية/g, "$1 min $2 sec"],
     [/(\d+) يوم/g, "$1 days"],
     [/(\d+) ساعة/g, "$1 hours"],
     [/(\d+) دقيقة/g, "$1 min"],
     [/(\d+) ثانية/g, "$1 sec"],
     [/(\d+) ثوانٍ/g, "$1 sec"],
     [/سؤال (\d+) من (\d+)/g, "Question $1 of $2"],
+    [/(\d+) من (\d+)/g, "$1 of $2"],
+    [/سؤال (\d+)/g, "Question $1"],
     [/(\d+(?:\.\d+)?)٪/g, "$1%"],
+    [/٪/g, "%"],
+    [/إلى «/g, "to «"],
+    [/(\d+) عنصر/g, "$1 items"],
+    [/(\d+) ناجح/g, "$1 passed"],
+    [/(\d+) فاشل/g, "$1 failed"],
+    [/عرض (\d+) -/g, "Showing $1 -"],
+    [/بعد (\d+)\./g, "After $1."],
+    [/(\d+)ث(?![\u0600-\u06FF])/g, "$1s"],
     [/جارٍ/g, "Loading"],
     [/تم تسجيل إجابتك\./g, "Your answer has been recorded."]
   ];
@@ -9060,7 +8808,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     if (!text || !/[\u0600-\u06FF]/.test(text)) return text;
     var trimmed = text.trim();
     if (Object.prototype.hasOwnProperty.call(DICT, trimmed)) {
-      return text.replace(trimmed, DICT[trimmed]);
+      return text.replace(trimmed, DICT[trimmed])
+        .replace(/[٠-٩]/g, function (d) { return "٠١٢٣٤٥٦٧٨٩".indexOf(d); });
     }
     var out = text;
     for (var i = 0; i < LONG.length; i++) {
@@ -9104,7 +8853,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     window.__quizbotLang = lang;
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
-    document.title = lang === "ar" ? "منظومة إدارة الاختبارات والنشر" : "Quiz Management & Publishing";
+    document.title = lang === "ar" ? "منظومة إدارة الاختبارات والنشر" : "Quiz Management";
     var btn = document.getElementById("langToggleBtn");
     if (btn) btn.textContent = lang === "ar" ? "English" : "العربية";
     if (document.body) translateNode(document.body);

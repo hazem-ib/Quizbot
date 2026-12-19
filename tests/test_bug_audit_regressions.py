@@ -19,7 +19,6 @@ import api.index as index_module
 from api.index import (
     BatchPublishReq,
     app,
-    list_templates,
     _csv_safe_cell,
     _parse_owner_id_value,
     remove_admin,
@@ -282,20 +281,6 @@ class FrontendStaticRegressionTests(unittest.TestCase):
     def test_error_handler_is_not_unconditionally_full_screen(self):
         self.assertIn("__quizbotAuthDone", self.html)
         self.assertIn("runtimeErrorBanner", self.html)
-
-
-class TemplatesRouteRegressionTests(unittest.TestCase):
-    def test_templates_route_is_list_templates_without_required_query(self):
-        # Regression: route decorators were once placed on the
-        # _can_modify_template helper, so FastAPI demanded a
-        # ?created_by= query parameter and the Mini App failed to load.
-        routes = [r for r in app.routes if getattr(r, "path", "") in ("/api/templates", "/templates")
-                  and "GET" in (getattr(r, "methods", None) or set())]
-        self.assertEqual(len(routes), 2)
-        for route in routes:
-            self.assertIs(route.endpoint, list_templates)
-            required_query = [p.name for p in route.dependant.query_params if p.required]
-            self.assertEqual(required_query, [])
 
 
 class StartCommandResilienceTests(unittest.TestCase):

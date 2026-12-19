@@ -107,7 +107,7 @@ _I18N_PATTERNS = [
     (re.compile(r"(\d+) أسئلة"), r"\1 questions"),
     (re.compile(r"(\d+) مشارك"), r"\1 participants"),
     (re.compile(r"(\d+) إجابة"), r"\1 answers"),
-    (re.compile(r"(\d+) دقيقة و(\d+) ثانية"), r"\1 min \2 sec"),
+    (re.compile(r"(\d+) دقيقة و\s?(\d+) ثانية"), r"\1 min \2 sec"),
     (re.compile(r"من (\d+)"), r"from \1"),
     (re.compile(r"إلى «"), "to «"),
     (re.compile(r"(\d+) يوم"), r"\1 days"),
@@ -116,7 +116,16 @@ _I18N_PATTERNS = [
     (re.compile(r"(\d+) ثانية"), r"\1 sec"),
     (re.compile(r"(\d+) ثوانٍ"), r"\1 sec"),
     (re.compile(r"سؤال (\d+) من (\d+)"), r"Question \1 of \2"),
+    (re.compile(r"(\d+) من (\d+)"), r"\1 of \2"),
+    (re.compile(r"سؤال (\d+)"), r"Question \1"),
     (re.compile(r"(\d+(?:\.\d+)?)٪"), r"\1%"),
+    (re.compile(r"٪"), "%"),
+    (re.compile(r"(\d+) عنصر"), r"\1 items"),
+    (re.compile(r"(\d+) ناجح"), r"\1 passed"),
+    (re.compile(r"(\d+) فاشل"), r"\1 failed"),
+    (re.compile(r"عرض (\d+) -"), r"Showing \1 -"),
+    (re.compile(r"بعد (\d+)\."), r"After \1."),
+    (re.compile(r"(\d+)ث(?![\u0600-\u06FF])"), r"\1s"),
 ]
 
 def _tr_en(text):
@@ -132,7 +141,8 @@ def _tr_en(text):
         return text
     stripped = text.strip()
     if stripped in _I18N_EN:
-        return text.replace(stripped, _I18N_EN[stripped], 1)
+        return text.replace(stripped, _I18N_EN[stripped], 1).translate(
+            str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     out = text
     for phrase in _I18N_LONG:
         if phrase in out:
@@ -1281,19 +1291,6 @@ def init_db(blocking: bool = True):
                 """)
 
                 c.execute("""
-                    CREATE TABLE IF NOT EXISTS message_templates (
-                        id SERIAL PRIMARY KEY,
-                        name TEXT NOT NULL,
-                        category TEXT DEFAULT 'عام',
-                        body_html TEXT NOT NULL DEFAULT '',
-                        buttons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-                        disable_preview BOOLEAN DEFAULT TRUE,
-                        created_by BIGINT,
-                        owner_name TEXT DEFAULT 'المالك',
-                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-                    )
-                """)
-                c.execute("""
                     CREATE TABLE IF NOT EXISTS system_diagnostic_runs (
                         id BIGSERIAL PRIMARY KEY,
                         actor_id BIGINT,
@@ -1476,7 +1473,6 @@ def init_db(blocking: bool = True):
                 c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS worker_id TEXT")
                 c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP WITH TIME ZONE")
                 c.execute("ALTER TABLE pdf_export_jobs ADD COLUMN IF NOT EXISTS recovery_attempts INTEGER NOT NULL DEFAULT 0")
-                c.execute("ALTER TABLE message_templates ADD COLUMN IF NOT EXISTS created_by BIGINT")
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claim_token TEXT")
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claim_position INTEGER")
                 c.execute("ALTER TABLE collective_quiz_attempts ADD COLUMN IF NOT EXISTS delivery_claimed_at TIMESTAMP WITH TIME ZONE")
@@ -1502,13 +1498,11 @@ def init_db(blocking: bool = True):
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_answers_attempt ON collective_quiz_answers(attempt_id, position)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_responses_job ON publish_job_responses(job_id, question_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_job_polls_poll ON publish_job_polls(poll_id)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_templates_created_by ON message_templates(created_by, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_attempts_user_status ON collective_quiz_attempts(telegram_user_id, status, started_at DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id_id ON audit_logs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_actor ON publish_jobs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_publish_jobs_created_at ON publish_jobs(created_at)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_templates_id ON message_templates(id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_system_diagnostics_created_at ON system_diagnostic_runs(created_at DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_pdf_export_jobs_actor ON pdf_export_jobs(actor_id, id DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_collective_quiz_attempts_quiz ON collective_quiz_attempts(quiz_id, status)")
@@ -2516,73 +2510,6 @@ class ExamSubmitReq(BaseModel):
 
 class ExamAnswersBatchReq(BaseModel):
     answers: List[ExamAnswerItem] = Field(default_factory=list, max_length=5000)
-
-
-class BroadcastButtonItem(BaseModel):
-    text: str
-    url: str
-
-
-class BroadcastSendReq(BaseModel):
-    target_type: str = "saved_comm"
-    comm_id: Optional[int] = None
-    body_html: str
-    buttons: List[List[BroadcastButtonItem]] = []
-    disable_preview: bool = True
-    silent: bool = False
-    pin_message: bool = False
-    template_name: Optional[str] = None
-
-
-class TemplateUpsertReq(BaseModel):
-    name: str
-    category: Optional[str] = "عام"
-    body_html: str = ""
-    buttons: List[List[BroadcastButtonItem]] = []
-    disable_preview: bool = True
-
-
-def _sanitize_button_url(raw_url: str) -> str:
-    clean = (raw_url or "").strip()
-    if not clean:
-        raise HTTPException(status_code=400, detail="كل زر رابط يجب أن يحتوي على رابط صالح.")
-    parsed = urllib.parse.urlparse(clean)
-    if parsed.scheme.lower() not in ("http", "https", "tg"):
-        raise HTTPException(
-            status_code=400,
-            detail=f"الرابط «{clean}» غير مدعوم. يُسمح فقط بروابط https:// أو http:// أو tg://",
-        )
-    return clean
-
-
-def _build_url_keyboard(buttons_grid: List[List[BroadcastButtonItem]]) -> Optional[InlineKeyboardMarkup]:
-    rows: List[List[InlineKeyboardButton]] = []
-    for row in (buttons_grid or [])[:12]:
-        kb_row: List[InlineKeyboardButton] = []
-        for btn in (row or [])[:4]:
-            label = (btn.text or "").strip()
-            if not label:
-                continue
-            safe_url = _sanitize_button_url(btn.url)
-            kb_row.append(InlineKeyboardButton(text=label[:64], url=safe_url))
-        if kb_row:
-            rows.append(kb_row)
-    return InlineKeyboardMarkup(rows) if rows else None
-
-
-def _normalize_buttons_payload(buttons_grid: List[List[BroadcastButtonItem]]) -> List[List[Dict[str, str]]]:
-    normalized: List[List[Dict[str, str]]] = []
-    for row in (buttons_grid or [])[:12]:
-        clean_row = []
-        for btn in (row or [])[:4]:
-            label = (btn.text or "").strip()
-            if not label:
-                continue
-            safe_url = _sanitize_button_url(btn.url)
-            clean_row.append({"text": label[:64], "url": safe_url})
-        if clean_row:
-            normalized.append(clean_row)
-    return normalized
 
 
 def _format_live_job_card(
@@ -9598,244 +9525,6 @@ async def test_community(req: CommunityTestReq, x_telegram_init_data: str = Head
                 status_code=400,
                 detail=f"تعذر الإرسال: تأكد من إضافة البوت كمشرف ومنح صلاحية النشر. ({e})",
             )
-
-
-def _can_modify_template(actor: Dict[str, Any], created_by) -> bool:
-    if actor.get("role") == "owner":
-        return True
-    # Legacy templates (created_by NULL) are visible to all admins for use,
-    # but only the owner may edit/delete them.
-    return created_by is not None and int(created_by) == int(actor["user_id"])
-
-
-@app.get("/api/templates")
-@app.get("/templates")
-def list_templates(x_telegram_init_data: str = Header(default="")):
-    actor = verify_actor(x_telegram_init_data)
-    with PooledConn(readonly=True) as conn:
-        with conn.cursor() as c:
-            if actor.get("role") == "owner" or actor.get("can_manage_admins"):
-                c.execute("""
-                    SELECT id, name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at
-                    FROM message_templates ORDER BY id DESC
-                """)
-            else:
-                c.execute("""
-                    SELECT id, name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at
-                    FROM message_templates
-                    WHERE created_by = %s OR created_by IS NULL
-                    ORDER BY id DESC
-                """, (actor["user_id"],))
-            rows = c.fetchall()
-
-    items = []
-    for r in rows:
-        btns = r[4] if isinstance(r[4], list) else (json.loads(r[4]) if r[4] else [])
-        items.append({
-            "id": r[0],
-            "name": r[1],
-            "category": r[2] or "عام",
-            "body_html": r[3] or "",
-            "buttons": btns,
-            "disable_preview": bool(r[5]),
-            "created_by": r[6],
-            "owner_name": r[7] or "المالك",
-            "updated_at": r[8].isoformat() if r[8] else None,
-        })
-    return items
-
-
-@app.post("/api/templates")
-@app.post("/templates")
-def create_template(req: TemplateUpsertReq, x_telegram_init_data: str = Header(default="")):
-    actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية حفظ القوالب وإدارتها.")
-
-    name = (req.name or "").strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="يرجى إدخال اسم القالب.")
-    if not (req.body_html or "").strip() and not req.buttons:
-        raise HTTPException(status_code=400, detail="يرجى إدخال نص الرسالة أو إضافة زر رابط واحد على الأقل.")
-
-    clean_btns = _normalize_buttons_payload(req.buttons)
-    actor_label = f"{actor['name']} ({actor['tag']})" if actor["role"] == "admin" else "المالك"
-
-    with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute(
-                """INSERT INTO message_templates (name, category, body_html, buttons_json, disable_preview, created_by, owner_name, updated_at)
-                   VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, NOW())
-                   RETURNING id""",
-                (
-                    name,
-                    (req.category or "عام").strip() or "عام",
-                    req.body_html or "",
-                    json.dumps(clean_btns, ensure_ascii=False),
-                    bool(req.disable_preview),
-                    actor["user_id"],
-                    actor_label,
-                ),
-            )
-            tpl_id = c.fetchone()[0]
-        conn.commit()
-
-    write_audit_log(actor, "create_template", f"حفظ قالب النشر «{name}».")
-    return {"status": "ok", "id": tpl_id, "name": name}
-
-
-@app.put("/api/templates/{tpl_id}")
-@app.put("/templates/{tpl_id}")
-def update_template(tpl_id: int, req: TemplateUpsertReq, x_telegram_init_data: str = Header(default="")):
-    actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية تعديل القوالب.")
-
-    name = (req.name or "").strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="يرجى إدخال اسم القالب.")
-    if not (req.body_html or "").strip() and not req.buttons:
-        raise HTTPException(status_code=400, detail="يرجى إدخال نص الرسالة أو إضافة زر رابط واحد على الأقل.")
-    clean_btns = _normalize_buttons_payload(req.buttons)
-
-    with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute(
-                "SELECT created_by FROM message_templates WHERE id = %s FOR UPDATE",
-                (tpl_id,),
-            )
-            tpl_row = c.fetchone()
-            if not tpl_row:
-                raise HTTPException(status_code=404, detail="القالب غير موجود.")
-            if not _can_modify_template(actor, tpl_row[0]):
-                raise HTTPException(status_code=403, detail="لا تملك صلاحية تعديل قالب أنشأه مشرف آخر.")
-            c.execute(
-                """UPDATE message_templates
-                   SET name = %s, category = %s, body_html = %s, buttons_json = %s::jsonb,
-                       disable_preview = %s, updated_at = NOW()
-                   WHERE id = %s""",
-                (
-                    name,
-                    (req.category or "عام").strip() or "عام",
-                    req.body_html or "",
-                    json.dumps(clean_btns, ensure_ascii=False),
-                    bool(req.disable_preview),
-                    tpl_id,
-                ),
-            )
-            if getattr(c, "rowcount", 1) != 1:
-                raise HTTPException(status_code=404, detail="القالب غير موجود.")
-        conn.commit()
-
-    write_audit_log(actor, "update_template", f"حدّث قالب النشر «{name}».")
-    return {"status": "ok", "id": tpl_id}
-
-
-@app.delete("/api/templates/{tpl_id}")
-@app.delete("/templates/{tpl_id}")
-def delete_template(tpl_id: int, x_telegram_init_data: str = Header(default="")):
-    actor = verify_actor(x_telegram_init_data)
-    # Deleting templates requires publish rights (or owner), not can_delete
-    # alone, and only the creator or the owner may delete a template.
-    require_perm(actor, "can_publish", "لا تملك صلاحية حذف القوالب.")
-
-    with PooledConn() as conn:
-        with conn.cursor() as c:
-            c.execute(
-                "SELECT name, created_by FROM message_templates WHERE id = %s FOR UPDATE",
-                (tpl_id,),
-            )
-            row = c.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="القالب غير موجود.")
-            if not _can_modify_template(actor, row[1]):
-                raise HTTPException(status_code=403, detail="لا تملك صلاحية حذف قالب أنشأه مشرف آخر.")
-            c.execute("DELETE FROM message_templates WHERE id = %s", (tpl_id,))
-            if getattr(c, "rowcount", 1) != 1:
-                raise HTTPException(status_code=404, detail="القالب غير موجود.")
-        conn.commit()
-
-    write_audit_log(actor, "delete_template", f"حذف قالب النشر «{row[0]}».")
-    return {"status": "ok"}
-
-
-@app.post("/api/broadcast_message")
-@app.post("/broadcast_message")
-async def broadcast_message(req: BroadcastSendReq, x_telegram_init_data: str = Header(default="")):
-    actor = verify_actor(x_telegram_init_data)
-    require_perm(actor, "can_publish", "لا تملك صلاحية إرسال الرسائل إلى الوجهات.")
-
-    body_text = (req.body_html or "").strip()
-    if not body_text:
-        raise HTTPException(status_code=400, detail="يرجى كتابة نص الرسالة قبل الإرسال.")
-    if len(body_text) > 4000:
-        raise HTTPException(status_code=400, detail="نص الرسالة يتجاوز الحد المسموح به في تيليجرام (4000 حرف).")
-
-    markup = _build_url_keyboard(req.buttons)
-    topic_id: Optional[int] = None
-
-    if req.target_type == "private":
-        target_chat: Any = actor["user_id"]
-        target_label = "المحادثة الخاصة"
-    elif req.target_type == "saved_comm":
-        if not req.comm_id:
-            raise HTTPException(status_code=400, detail="يرجى اختيار الوجهة المستهدفة.")
-        with PooledConn(readonly=True) as conn:
-            with conn.cursor() as c:
-                c.execute("SELECT title, chat_id, topic_id FROM communities WHERE id = %s", (req.comm_id,))
-                comm_row = c.fetchone()
-        if not comm_row:
-            raise HTTPException(status_code=404, detail="الوجهة المحددة غير موجودة.")
-        target_label = comm_row[0]
-        target_chat = comm_row[1].strip()
-        topic_id = comm_row[2]
-    else:
-        raise HTTPException(status_code=400, detail="نوع الوجهة غير صالح.")
-
-    send_kwargs: Dict[str, Any] = {
-        "chat_id": target_chat,
-        "text": body_text,
-        "parse_mode": ParseMode.HTML,
-        "disable_web_page_preview": bool(req.disable_preview),
-        "disable_notification": bool(req.silent),
-    }
-    if topic_id:
-        send_kwargs["message_thread_id"] = topic_id
-    if markup:
-        send_kwargs["reply_markup"] = markup
-
-    bot_app = build_bot_app()
-    async with bot_app:
-        try:
-            sent_msg = await bot_app.bot.send_message(**send_kwargs)
-        except Exception as e:
-            raise HTTPException(
-                status_code=400,
-                detail=f"تعذر إرسال الرسالة: تأكد من صحة تنسيق HTML وصلاحيات البوت في الوجهة. ({e})",
-            )
-
-        pinned_ok = False
-        if req.pin_message and sent_msg and getattr(sent_msg, "message_id", None):
-            try:
-                await bot_app.bot.pin_chat_message(
-                    chat_id=target_chat,
-                    message_id=sent_msg.message_id,
-                    disable_notification=True,
-                )
-                pinned_ok = True
-            except Exception:
-                pinned_ok = False
-
-    tpl_note = f" (باستخدام قالب: {req.template_name})" if req.template_name else ""
-    pin_note = " • مثبتة" if pinned_ok else ""
-    write_audit_log(
-        actor,
-        "broadcast_message",
-        f"أرسل رسالة منسقة بأزرار روابط إلى «{target_label}»{tpl_note}{pin_note}.",
-    )
-    return {
-        "status": "ok",
-        "target_label": target_label,
-        "pinned": pinned_ok,
-    }
 
 
 _PUBLISH_TRANSITIONS = {
