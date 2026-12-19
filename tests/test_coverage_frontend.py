@@ -2165,8 +2165,9 @@ class AuthBehaviourTests(NodeBehaviourCase):
 
 class NoSoundStaticTests(unittest.TestCase):
     def test_no_sound_code_anywhere(self):
-        for needle in ("AudioContext", "webkitAudioContext", "createOscillator",
-                       "createGain", "playSound", "playTone", "ensureAudioContext",
+        # Only the exam correct/wrong answer sound may use WebAudio.
+        self.assertIn("playExamAnswerSound", HTML)
+        for needle in ("playSound", "playTone", "ensureAudioContext",
                        "audioCtx", "quizbot_sound_enabled", "soundToggleBtn",
                        "toggleSoundEffects"):
             with self.subTest(needle=needle):

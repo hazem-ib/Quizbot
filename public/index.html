@@ -1259,8 +1259,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-feedback { border-radius: 16px; padding: 12px 14px; font-size: .87rem; line-height: 1.7; margin: 4px 0 12px; }
 .exam-feedback.is-correct { background: rgba(48,209,88,.13); color: #a7f0bc; }
 .exam-feedback.is-wrong { background: rgba(255,69,58,.12); color: #ffb3ad; }
-.exam-nav-row { display: flex; gap: 8px; margin-top: 14px; }
+.exam-nav-row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
 .exam-nav-row .btn { flex: 1; }
+.exam-nav-row.exam-nav-small { justify-content: space-between; }
+.exam-nav-row.exam-nav-small .btn { flex: 0 0 auto; width: auto; min-width: 96px; padding: 8px 18px; font-size: .85rem; border-radius: 999px; }
 .exam-score-big { font-size: 2rem; font-weight: 800; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
 .exam-review-item { padding: 13px 0; border-bottom: .5px solid var(--hairline); }
 .exam-review-item:last-child { border-bottom: none; }
@@ -4835,6 +4837,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     function renderExamQuestion() {
       const state = examAttemptState;
       if (!state) return;
+      const keepScrollY = window.scrollY || 0;
       const question = state.questions[state.index];
       const answer = examAnswerFor(question);
       const written = isWrittenExamQuestion(question);
@@ -4849,7 +4852,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <div style="min-width:0;">
               <strong style="font-size:1rem;">${escHtml(state.exam.title || "الاختبار الإلكتروني")}</strong>
               <div style="color:var(--hint); font-size:.8rem; margin-top:3px;">
-                سؤال ${escHtml(state.index + 1)} من ${escHtml(total)} · أجبت عن ${escHtml(answered)} · صحيحة ${escHtml(state.questions.filter(q => { const a = examAnswerFor(q); return a.feedback && a.feedback.correct === true; }).length)} · خاطئة ${escHtml(state.questions.filter(q => { const a = examAnswerFor(q); return a.feedback && a.feedback.correct === false; }).length)}
+                سؤال ${escHtml(state.index + 1)} من ${escHtml(total)}
               </div>
             </div>
             <span style="display:flex; gap:6px;">
@@ -4879,8 +4882,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             else if (feedback && optionIndex === answer.selected_index && feedback.correct === false) cls = "is-wrong";
             else if (optionIndex === answer.selected_index) cls = "is-selected";
             return `
-            <button type="button" class="exam-option ${cls}" ${locked || answer.saving ? "disabled" : ""}
-              onclick="chooseExamOption(${optionIndex})">
+            <button type="button" class="exam-option ${cls}" data-exam-option="${optionIndex}"
+              ${locked && feedback ? "disabled" : ""}>
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
               <span>${escHtml(option)}</span>
             </button>`;
@@ -4899,7 +4902,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               onclick="${state.index >= total - 1 ? "submitExam(false)" : `goToExamQuestion(${state.index + 1})`}">
               ${state.index >= total - 1 ? "تسليم الاختبار وعرض النتيجة" : "السؤال التالي"}
             </button>`}` : ""}
-          <div class="exam-nav-row">
+          <div class="exam-nav-row exam-nav-small">
             <button class="btn btn-outline" ${state.index === 0 ? "disabled" : ""}
               onclick="goToExamQuestion(${state.index - 1})">السابق</button>
             <button class="btn btn-outline" ${state.index >= total - 1 ? "disabled" : ""}
@@ -4917,6 +4920,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         state.questionDeadline = Date.now() + state.questionSeconds * 1000;
       }
       updateExamTimerLabel();
+      // الحفاظ على موضع التمرير: لا قفز لأعلى عند الإجابة أو التنقل.
+      if (keepScrollY > 0 && Math.abs((window.scrollY || 0) - keepScrollY) > 2) {
+        window.scrollTo(0, keepScrollY);
+      }
     }
 
     async function saveExamAnswer(question, payload) {
@@ -4954,11 +4961,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         ctx.scale(dpr, dpr);
         const colors = ["#0a84ff", "#30d158", "#ffffff", "#64b5ff"];
         const cx = window.innerWidth / 2, cy = window.innerHeight * 0.42;
-        const pieces = Array.from({ length: 42 }, (_, i) => {
-          const angle = (Math.PI * 2 * i) / 42 + Math.random() * 0.35;
-          const speed = 2.2 + Math.random() * 3.4;
+        const pieces = Array.from({ length: 90 }, (_, i) => {
+          const angle = (Math.PI * 2 * i) / 90 + Math.random() * 0.35;
+          const speed = 2.6 + Math.random() * 4.6;
           return { x: cx, y: cy, vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed - 2.4, size: 3 + Math.random() * 4,
+            vy: Math.sin(angle) * speed - 2.4, size: 3.5 + Math.random() * 5,
             color: colors[i % colors.length], rot: Math.random() * Math.PI };
         });
         const started = performance.now();
@@ -4968,13 +4975,13 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           for (const piece of pieces) {
             piece.x += piece.vx; piece.y += piece.vy; piece.vy += 0.14; piece.rot += 0.08;
             ctx.save();
-            ctx.globalAlpha = Math.max(0, 1 - elapsed / 950);
+            ctx.globalAlpha = Math.max(0, 1 - elapsed / 1300);
             ctx.translate(piece.x, piece.y); ctx.rotate(piece.rot);
             ctx.fillStyle = piece.color;
             ctx.fillRect(-piece.size / 2, -piece.size / 2, piece.size, piece.size * 0.62);
             ctx.restore();
           }
-          if (elapsed < 950) requestAnimationFrame(frame);
+          if (elapsed < 1300) requestAnimationFrame(frame);
           else canvas.remove();
         })(started);
       } catch (e) { /* الاحتفال تجميلي فقط */ }
@@ -4992,23 +4999,64 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       attemptSave();
     }
 
+    let examAudioCtx = null;
+    function playExamAnswerSound(correct) {
+      // صوت قصير وهادئ بروح أصوات آبل، عند الإجابة فقط.
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        examAudioCtx = examAudioCtx || new Ctx();
+        if (examAudioCtx.state === "suspended") examAudioCtx.resume();
+        const t = examAudioCtx.currentTime;
+        const notes = correct ? [[1318.5, 0], [1760, 0.09]] : [[392, 0], [311.1, 0.11]];
+        for (const [freq, delay] of notes) {
+          const osc = examAudioCtx.createOscillator();
+          const gain = examAudioCtx.createGain();
+          osc.type = "sine"; osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, t + delay);
+          gain.gain.exponentialRampToValueAtTime(0.12, t + delay + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.28);
+          osc.connect(gain); gain.connect(examAudioCtx.destination);
+          osc.start(t + delay); osc.stop(t + delay + 0.3);
+        }
+      } catch (e) { /* الصوت تجميلي فقط */ }
+    }
+
+    // تفويض الضغط على حاوية شاشة الحل نفسها، حتى لا تعتمد الإجابة
+    // على معالج مضمّن قد لا يصل إليه اللمس فوق طبقات الواجهة.
+    document.addEventListener("click", event => {
+      const btn = event.target.closest && event.target.closest("[data-exam-option]");
+      if (!btn || btn.disabled) return;
+      chooseExamOption(Number(btn.dataset.examOption));
+    });
+
     async function chooseExamOption(optionIndex) {
       const state = examAttemptState;
       if (!state || state.submitting) return;
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
-      if (current.locked || current.saving) return;
+      if (current.locked && current.feedback) return;
       if (question.correct_index != null) {
-        // وضع الشرح الفوري: صح/غلط والشرح يظهران لحظيًا من دون انتظار
-        // الخادم، والحفظ يتم في الخلفية.
+        // أولًا يتحدد الاختيار بلون واضح، ثم تظهر صح/غلط والشرح
+        // في نفس السؤال من دون انتظار الخادم؛ الحفظ في الخلفية.
         const correct = optionIndex === Number(question.correct_index);
         state.answers.set(String(question.id), {
-          ...current, selected_index: optionIndex, locked: true,
-          feedback: { correct, correct_index: question.correct_index,
-            explanation: question.explanation || "" },
+          ...current, selected_index: optionIndex, locked: false, feedback: null,
         });
         renderExamQuestion();
-        if (correct) celebrateCorrectAnswer();
+        setTimeout(() => {
+          if (examAttemptState !== state) return;
+          const latest = examAnswerFor(question);
+          if (latest.selected_index !== optionIndex || latest.feedback) return;
+          state.answers.set(String(question.id), {
+            ...latest, locked: true,
+            feedback: { correct, correct_index: question.correct_index,
+              explanation: question.explanation || "" },
+          });
+          renderExamQuestion();
+          playExamAnswerSound(correct);
+          if (correct) celebrateCorrectAnswer();
+        }, 320);
         saveExamAnswerInBackground(question, { selected_index: optionIndex });
         return;
       }
@@ -5018,7 +5066,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       });
       renderExamQuestion();
       try {
-        await saveExamAnswer(question, { selected_index: optionIndex });
+        const data = await saveExamAnswer(question, { selected_index: optionIndex });
+        if (data && data.correct !== undefined) {
+          playExamAnswerSound(Boolean(data.correct));
+          if (data.correct) celebrateCorrectAnswer();
+        }
       } catch (e) {
         const answer = examAnswerFor(question);
         answer.saving = false;
@@ -5057,6 +5109,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         feedback: { ...(answer.feedback || {}), correct },
       });
       renderExamQuestion();
+      playExamAnswerSound(correct);
       if (correct) celebrateCorrectAnswer();
       saveExamAnswerInBackground(question, { text: marker });
     }
@@ -5075,7 +5128,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         method: "POST", body: JSON.stringify({ current_index: index }),
       }).catch(() => {});
       renderExamQuestion();
-      document.getElementById("tab-exams").scrollIntoView({ block: "start" });
     }
 
     function formatExamClock(remaining) {
@@ -5111,7 +5163,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           showToast("انتهت مدة هذا السؤال، تم الانتقال إلى السؤال التالي.", 3000, "warning");
           state.index += 1;
           renderExamQuestion();
-          document.getElementById("tab-exams").scrollIntoView({ block: "start" });
         }
       } finally {
         if (examAttemptState === state) state.questionExpiring = false;

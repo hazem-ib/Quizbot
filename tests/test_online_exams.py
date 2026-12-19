@@ -562,6 +562,23 @@ class ExamCrudTests(Base):
             self.assertNotIn(leftover, html)
         self.assertIn("async function saveExam()", html)
 
+    def test_runner_tap_progress_nav_scroll_sound_particles(self):
+        from pathlib import Path
+        html = Path("public/index.html").read_text(encoding="utf-8")
+        # Tap via delegation, selected colour first, then feedback.
+        self.assertIn('data-exam-option="${optionIndex}"', html)
+        self.assertIn('closest("[data-exam-option]")', html)
+        self.assertIn("selected_index: optionIndex, locked: false, feedback: null", html)
+        self.assertNotIn('onclick="chooseExamOption(', html)
+        # Progress shows only question X of Y during the run.
+        self.assertIn("سؤال ${escHtml(state.index + 1)} من ${escHtml(total)}", html)
+        self.assertNotIn("أجبت عن ${escHtml(answered)}", html)
+        # Small prev/next, scroll preserved, denser particles, sounds.
+        self.assertIn("exam-nav-small", html)
+        self.assertIn("keepScrollY", html)
+        self.assertIn("length: 90", html)
+        self.assertIn("playExamAnswerSound(correct)", html)
+
     def test_empty_form_dates_and_bank_ids_accepted(self):
         req = OnlineExamSaveReq(title="x", bank_ids=None,
                                 opens_at="", closes_at="  ")
