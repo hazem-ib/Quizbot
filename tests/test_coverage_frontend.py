@@ -1070,17 +1070,17 @@ TAB_SECTIONS = [
     "collective-quizzes", "exams", "admins", "diagnostics", "logs",
 ]
 # "questions" is reached from a bank, not from the dock.
-NAV_TABS = ["banks", "upload", "communities", "publish",
-            "collective-quizzes", "exams", "diagnostics", "admins", "logs"]
+NAV_TABS = ["banks", "publish", "collective-quizzes", "exams"]
+DRAWER_TABS = ["upload", "communities", "diagnostics", "admins", "logs"]
 NAV_LABELS = {
     "banks": "البنوك", "upload": "استيراد", "communities": "الوجهات",
     "publish": "نشر الاختبارات",
-    "collective-quizzes": "اختبار جماعي", "diagnostics": "التشخيص",
+    "collective-quizzes": "الاختبارات الجماعية", "diagnostics": "التشخيص",
     "admins": "المشرفون", "logs": "السجل",
     "exams": "الاختبارات الإلكترونية",
 }
 # Permission-gated dock entries start hidden; applyPermissionsToUI reveals.
-HIDDEN_NAV = {"collective-quizzes", "diagnostics", "admins"}  # revealed to admins; blur guards
+HIDDEN_NAV = set()  # slider tabs all shown to admins; blur guards
 
 TAB_KEY_IDS = {
     "banks": ["btnNewBank", "btnGoUpload", "banksList"],
@@ -1181,6 +1181,18 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual(item.attrs.get("onclick"),
                                  f"switchTab('{tab}', this)")
                 self.assertIn(NAV_LABELS[tab], item.text())
+
+    def test_drawer_items_wire_to_sections(self):
+        drawer_items = [n for n in ALL_NODES if "admin-drawer-item" in n.classes]
+        self.assertEqual([n.attrs.get("data-tab") for n in drawer_items], DRAWER_TABS)
+        for item in drawer_items:
+            tab = item.attrs["data-tab"]
+            with self.subTest(tab=tab):
+                self.assertIsNotNone(by_id(f"tab-{tab}"))
+                self.assertEqual(item.attrs.get("onclick"), f"openDrawerTab('{tab}')")
+                self.assertIn(NAV_LABELS[tab], item.text())
+        self.assertIsNotNone(by_id("adminDrawer"))
+        self.assertIsNotNone(by_id("adminMenuBtn"))
 
     def test_nav_visibility_defaults(self):
         for item in (n for n in ALL_NODES if "nav-item" in n.classes):
