@@ -512,6 +512,46 @@ class ExamCrudTests(Base):
             [(c["name"], c["question_count"], c["excluded"]) for c in categories],
             [("Final 2026", 2, True), ("Quizzes", 1, False)])
 
+    def test_section_categories_scoped_to_chosen_lecture(self):
+        # Hazem: picking a lecture must show only that lecture's
+        # categories with counts inside it, not whole-bank counts.
+        rows = [
+            (1, 4, "Lecture 1", "-", "-", "-", "-", None, 0, "", "title", "", "", "PMS"),
+            (11, 4, "Q1?", "A", "B", "-", "-", None, 1, "", "mcq", "Final 2019 Summer", "", "PMS"),
+            (12, 4, "Q2?", "X", "Y", "-", "-", None, 0, "", "mcq", "Med66", "", "PMS"),
+            (2, 4, "Lecture 2", "-", "-", "-", "-", None, 0, "", "title", "", "", "PMS"),
+            (13, 4, "Q3?", "A", "B", "-", "-", None, 0, "", "mcq", "Final 2019 Summer", "", "PMS"),
+            (14, 4, "Q4?", "A", "B", "-", "-", None, 0, "", "mcq", "Med65", "", "PMS"),
+            (15, 4, "Q5?", "A", "B", "-", "-", None, 0, "", "mcq", "Med65", "", "PMS"),
+        ]
+        state = FakeState(fetchone=[exam_row()], fetchall=[rows])
+        result = self.run_as(STUDENT, state, list_online_exam_sections, 7, "init")
+        whole = {c["name"]: c["question_count"] for c in result["categories"]}
+        self.assertEqual(whole, {"Final 2019 Summer": 2, "Med66": 1, "Med65": 2})
+        by_title = {sec["title"]: sec for sec in result["sections"]}
+        lec1 = {c["name"]: c["question_count"]
+                for c in by_title["Lecture 1"]["categories"]}
+        lec2 = {c["name"]: c["question_count"]
+                for c in by_title["Lecture 2"]["categories"]}
+        self.assertEqual(lec1, {"Final 2019 Summer": 1, "Med66": 1})
+        self.assertEqual(lec2, {"Final 2019 Summer": 1, "Med65": 2})
+        # Live count matches the scoped categories; excluding every
+        # category of the lecture yields 0, not "lecture not found".
+        from api.index import preview_online_exam_count, ExamPreviewReq
+        key = by_title["Lecture 1"]["key"]
+        state = FakeState(fetchone=[exam_row()], fetchall=[rows])
+        preview = self.run_as(
+            STUDENT, state, preview_online_exam_count, 7,
+            ExamPreviewReq(section_key=key,
+                           excluded_categories=["Final 2019 Summer"]), "init")
+        self.assertEqual(preview["effective_question_count"], 1)
+        state = FakeState(fetchone=[exam_row()], fetchall=[rows])
+        preview = self.run_as(
+            STUDENT, state, preview_online_exam_count, 7,
+            ExamPreviewReq(section_key=key, excluded_categories=[
+                "Final 2019 Summer", "Med66"]), "init")
+        self.assertEqual(preview["effective_question_count"], 0)
+
     def test_frontend_save_flow_has_no_schedule_leftovers(self):
         # Regression: "Can't find variable: opensAt" on Hazem's device
         # after open/close scheduling was removed from the form.

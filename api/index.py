@@ -7656,6 +7656,14 @@ def list_online_exam_sections(
     visible_rows = _filter_exam_rows_by_category(
         rows, exam["excluded_categories"])
     sections, _ = _exam_sections(visible_rows)
+    # Categories scoped to the chosen lecture: each section carries
+    # only its own categories with counts inside that section, so
+    # picking a lecture never shows whole-bank category counts.
+    _, all_rows_by_key = _exam_sections(rows)
+    for section in sections:
+        section["categories"] = _exam_categories(
+            all_rows_by_key.get(section["key"], []),
+            exam["excluded_categories"])
     return {"allow_section_selection": True, "sections": sections,
             "categories": categories}
 
@@ -7687,7 +7695,6 @@ def preview_online_exam_count(
             rows = _fetch_exam_question_rows(c, _exam_bank_ids(row))
     excluded = list(exam["excluded_categories"]) + _clean_category_names(
         req.excluded_categories)
-    rows = _filter_exam_rows_by_category(rows, excluded)
     section_key = (req.section_key or "").strip()
     if section_key:
         if not exam["allow_section_selection"]:
@@ -7696,6 +7703,7 @@ def preview_online_exam_count(
         if section_key not in rows_by_key:
             raise HTTPException(status_code=400, detail="المحاضرة أو العنوان المختار غير موجود. حدّث القائمة ثم حاول مرة أخرى.")
         rows = rows_by_key[section_key]
+    rows = _filter_exam_rows_by_category(rows, excluded)
     snapshot = _build_exam_snapshot(rows, False, False, 0)
     available = len(snapshot)
     requested = exam["question_count"]
@@ -8048,10 +8056,6 @@ def start_online_exam_attempt(
             question_rows = _fetch_exam_question_rows(c, bank_ids)
             user_excluded = _clean_category_names(
                 req.excluded_categories if req else [])
-            question_rows = _filter_exam_rows_by_category(
-                question_rows,
-                list(exam["excluded_categories"]) + user_excluded,
-            )
             section_key = (req.section_key or "").strip() if req else ""
             section_title = ""
             if section_key:
@@ -8070,6 +8074,10 @@ def start_online_exam_attempt(
                 section_title = next(
                     (sec["title"] for sec in sections_list
                      if sec["key"] == section_key), "")
+            question_rows = _filter_exam_rows_by_category(
+                question_rows,
+                list(exam["excluded_categories"]) + user_excluded,
+            )
             snapshot = _build_exam_snapshot(
                 question_rows,
                 exam["shuffle_questions"],

@@ -4474,7 +4474,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (!box) return startExam(examId, null);
       const exam = examsCache.find(item => String(item.id) === String(examId)) || {};
       const multiBank = new Set(sections.map(section => section.bank_id)).size > 1;
-      examSetupState = { examId, sectionKey: "" };
+      examSetupState = { examId, sectionKey: "", allCategories: categories,
+        categoriesBySection: Object.fromEntries(
+          sections.map(section => [section.key, section.categories || []])) };
       box.innerHTML = `
         <div class="card">
           <h3><svg class="ico"><use href="#i-exam"/></svg> إعداد الاختبار: ${escHtml(exam.title || "")}</h3>
@@ -4487,14 +4489,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           </select>
           <strong style="display:block; margin:14px 0 6px;">٢- اختر التصنيفات</strong>
           <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">جميع التصنيفات محددة تلقائيًا. ألغِ تحديد أي تصنيف لاستبعاده، فلا يظهر منه أي سؤال في محاولتك.</div>
-          ${categories.length ? `<div class="select-list" id="examChooserCategories">
-            ${categories.map(category => `
-              <label class="select-q-item glass-choice" style="cursor:pointer;">
-                <input type="checkbox" value="${escHtml(category.name)}"
-                  ${category.excluded ? "disabled" : "checked"} onchange="updateExamPreviewCount()" />
-                <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال${category.excluded ? " · مستبعد من الإدارة" : ""})</small></span>
-              </label>`).join("")}
-          </div>` : `<div style="color:var(--hint); font-size:.85rem;">لا توجد تصنيفات في هذا الاختبار.</div>`}
+          <div id="examChooserCategoriesWrap">${examChooserCategoriesHtml(categories)}</div>
           <strong style="display:block; margin:14px 0 6px;">٣- مدة الاختبار ومدة السؤال</strong>
           <label style="display:block;">مدة الاختبار الكلية بالدقائق (0 = بدون مؤقّت):
             <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(examId)}" value="${escHtml(exam.duration_minutes || 0)}" />
@@ -4515,8 +4510,31 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       box.scrollIntoView({ block: "start" });
       updateExamPreviewCount();
     }
+    function examChooserCategoriesHtml(categories) {
+      // Categories scoped to the chosen lecture (whole bank when
+      // "all" is chosen); every category starts selected.
+      if (!categories.length) {
+        return `<div style="color:var(--hint); font-size:.85rem;">لا توجد تصنيفات في المحاضرة المختارة.</div>`;
+      }
+      return `<div class="select-list" id="examChooserCategories">
+            ${categories.map(category => `
+              <label class="select-q-item glass-choice" style="cursor:pointer;">
+                <input type="checkbox" value="${escHtml(category.name)}"
+                  ${category.excluded ? "disabled" : "checked"} onchange="updateExamPreviewCount()" />
+                <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال${category.excluded ? " · مستبعد من الإدارة" : ""})</small></span>
+              </label>`).join("")}
+          </div>`;
+    }
     function selectExamSection(key) {
-      if (examSetupState) examSetupState.sectionKey = key || "";
+      if (!examSetupState) return;
+      examSetupState.sectionKey = key || "";
+      const wrap = document.getElementById("examChooserCategoriesWrap");
+      if (wrap) {
+        const scoped = examSetupState.sectionKey
+          ? (examSetupState.categoriesBySection[examSetupState.sectionKey] || [])
+          : examSetupState.allCategories;
+        wrap.innerHTML = examChooserCategoriesHtml(scoped);
+      }
       updateExamPreviewCount();
     }
     async function updateExamPreviewCount() {
