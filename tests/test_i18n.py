@@ -1,6 +1,7 @@
 """Bilingual UI: English shown by default, Arabic preserved in source."""
 import json
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -432,3 +433,13 @@ class GlassPopupTests(unittest.TestCase):
         self.assertIn('id="glassPromptModal"', html)
         self.assertIn("function requestGlassPrompt", html)
         self.assertIn("requestSwipeConfirmation", html)
+
+
+class EnglishFirstPaintTests(unittest.TestCase):
+    def test_first_paint_is_english_ltr(self):
+        html = read("public", "index.html")
+        self.assertIn('<html lang="en" dir="ltr">', html)
+        auth = html.split('id="authScreen"', 1)[1].split('id="appContainer"', 1)[0]
+        self.assertIn("Preparing quiz panel", auth)
+        self.assertIn("Verifying Telegram identity", auth)
+        self.assertIsNone(re.search(r"[\u0600-\u06FF]", auth))
