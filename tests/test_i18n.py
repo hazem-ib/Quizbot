@@ -80,3 +80,91 @@ class I18nTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DynamicFragmentI18nTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = read("public", "index.html")
+        cls.api = read("api", "index.py")
+        cls.en = json.loads(read("api", "locales", "en.json"))
+        cls.ar = json.loads(read("api", "locales", "ar.json"))
+        cls.dict = {cls.ar["strings"][k]: v for k, v in cls.en["strings"].items()}
+
+    def test_back_to_admin_and_bank_details_translated(self):
+        self.assertEqual(self.dict["العودة إلى صفحة الإدارة"], "Back to the admin page")
+        self.assertEqual(self.dict["بواسطة:"], "By:")
+        self.assertEqual(self.dict["عناوين:"], "Headings:")
+        self.assertEqual(self.dict["مقالي:"], "Essay:")
+        self.assertEqual(self.dict["المالك"], "Owner")
+        # No corrupted template-literal fragments left in the dictionaries.
+        for value in list(self.ar["strings"].values()) + list(self.en["strings"].values()):
+            self.assertNotIn("`", value)
+
+    def test_frag_labels_apply_inside_composed_text(self):
+        self.assertIn('key.indexOf("frag_") === 0', self.html)
+        self.assertIn("_I18N_FRAG", self.api)
+        frag = {self.ar["strings"][k]: self.en["strings"][k]
+                for k in self.ar["strings"] if k.startswith("frag_")}
+        self.assertGreater(len(frag), 100)
+        composed = "بواسطة: المالك • اختيار من متعدد: 1406 | مقالي: 754 | عناوين: 45"
+        for ar_text in sorted(frag, key=len, reverse=True):
+            composed = composed.replace(ar_text, frag[ar_text])
+        composed = composed.replace("اختيار من متعدد", self.dict["اختيار من متعدد"])
+        self.assertEqual(
+            composed,
+            "By: Owner • Multiple choice: 1406 | Essay: 754 | Headings: 45")
+
+    def test_slider_labels_never_ellipsised(self):
+        self.assertNotIn(".nav-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis;",
+                         self.html)
+        self.assertNotIn(".exam-pane-item span { max-width:100%; overflow:hidden; text-overflow:ellipsis;",
+                         self.html)
+        self.assertIn("overflow-wrap: break-word; text-align: center;", self.html)
+        self.assertIn("font-size:clamp(.68rem,3.4vw,.78rem)", self.html)
+
+
+class CollectiveBreakdownRemovedTests(unittest.TestCase):
+    def test_lecture_category_breakdown_block_removed_selection_kept(self):
+        html = read("public", "index.html")
+        self.assertNotIn("cqQuestionBreakdown", html)
+        self.assertIn('id="cqSelectedCount"', html)
+        self.assertIn("function updateCollectiveSelectionSummary()", html)
+        self.assertIn('id="cqQuestionsList"', html)
+
+
+class CollectiveOrderPanelRemovedTests(unittest.TestCase):
+    def test_order_panel_removed_default_order_kept(self):
+        html = read("public", "index.html")
+        self.assertNotIn('id="cqQuestionOrderList"', html)
+        self.assertNotIn('id="cqOrderCount"', html)
+        # Order state still maintained and sent to the server.
+        self.assertIn("collectiveQuestionOrder.push(question.id)", html)
+        self.assertIn("question_ids: questionIds", html)
+
+
+class CollectiveHintBoxesRemovedTests(unittest.TestCase):
+    def test_written_question_hint_boxes_removed(self):
+        html = read("public", "index.html")
+        self.assertNotIn("السؤال المقالي يظهر كسؤال Quiz عادي", html)
+        self.assertNotIn("في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه", html)
+
+
+class GeneralExplanationSweepTests(unittest.TestCase):
+    def test_general_explanation_boxes_removed_site_wide(self):
+        html = read("public", "index.html")
+        for gone in [
+            "يستخرج المحتوى النصي من ملف PDF",
+            "يدعم ملفات CSV المنظمة",
+            "أضف البوت كمشرف في القناة",
+            "الاختبار الجماعي يجعل لكل مشارك",
+            "أنشئ اختباراً يُحل داخل التطبيق",
+            "اختر اختبارًا لبدء التدريب",
+            "أضف المشرف عبر معرّف حسابه",
+            "يجب أن يكون الاسم جديداً",
+            "مدة السؤال مستقلة عن مدة الاختبار",
+        ]:
+            self.assertNotIn(gone, html)
+        # Necessary status/permission/statistics copy stays.
+        self.assertIn('id="adminPermissionsOwnerHint"', html)
+        self.assertIn('id="examPreviewCount"', html)

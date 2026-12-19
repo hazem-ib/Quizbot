@@ -94,6 +94,11 @@ _I18N_EN = {
     if key in _LOCALES.get("ar", {})
 }
 _I18N_LONG = sorted((k for k in _I18N_EN if len(k) >= 12), key=len, reverse=True)
+# Dynamic composed labels (frag_* keys) also translate inside longer text.
+_I18N_FRAG = sorted(
+    (_LOCALES["ar"][key] for key in _LOCALES.get("en", {})
+     if key.startswith("frag_") and key in _LOCALES.get("ar", {})),
+    key=len, reverse=True)
 _USER_LANG_CACHE: Dict[Any, str] = {}
 _I18N_PATTERNS = [
     (re.compile(r"(\d+) سؤال"), r"\1 questions"),
@@ -101,6 +106,8 @@ _I18N_PATTERNS = [
     (re.compile(r"(\d+) مشارك"), r"\1 participants"),
     (re.compile(r"(\d+) إجابة"), r"\1 answers"),
     (re.compile(r"(\d+) دقيقة و(\d+) ثانية"), r"\1 min \2 sec"),
+    (re.compile(r"(\d+) يوم"), r"\1 days"),
+    (re.compile(r"(\d+) ساعة"), r"\1 hours"),
     (re.compile(r"(\d+) دقيقة"), r"\1 min"),
     (re.compile(r"(\d+) ثانية"), r"\1 sec"),
     (re.compile(r"(\d+) ثوانٍ"), r"\1 sec"),
@@ -124,6 +131,9 @@ def _tr_en(text):
         return text.replace(stripped, _I18N_EN[stripped], 1)
     out = text
     for phrase in _I18N_LONG:
+        if phrase in out:
+            out = out.replace(phrase, _I18N_EN[phrase])
+    for phrase in _I18N_FRAG:
         if phrase in out:
             out = out.replace(phrase, _I18N_EN[phrase])
     for pattern, repl in _I18N_PATTERNS:
