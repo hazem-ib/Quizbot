@@ -1842,13 +1842,13 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         <div class="card">
           <h3 id="examFormTitle"><svg class="ico"><use href="#i-exam"/></svg> إنشاء اختبار إلكتروني</h3>
           <div class="hint-box">
-            أنشئ اختباراً يُحل داخل التطبيق مباشرة: اختر مصدر الأسئلة وإعدادات الوقت والشرح، ثم انشره ليظهر للطلاب في صفحة الاختبارات الإلكترونية.
+            أنشئ اختباراً يُحل داخل التطبيق مباشرة: اختر مصدر الأسئلة وإعدادات الوقت والشرح، ثم انشره ليظهر للمستخدمين في صفحة الاختبارات الإلكترونية.
           </div>
           <input type="hidden" id="examEditId" />
           <label for="examTitle">عنوان الاختبار:</label>
           <input type="text" id="examTitle" maxlength="160" placeholder="مثال: اختبار الجهاز التنفسي" />
           <label for="examDescription">وصف الاختبار (اختياري):</label>
-          <textarea id="examDescription" rows="2" placeholder="نبذة قصيرة تظهر للطالب قبل البدء..."></textarea>
+          <textarea id="examDescription" rows="2" placeholder="نبذة قصيرة تظهر للمستخدم قبل البدء..."></textarea>
           <label for="examBankMode">مصدر الأسئلة:</label>
           <select id="examBankMode" onchange="toggleExamBankMode()">
             <option value="all">كل بنوك الأسئلة</option>
@@ -1864,16 +1864,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               <input type="number" id="examQuestionCount" min="1" max="500" value="20" />
             </div>
             <div>
-              <label for="examDuration">المدة بالدقائق (0 = بدون مدة):</label>
+              <label for="examDuration">المدة الافتراضية بالدقائق (0 = بدون مؤقّت، ويمكن للمستخدم تعديلها):</label>
               <input type="number" id="examDuration" min="0" max="1440" value="30" />
             </div>
             <div>
               <label for="examPassPercent">نسبة النجاح ٪:</label>
               <input type="number" id="examPassPercent" min="0" max="100" value="60" />
-            </div>
-            <div>
-              <label for="examMaxAttempts">عدد المحاولات (0 = غير محدود):</label>
-              <input type="number" id="examMaxAttempts" min="0" max="100" value="1" />
             </div>
           </div>
           <label for="examExplanationMode">وضع الشرح:</label>
@@ -1888,19 +1884,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <option value="published">منشور</option>
             <option value="closed">مغلق</option>
           </select>
-          <div class="exam-form-grid">
-            <div>
-              <label for="examOpensAt">يفتح في (اختياري):</label>
-              <input type="datetime-local" id="examOpensAt" />
-            </div>
-            <div>
-              <label for="examClosesAt">يغلق في (اختياري):</label>
-              <input type="datetime-local" id="examClosesAt" />
-            </div>
-          </div>
-          <div class="switch-row"><span>خلط ترتيب الأسئلة لكل طالب</span><input type="checkbox" id="examShuffleQuestions" checked /></div>
-          <div class="switch-row"><span>خلط خيارات الإجابة لكل طالب</span><input type="checkbox" id="examShuffleOptions" checked /></div>
-          <div class="switch-row"><span>إظهار النتيجة للطالب بعد التسليم</span><input type="checkbox" id="examShowResult" checked /></div>
+          <div class="switch-row"><span>خلط ترتيب الأسئلة لكل مستخدم</span><input type="checkbox" id="examShuffleQuestions" checked /></div>
+          <div class="switch-row"><span>خلط خيارات الإجابة لكل مستخدم</span><input type="checkbox" id="examShuffleOptions" checked /></div>
+          <div class="switch-row"><span>إظهار النتيجة للمستخدم بعد التسليم</span><input type="checkbox" id="examShowResult" checked /></div>
           <div style="display:flex; gap:8px; margin-top:10px;">
             <button class="btn btn-primary-glass" id="examSaveBtn" onclick="saveExam()">إنشاء الاختبار</button>
             <button class="btn btn-outline" id="examCancelEditBtn" style="display:none;" onclick="resetExamForm()">إلغاء التعديل</button>
@@ -1918,9 +1904,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
       <div id="examStudentSection">
         <div class="card">
-          <h3 id="examStudentHeading"><svg class="ico"><use href="#i-exam"/></svg> عايز تختبر على إيه؟</h3>
+          <h3 id="examStudentHeading"><svg class="ico"><use href="#i-exam"/></svg> اختر الاختبار الذي تريد التدرب عليه</h3>
           <div class="hint-box" id="examStudentHint">
-            اختر الاختبار المناسب وابدأ الحل مباشرة هنا. إجاباتك بتتحفظ أثناء الحل، ولو الاختبار له مدة محددة هيتسلم تلقائياً عند انتهائها.
+            اختر الاختبار المناسب وابدأ الحل مباشرة هنا. تُحفظ إجاباتك أثناء الحل، ويمكنك تعديل مدة المحاولة قبل البدء، وتُسلَّم تلقائيًا عند انتهاء المدة المحددة.
           </div>
           <button class="btn btn-sm btn-outline" onclick="loadExams({ fresh: true })">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث قائمة الاختبارات
@@ -3523,7 +3509,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
       const tagBadge = document.getElementById("tagBadge");
       const student = actor.role === "student";
-      tagBadge.textContent = student ? (actor.role_label || "طالب") : (actor.tag || "");
+      tagBadge.textContent = student ? (actor.role_label || "زائر") : (actor.tag || "");
       tagBadge.hidden = !tagBadge.textContent;
       const eyebrow = document.getElementById("profileEyebrow");
       if (eyebrow) eyebrow.textContent = student ? "الاختبارات الإلكترونية" : "لوحة إدارة الاختبارات";
@@ -3540,7 +3526,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (!isOwner && !actor.can_publish) {
         document.getElementById("btnSendBroadcast").disabled = true;
       }
-      // الطالب: لا nav dock أصلاً — صفحة الاختبارات كأنها الصفحة الوحيدة.
+      // المستخدم: لا nav dock أصلاً — صفحة الاختبارات كأنها الصفحة الوحيدة.
       // الأدمن (حتى محدود الصلاحيات): nav كامل ظاهر، وغير المصرّح يرى بلوراً.
       const student = actor.role === "student";
       document.getElementById("navDockWrap").style.display = student ? "none" : "";
@@ -3575,7 +3561,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           try {
             const startupOpts = { silent: true, rethrow: true };
             // لا تُحمَّل بيانات أي تبويب لا يملك الحساب صلاحيته أصلاً:
-            // الطالب يحمّل الاختبارات فقط، والأدمن المحدود حسب صلاحياته.
+            // المستخدم يحمّل الاختبارات فقط، والأدمن المحدود حسب صلاحياته.
             const requests = [loadExams(startupOpts)];
             if (!isStudentActor()) {
               requests.push(loadBanks(startupOpts));
@@ -3675,11 +3661,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       authScreenEl.classList.add("auth-success");
       authScreenEl.setAttribute("aria-busy", "false");
       document.getElementById("authStatusBadge").textContent = "تم التحقق";
-      document.getElementById("authTitle").textContent = "أهلاً بك";
+      document.getElementById("authTitle").textContent = "مرحبًا بك";
       const authStepLabel = document.getElementById("authStepAdminLabel");
       if (authStepLabel) {
         authStepLabel.textContent = isStudentActor()
-          ? "التأكد من حساب الطالب" : "التأكد من صلاحية الإدارة";
+          ? "التأكد من حساب الزائر" : "التأكد من صلاحية الإدارة";
       }
       document.getElementById("authMsg").textContent = isStudentActor()
         ? "تم التأكد من حسابك، جاري فتح الاختبارات الإلكترونية..."
@@ -3697,10 +3683,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       setTimeout(() => { authScreenEl.style.display = "none"; },
         (reducedMotion || window.__quizbotPerfMode) ? 0 : 340);
       document.getElementById("appContainer").style.display = "block";
-      // الطالب بلا nav dock نهائياً؛ الأدمن يراه كاملاً.
+      // المستخدم بلا nav dock نهائياً؛ الأدمن يراه كاملاً.
       document.getElementById("navDockWrap").style.display = isStudentActor() ? "none" : "block";
       if (isStudentActor()) document.body.style.paddingBottom = "24px";
-      // Deep link (?tab=exams أو start_param=exams)؛ الطالب يهبط على
+      // Deep link (?tab=exams أو start_param=exams)؛ المستخدم يهبط على
       // الاختبارات دائماً، وأي رابط لتبويب إدارة يرجع به إليها.
       const initialTab = requestedInitialTab();
       if (isStudentActor()) {
@@ -3832,7 +3818,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
     // =====================================================================
     // الاختبارات الإلكترونية + صلاحيات التبويبات
-    // الطالب: صفحة الاختبارات فقط (بلا nav dock وبلا أي بيانات إدارة).
+    // المستخدم: صفحة الاختبارات فقط (بلا nav dock وبلا أي بيانات إدارة).
     // الأدمن محدود الصلاحيات: nav ظاهر، والصفحة غير المصرّحة تظهر
     // skeleton وهمياً فارغاً مبلوراً + رسالة، دون تحميل بياناتها أصلاً.
     // =====================================================================
@@ -3854,7 +3840,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     function canManageExams(actor = currentActor) {
       return Boolean(actor && (actor.role === "owner" || actor.can_manage_collective_quizzes));
     }
-    // خريطة صلاحيات التبويبات. exams متاح للجميع (طالب وأدمن)؛
+    // خريطة صلاحيات التبويبات. exams متاح للجميع (مستخدم وأدمن)؛
     // banks/questions/upload لأي أدمن؛ والباقي حسب صلاحيته.
     function canAccessTab(tabName, actor = currentActor) {
       if (!actor) return false;
@@ -3896,8 +3882,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         <div class="perm-blur-message">
           <div class="perm-blur-card" role="alert">
             <div class="perm-blur-icon"><svg class="ico"><use href="#i-lock"/></svg></div>
-            <h3>عذرًا يا باشا، الصفحة دي مش من صلاحيات حسابك</h3>
-            <p>هذه الصفحة مخصصة لأصحاب الصلاحية، وحسابك الحالي لا يشملها. تقدر ترجع للاختبارات الإلكترونية وتكمل شغلك من هناك، ولو محتاج الصلاحية دي اطلبها من مالك الحساب.</p>
+            <h3>عذرًا، هذه الصفحة ليست ضمن صلاحيات حسابك</h3>
+            <p>هذه الصفحة مخصصة لأصحاب الصلاحية، وحسابك الحالي لا يشملها. يمكنك العودة إلى الاختبارات الإلكترونية ومتابعة عملك من هناك، وإذا احتجت إلى هذه الصلاحية فاطلبها من مالك الحساب.</p>
             <button type="button" class="btn btn-primary-glass" onclick="switchTab('exams')">
               <svg class="ico"><use href="#i-exam"/></svg> الرجوع للاختبارات الإلكترونية
             </button>
@@ -3982,23 +3968,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       chips.push(exam.duration_minutes
         ? `المدة ${escHtml(exam.duration_minutes)} دقيقة` : "بدون مدة محددة");
       if (exam.pass_percent != null) chips.push(`النجاح من ${escHtml(exam.pass_percent)}٪`);
-      if (exam.max_attempts) {
-        if (!forAdmin && exam.attempts_used != null) {
-          const remaining = Math.max(0, Number(exam.max_attempts) - Number(exam.attempts_used));
-          chips.push(`المحاولات المتبقية ${escHtml(remaining)} من ${escHtml(exam.max_attempts)}`);
-        } else {
-          chips.push(`المحاولات ${escHtml(exam.max_attempts)}`);
-        }
-      } else if (exam.max_attempts === 0) {
-        chips.push("محاولات غير محدودة");
-      }
+      chips.push("محاولات غير محدودة");
       if (forAdmin && exam.attempts_count != null) {
-        chips.push(`محاولات الطلاب ${escHtml(exam.attempts_count)}`);
+        chips.push(`محاولات المستخدمين ${escHtml(exam.attempts_count)}`);
       }
       const explanation = examExplanationLabel(exam.explanation_mode);
       if (explanation) chips.push(explanation);
-      if (exam.opens_at) chips.push(`يفتح ${escHtml(fmtExamDate(exam.opens_at))}`);
-      if (exam.closes_at) chips.push(`يغلق ${escHtml(fmtExamDate(exam.closes_at))}`);
       return `<div class="exam-meta-row">${chips.map(c =>
         `<span class="badge">${c}</span>`).join("")}</div>`;
     }
@@ -4031,7 +4006,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (adminSection) adminSection.style.display = manage ? "block" : "none";
       const heading = document.getElementById("examStudentHeading");
       if (heading && manage) {
-        heading.innerHTML = `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كطالب`;
+        heading.innerHTML = `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`;
       }
       if (manage) renderExamBankChoices();
 
@@ -4049,7 +4024,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             ${examMetaChipsHtml(exam, { forAdmin: true })}
             <div class="row-actions">
               <button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(exam.id)})">
-                <svg class="ico ico-sm"><use href="#i-eye"/></svg> بدء / معاينة كطالب
+                <svg class="ico ico-sm"><use href="#i-eye"/></svg> بدء / معاينة كمستخدم
               </button>
               <button class="btn btn-sm btn-outline" onclick="editExam(${safeIdArg(exam.id)})">
                 <svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل
@@ -4089,6 +4064,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             </div>
             ${examMetaChipsHtml(exam)}
             ${reason && !canStart ? `<div class="exam-reason">${escHtml(reason)}</div>` : ""}
+            <label style="display:block; margin-top:10px;">مدة المحاولة بالدقائق (0 = بدون مؤقّت):
+              <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(exam.id)}" value="${escHtml(exam.duration_minutes || 0)}" />
+            </label>
             <div class="row-actions">
               <button class="btn btn-primary-glass" ${canStart ? "" : "disabled"}
                 onclick="startExam(${safeIdArg(exam.id)})">
@@ -4097,7 +4075,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             </div>
           </div>`;
         }).join("")
-          : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات متاحة حالياً. تابعنا، وأول ما ينزل اختبار جديد هتلاقيه هنا.</div>`;
+          : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات متاحة حاليًا. ستظهر الاختبارات الجديدة هنا فور نشرها.</div>`;
       }
     }
 
@@ -4144,11 +4122,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examQuestionCount").value = 20;
       document.getElementById("examDuration").value = 30;
       document.getElementById("examPassPercent").value = 60;
-      document.getElementById("examMaxAttempts").value = 1;
       document.getElementById("examExplanationMode").value = "after_submit";
       document.getElementById("examStatus").value = "draft";
-      document.getElementById("examOpensAt").value = "";
-      document.getElementById("examClosesAt").value = "";
       document.getElementById("examShuffleQuestions").checked = true;
       document.getElementById("examShuffleOptions").checked = true;
       document.getElementById("examShowResult").checked = true;
@@ -4176,11 +4151,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examQuestionCount").value = exam.question_count != null ? exam.question_count : 20;
       document.getElementById("examDuration").value = exam.duration_minutes != null ? exam.duration_minutes : 0;
       document.getElementById("examPassPercent").value = exam.pass_percent != null ? exam.pass_percent : 60;
-      document.getElementById("examMaxAttempts").value = exam.max_attempts != null ? exam.max_attempts : 1;
       document.getElementById("examExplanationMode").value = exam.explanation_mode || "after_submit";
       document.getElementById("examStatus").value = exam.status || "draft";
-      document.getElementById("examOpensAt").value = toLocalInputValue(exam.opens_at);
-      document.getElementById("examClosesAt").value = toLocalInputValue(exam.closes_at);
       document.getElementById("examShuffleQuestions").checked = exam.shuffle_questions !== false;
       document.getElementById("examShuffleOptions").checked = exam.shuffle_options !== false;
       document.getElementById("examShowResult").checked = exam.show_result !== false;
@@ -4205,8 +4177,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (bankMode === "selected" && !bankIds.length) {
         return showToast("اختر بنكاً واحداً على الأقل أو اجعل المصدر كل البنوك.", 3400, "warning");
       }
-      const opensAt = fromLocalInputValue(document.getElementById("examOpensAt").value);
-      const closesAt = fromLocalInputValue(document.getElementById("examClosesAt").value);
       if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
         return showToast("موعد الإغلاق يجب أن يكون بعد موعد الفتح.", 3400, "warning");
       }
@@ -4221,9 +4191,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         explanation_mode: document.getElementById("examExplanationMode").value,
         show_result: document.getElementById("examShowResult").checked,
         pass_percent: Math.min(100, Math.max(0, Number(document.getElementById("examPassPercent").value) || 0)),
-        max_attempts: Math.max(0, Math.round(Number(document.getElementById("examMaxAttempts").value) || 0)),
-        opens_at: opensAt,
-        closes_at: closesAt,
+        max_attempts: 0,
+        opens_at: null,
+        closes_at: null,
         status: document.getElementById("examStatus").value,
       };
       const release = beginSubmit("saveExam", "examSaveBtn");
@@ -4246,7 +4216,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const exam = examsCache.find(item => String(item.id) === String(id));
       const confirmed = await requestSwipeConfirmation({
         title: "تأكيد حذف الاختبار",
-        message: `سيتم حذف «${exam ? exam.title : "الاختبار"}» وجميع محاولات الطلاب ونتائجهم نهائياً.`,
+        message: `سيتم حذف «${exam ? exam.title : "الاختبار"}» وجميع محاولات المستخدمين ونتائجهم نهائياً.`,
         actionLabel: "حذف الاختبار",
         danger: true,
       });
@@ -4358,7 +4328,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
               <span>${escHtml(typeof option === "string" ? option : (option.text || option.label || ""))}</span>
             </div>`).join("")}</div>` : ""}
-          ${writtenText ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">إجابة الطالب: ${escHtml(writtenText)}</div>` : ""}
+          ${writtenText ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">إجابة المستخدم: ${escHtml(writtenText)}</div>` : ""}
           ${item.explanation ? `<div class="hint-box" style="margin:10px 0 0;">الشرح: ${escHtml(item.explanation)}</div>` : ""}
         </div>`;
       }).join("");
@@ -4404,8 +4374,13 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const release = beginSubmit(`startExam:${examId}`, null);
       if (!release) return;
       try {
+        const durationInput = document.getElementById(`examDurationChoice-${examId}`);
+        const chosenDuration = durationInput
+          ? Math.max(0, Math.min(1440, Math.round(Number(durationInput.value) || 0)))
+          : null;
         const data = await api(`/api/exams/${examId}/attempts`, {
-          method: "POST", body: JSON.stringify({}),
+          method: "POST",
+          body: JSON.stringify(chosenDuration == null ? {} : { duration_minutes: chosenDuration }),
         });
         const attempt = data.attempt || data;
         const questions = attempt.questions || data.questions || [];
@@ -4578,7 +4553,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         const answer = examAnswerFor(question);
         answer.saving = false;
         if (state.explanationMode === "after_question") {
-          // لم تصل الإجابة للخادم: فك القفل حتى يقدر الطالب يعيد المحاولة.
+          // لم تصل الإجابة للخادم: فك القفل حتى يقدر المستخدم يعيد المحاولة.
           delete answer.selected_index;
         }
         state.answers.set(String(question.id), answer);
@@ -4701,8 +4676,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         const confirmed = await requestSwipeConfirmation({
           title: "تأكيد تسليم الاختبار",
           message: unanswered > 0
-            ? `لسه فيه ${unanswered} سؤال بدون إجابة. بعد التسليم مش هتقدر تعدّل إجاباتك.`
-            : "أجبت عن كل الأسئلة. بعد التسليم مش هتقدر تعدّل إجاباتك.",
+            ? `لا يزال هناك ${unanswered} سؤال دون إجابة. بعد التسليم لن تتمكن من تعديل إجاباتك.`
+            : "أجبت عن جميع الأسئلة. بعد التسليم لن تتمكن من تعديل إجاباتك.",
           actionLabel: "تسليم الاختبار",
           danger: false,
         });
@@ -4782,7 +4757,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 
 
     function switchTab(tabName, navEl = null) {
-      // الطالب صفحته الوحيدة هي الاختبارات: أي محاولة لتبويب إدارة
+      // المستخدم صفحته الوحيدة هي الاختبارات: أي محاولة لتبويب إدارة
       // (رابط مباشر أو غيره) ترجع به إليها، بلا بلور وبلا تحميل بيانات.
       if (isStudentActor() && tabName !== "exams") tabName = "exams";
       const tabEl = document.getElementById("tab-" + tabName);

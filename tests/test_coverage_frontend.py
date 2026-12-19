@@ -2106,7 +2106,7 @@ class AuthBehaviourTests(NodeBehaviourCase):
         self.assertEqual(ok["apiCalls"], 1)
         self.assertEqual(ok["apiOpts"], {"timeoutMs": 12000, "fresh": True})
         self.assertEqual(ok["badge"], "تم التحقق")
-        self.assertEqual(ok["title"], "أهلاً بك")
+        self.assertEqual(ok["title"], "مرحبًا بك")
         self.assertIn("auth-success", ok["screenClasses"])
         self.assertIn("auth-done", ok["screenClasses"])
         self.assertEqual(ok["ariaBusy"], "false")

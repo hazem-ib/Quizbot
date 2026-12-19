@@ -30,6 +30,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from telegram import (
+    Bot,
     BotCommand,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -109,6 +110,25 @@ _TERMINAL_PUBLISH_STATUSES = (
 )
 
 
+def _bot_commands():
+    return [
+        BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
+        BotCommand("app", "فتح الاختبارات الإلكترونية"),
+        BotCommand("stop", "إيقاف الاختبار الجاري"),
+        BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
+        BotCommand("id", "عرض معرّف المحادثة"),
+    ]
+
+
+async def _publish_bot_commands():
+    """Keep Telegram's command menu current (incl. /app) on deploy,
+    without waiting for the owner to re-run webhook setup."""
+    if not BOT_TOKEN:
+        return
+    async with Bot(BOT_TOKEN) as bot:
+        await bot.set_my_commands(_bot_commands())
+
+
 async def _startup_background():
     """DB init / cleanup / job recovery, off the serving path.
 
@@ -136,6 +156,10 @@ async def _startup_background():
                 attempt, delay,
             )
             await asyncio.sleep(delay)
+    try:
+        await _publish_bot_commands()
+    except Exception:
+        logger.exception("Publishing bot commands failed")
     try:
         await run_in_threadpool(cleanup_old_logs)
     except Exception:
@@ -495,7 +519,7 @@ class PooledConn:
 # Bump whenever init_db's DDL changes. When the stored version matches,
 # startup skips all ~126 DDL statements (each a round-trip to the
 # remote DB, in one transaction holding locks) and does one SELECT.
-_SCHEMA_VERSION = "2026-12-19.1"
+_SCHEMA_VERSION = "2026-12-19.2"
 
 
 def _schema_is_current() -> bool:
@@ -525,6 +549,98 @@ def _wait_for_db_init(timeout: float = 3.0):
         _db_init_lock.release()
 
 
+_ONLINE_EXAMS_DDL = (
+    """
+                    CREATE TABLE IF NOT EXISTS online_exams (
+                        id SERIAL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        bank_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        question_count INTEGER NOT NULL DEFAULT 0,
+                        duration_minutes INTEGER NOT NULL DEFAULT 0,
+                        shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
+                        shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
+                        explanation_mode TEXT NOT NULL DEFAULT 'after_submit',
+                        show_result BOOLEAN NOT NULL DEFAULT TRUE,
+                        pass_percent DOUBLE PRECISION NOT NULL DEFAULT 50,
+                        max_attempts INTEGER NOT NULL DEFAULT 0,
+                        opens_at TIMESTAMP WITH TIME ZONE,
+                        closes_at TIMESTAMP WITH TIME ZONE,
+                        status TEXT NOT NULL DEFAULT 'draft',
+                        created_by BIGINT,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    )
+                """,
+    """
+                    CREATE TABLE IF NOT EXISTS online_exam_attempts (
+                        id BIGSERIAL PRIMARY KEY,
+                        exam_id INTEGER NOT NULL REFERENCES online_exams(id) ON DELETE CASCADE,
+                        user_id BIGINT NOT NULL,
+                        user_name TEXT NOT NULL DEFAULT '',
+                        questions_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        score INTEGER,
+                        total_mcq INTEGER,
+                        percent DOUBLE PRECISION,
+                        passed BOOLEAN,
+                        started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        submitted_at TIMESTAMP WITH TIME ZONE,
+                        expires_at TIMESTAMP WITH TIME ZONE
+                    )
+                """,
+    "CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_submitted ON online_exam_attempts(exam_id, submitted_at DESC)",
+)
+_online_exams_schema_ready = False
+_online_exams_schema_lock = threading.Lock()
+
+
+def _ensure_online_exam_tables(cursor) -> None:
+    for statement in _ONLINE_EXAMS_DDL:
+        cursor.execute(statement)
+
+
+def _ensure_online_exams_schema(retryable_http: bool = True) -> None:
+    """Create the online-exam tables in their own small transaction.
+
+    The full init_db DDL is one large transaction; if it is still
+    running (or fails on a lock timeout) right after a deploy, the
+    exam endpoints used to 500 on the missing tables and took the
+    whole dashboard load down with them. Ensuring just these tables
+    first, separately committed, makes the feature self-healing.
+    """
+    global _online_exams_schema_ready
+    if _online_exams_schema_ready:
+        return
+    with _online_exams_schema_lock:
+        if _online_exams_schema_ready:
+            return
+        _ensure_online_exams_schema_locked(retryable_http)
+
+
+def _ensure_online_exams_schema_locked(retryable_http: bool = True) -> None:
+    global _online_exams_schema_ready
+    try:
+        with PooledConn() as conn:
+            with conn.cursor() as c:
+                _ensure_online_exam_tables(c)
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to ensure online exam tables")
+        if not retryable_http:
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail="الاختبارات الإلكترونية غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+        ) from exc
+    _online_exams_schema_ready = True
+
+
 def init_db(blocking: bool = True):
     global _db_initialized
     if _db_initialized:
@@ -538,8 +654,14 @@ def init_db(blocking: bool = True):
         if _db_initialized:
             return
         if _schema_is_current():
+            # Version is written in the same transaction as the DDL,
+            # so a current version guarantees the tables exist.
+            globals()["_online_exams_schema_ready"] = True
             _db_initialized = True
             return
+        # Exams tables first, in their own transaction, so a slow or
+        # failed full-DDL run can never leave the feature 500ing.
+        _ensure_online_exams_schema(retryable_http=False)
         with PooledConn() as conn:
             with conn.cursor() as c:
                 c.execute("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)")
@@ -973,50 +1095,7 @@ def init_db(blocking: bool = True):
                        ON collective_quiz_attempts(current_question_expires_at)
                        WHERE current_question_expires_at IS NOT NULL"""
                 )
-                # --- Online exams (student-facing Mini App exams) ---
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS online_exams (
-                        id SERIAL PRIMARY KEY,
-                        title TEXT NOT NULL,
-                        description TEXT NOT NULL DEFAULT '',
-                        bank_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
-                        question_count INTEGER NOT NULL DEFAULT 0,
-                        duration_minutes INTEGER NOT NULL DEFAULT 0,
-                        shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
-                        shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
-                        explanation_mode TEXT NOT NULL DEFAULT 'after_submit',
-                        show_result BOOLEAN NOT NULL DEFAULT TRUE,
-                        pass_percent DOUBLE PRECISION NOT NULL DEFAULT 50,
-                        max_attempts INTEGER NOT NULL DEFAULT 0,
-                        opens_at TIMESTAMP WITH TIME ZONE,
-                        closes_at TIMESTAMP WITH TIME ZONE,
-                        status TEXT NOT NULL DEFAULT 'draft',
-                        created_by BIGINT,
-                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
-                    )
-                """)
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS online_exam_attempts (
-                        id BIGSERIAL PRIMARY KEY,
-                        exam_id INTEGER NOT NULL REFERENCES online_exams(id) ON DELETE CASCADE,
-                        user_id BIGINT NOT NULL,
-                        user_name TEXT NOT NULL DEFAULT '',
-                        questions_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
-                        answers JSONB NOT NULL DEFAULT '{}'::jsonb,
-                        score INTEGER,
-                        total_mcq INTEGER,
-                        percent DOUBLE PRECISION,
-                        passed BOOLEAN,
-                        started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-                        submitted_at TIMESTAMP WITH TIME ZONE,
-                        expires_at TIMESTAMP WITH TIME ZONE
-                    )
-                """)
-                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_submitted ON online_exam_attempts(exam_id, submitted_at DESC)")
+                _ensure_online_exam_tables(c)
                 c.execute(
                     """INSERT INTO config (key, value) VALUES ('schema_version', %s)
                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
@@ -1374,8 +1453,8 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
                 "user_id": user_id,
                 "name": display_name,
                 "role": "student",
-                "role_label": "طالب",
-                "tag": "طالب",
+                "role_label": "زائر",
+                "tag": "زائر",
                 "can_create_bank": False,
                 "can_edit_others_banks": False,
                 "can_delete": False,
@@ -1934,6 +2013,12 @@ class OnlineExamSaveReq(BaseModel):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+
+class ExamStartReq(BaseModel):
+    # Student-chosen duration for this attempt; None = exam default,
+    # 0 = no timer.
+    duration_minutes: Optional[int] = None
 
 
 class OnlineExamStatusReq(BaseModel):
@@ -3672,15 +3757,15 @@ def build_bot_app(webapp_url: str = ""):
             return
         url = _online_exams_webapp_url(webapp_url)
         text = (
-            "أهلاً بك 👋\n\n"
-            "من هنا تقدر تدخل <b>الاختبارات الإلكترونية</b>، تختار الاختبار المتاح، "
-            "وتبدأ الحل مباشرة داخل التطبيق. بالتوفيق! 📝"
+            "مرحبًا بك.\n\n"
+            "يمكنك من هنا الدخول إلى <b>الاختبارات الإلكترونية</b> واختيار الاختبار المتاح، "
+            "وبدء الحل مباشرة داخل التطبيق. نتمنى لك التوفيق."
         )
         keyboard = None
         if url:
             keyboard = InlineKeyboardMarkup([[
                 InlineKeyboardButton(
-                    "فتح الاختبارات الإلكترونية 📝",
+                    "فتح الاختبارات الإلكترونية",
                     web_app=WebAppInfo(url=url),
                 )
             ]])
@@ -3861,7 +3946,7 @@ def build_bot_app(webapp_url: str = ""):
         catalog = {"enabled": bool(catalog.get("enabled")),
                    "quizzes": quiz_buttons}
         if not profile:
-            intro = "أهلاً بك في اختباراتنا الجماعية! 👋\n\n"
+            intro = "مرحبًا بك في الاختبارات الجماعية.\n\n"
             if catalog["quizzes"]:
                 intro += "اختر الاختبار الذي تريد البدء به. ستختار المحاضرة والوسوم من داخل الاختبار:"
             elif catalog_error:
@@ -3894,7 +3979,7 @@ def build_bot_app(webapp_url: str = ""):
         except Exception:
             logger.exception("rich /start reply failed; sending plain fallback")
             await update.effective_message.reply_text(
-                f"مرحباً {display_name}. أهلاً بك في لوحة إدارة الاختبارات."
+                f"مرحبًا {display_name}. مرحبًا بك في لوحة إدارة الاختبارات."
             )
 
     async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4568,13 +4653,7 @@ async def setup_webhook(
             secret_token=_telegram_webhook_secret(BOT_TOKEN),
             allowed_updates=Update.ALL_TYPES,
         )
-        await bot_app.bot.set_my_commands([
-            BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
-            BotCommand("app", "فتح الاختبارات الإلكترونية"),
-            BotCommand("stop", "إيقاف الاختبار الجاري"),
-            BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
-            BotCommand("id", "عرض معرّف المحادثة"),
-        ])
+        await bot_app.bot.set_my_commands(_bot_commands())
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
@@ -6821,16 +6900,8 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
             reason, reason_code = "هذا الاختبار مغلق حالياً.", "closed"
         else:
             reason, reason_code = "هذا الاختبار غير منشور بعد.", "not_published"
-    elif opens_at and now < opens_at:
-        can_start = False
-        reason, reason_code = "لم يبدأ هذا الاختبار بعد.", "not_open_yet"
-    elif closes_at and now >= closes_at:
-        can_start = False
-        reason, reason_code = "انتهت فترة هذا الاختبار.", "closed"
-    elif max_attempts > 0 and attempts_used >= max_attempts:
-        can_start = False
-        reason = "لقد استنفدت عدد المحاولات المسموح به في هذا الاختبار."
-        reason_code = "attempts_exhausted"
+    # Published exams are always available: no opening/closing
+    # schedule and no attempt limit (Hazem's model for practice).
 
     exam = {
         "id": row[0],
@@ -6843,9 +6914,9 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
         "explanation_mode": row[8] or "after_submit",
         "show_result": bool(row[9]),
         "pass_percent": float(row[10]) if row[10] is not None else 50.0,
-        "max_attempts": max_attempts,
-        "opens_at": _iso_dt(opens_at),
-        "closes_at": _iso_dt(closes_at),
+        "max_attempts": 0,
+        "opens_at": None,
+        "closes_at": None,
         "status": status,
         "created_at": _iso_dt(row[16]),
         "updated_at": _iso_dt(row[17]),
@@ -6910,7 +6981,7 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
 
     question_count = _bounded_int(req.question_count, "عدد الأسئلة", 1000)
     duration_minutes = _bounded_int(req.duration_minutes, "مدة الاختبار بالدقائق", 1440)
-    max_attempts = _bounded_int(req.max_attempts, "عدد المحاولات", 100)
+    max_attempts = 0  # attempts are always unlimited
 
     pass_percent = req.pass_percent
     if (
@@ -6932,18 +7003,8 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
     if status not in _EXAM_STATUSES:
         raise HTTPException(status_code=400, detail="حالة الاختبار غير صالحة.")
 
-    opens_at = _aware_dt(req.opens_at)
-    closes_at = _aware_dt(req.closes_at)
-    if req.opens_at is not None and opens_at is None:
-        raise HTTPException(status_code=400, detail="موعد فتح الاختبار غير صالح.")
-    if req.closes_at is not None and closes_at is None:
-        raise HTTPException(status_code=400, detail="موعد إغلاق الاختبار غير صالح.")
-    if opens_at and closes_at and opens_at >= closes_at:
-        raise HTTPException(
-            status_code=400,
-            detail="موعد إغلاق الاختبار يجب أن يكون بعد موعد فتحه.",
-        )
-
+    opens_at = None
+    closes_at = None
     return {
         "title": title,
         "description": description,
@@ -6955,7 +7016,7 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
         "explanation_mode": explanation_mode,
         "show_result": bool(req.show_result),
         "pass_percent": float(pass_percent),
-        "max_attempts": max_attempts,
+        "max_attempts": 0,
         "opens_at": opens_at,
         "closes_at": closes_at,
         "status": status,
@@ -6975,6 +7036,7 @@ def _fetch_exam_row(cursor, exam_id: int, user_id: int):
 @app.get("/exams")
 def list_online_exams(x_telegram_init_data: str = Header(default="")):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     manager = _can_manage_exams(user)
     now = _exam_now()
     with PooledConn(readonly=True) as conn:
@@ -7003,6 +7065,7 @@ def create_online_exam(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -7040,6 +7103,7 @@ def update_online_exam(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -7079,6 +7143,7 @@ def delete_online_exam(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -7102,6 +7167,7 @@ def set_online_exam_status(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     status = (req.status or "").strip().lower()
     if status not in _EXAM_STATUSES:
@@ -7350,8 +7416,10 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
 def start_online_exam_attempt(
     exam_id: int,
     x_telegram_init_data: str = Header(default=""),
+    req: Optional[ExamStartReq] = None,
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     manager = _can_manage_exams(user)
     now = _exam_now()
     with PooledConn() as conn:
@@ -7388,27 +7456,6 @@ def start_online_exam_attempt(
             # closed/unpublished meanwhile; new attempts need it open.
             if exam["status"] != "published":
                 raise HTTPException(status_code=403, detail="هذا الاختبار غير متاح حالياً.")
-            opens_at = _aware_dt(row[12])
-            closes_at = _aware_dt(row[13])
-            if opens_at and now < opens_at:
-                raise HTTPException(status_code=403, detail="لم يبدأ هذا الاختبار بعد.")
-            if closes_at and now >= closes_at:
-                raise HTTPException(status_code=403, detail="انتهت فترة هذا الاختبار.")
-
-            c.execute(
-                """SELECT COUNT(*) FROM online_exam_attempts
-                   WHERE exam_id = %s AND user_id = %s
-                     AND (submitted_at IS NOT NULL OR expires_at IS NULL
-                          OR expires_at > NOW())""",
-                (exam_id, user["user_id"]),
-            )
-            attempts_used = int(c.fetchone()[0] or 0)
-            if exam["max_attempts"] > 0 and attempts_used >= exam["max_attempts"]:
-                raise HTTPException(
-                    status_code=403,
-                    detail="لقد استنفدت عدد المحاولات المسموح به في هذا الاختبار.",
-                )
-
             bank_ids = [
                 int(value) for value in _json_list(row[3])
                 if isinstance(value, int) and not isinstance(value, bool)
@@ -7438,9 +7485,15 @@ def start_online_exam_attempt(
                     status_code=400,
                     detail="لا توجد أسئلة متاحة في هذا الاختبار حالياً.",
                 )
+            chosen_duration = exam["duration_minutes"]
+            if req is not None and req.duration_minutes is not None:
+                if isinstance(req.duration_minutes, bool) or not isinstance(req.duration_minutes, int) or req.duration_minutes < 0 or req.duration_minutes > 1440:
+                    raise HTTPException(status_code=400, detail="مدة المحاولة غير صالحة.")
+                chosen_duration = req.duration_minutes
+            exam = {**exam, "duration_minutes": chosen_duration}
             expires_at = (
-                now + timedelta(minutes=exam["duration_minutes"])
-                if exam["duration_minutes"] > 0 else None
+                now + timedelta(minutes=chosen_duration)
+                if chosen_duration > 0 else None
             )
             c.execute(
                 """INSERT INTO online_exam_attempts
@@ -7512,6 +7565,7 @@ def answer_exam_attempt(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     now = _exam_now()
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -7569,6 +7623,7 @@ def submit_exam_attempt(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     now = _exam_now()
     with PooledConn() as conn:
         with conn.cursor() as c:
@@ -7621,6 +7676,7 @@ def list_online_exam_attempts(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
@@ -7658,6 +7714,7 @@ def get_online_exam_attempt(
     x_telegram_init_data: str = Header(default=""),
 ):
     user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
     _require_exam_manager(user)
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
