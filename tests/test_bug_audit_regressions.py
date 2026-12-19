@@ -7,6 +7,7 @@ the fix pass.
 """
 
 import math
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -346,6 +347,14 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
         self.assertIn("rgba(48, 209, 88, .16)", css)  # correct = iOS green
         self.assertIn(".ico { width: 19px; height: 19px; fill: currentColor;", css)
         self.assertNotIn("stroke-width: 1.9", css)
+        # No coloured glow halos around buttons/cards/icons (owner feedback
+        # on device): every box-shadow is neutral black/white or the shared
+        # glass material; selection shows via thin blue border + soft fill.
+        for shadow in re.findall(r"box-shadow:\s*([^;]+);", css):
+            self.assertNotIn("132, 255", shadow)
+            self.assertNotIn("132,255", shadow)
+        self.assertIn(".cat-chip.selected", css)
+        self.assertIn("border-color: var(--accent)", css)
 
 
 if __name__ == "__main__":
