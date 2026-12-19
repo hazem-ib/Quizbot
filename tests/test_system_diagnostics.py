@@ -126,7 +126,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-3])
+        self.assertTrue(cursor.insert_params[-4])
 
     def test_admin_cannot_grant_diagnostics_permission_to_another_admin(self):
         cursor = _AdminCursor(existing_permission=None)
@@ -145,7 +145,7 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertFalse(cursor.insert_params[-3])
+        self.assertFalse(cursor.insert_params[-4])
 
     def test_admin_cannot_revoke_existing_diagnostics_permission(self):
         cursor = _AdminCursor(existing_permission=True)
@@ -164,10 +164,10 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-3])
+        self.assertTrue(cursor.insert_params[-4])
 
     def test_admin_manager_cannot_grant_themselves_publish_permission(self):
-        cursor = _AdminCursor(existing_permission=(False,) * 8)
+        cursor = _AdminCursor(existing_permission=(False,) * 9)
         connection = _AdminConnection(cursor)
         with (
             patch(
@@ -199,10 +199,11 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "valid-init-data",
             )
 
-        self.assertTrue(cursor.insert_params[-1])
+        self.assertTrue(cursor.insert_params[-2])
+        self.assertFalse(cursor.insert_params[-1])
 
     def test_admin_manager_cannot_grant_collective_quiz_permission(self):
-        cursor = _AdminCursor(existing_permission=(False,) * 8)
+        cursor = _AdminCursor(existing_permission=(False,) * 9)
         connection = _AdminConnection(cursor)
         with (
             patch(
@@ -214,10 +215,12 @@ class SystemDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             patch("api.index.write_audit_log"),
         ):
             upsert_admin(
-                AdminUpsertReq(user_id=200, can_manage_collective_quizzes=True),
+                AdminUpsertReq(user_id=200, can_manage_collective_quizzes=True,
+                               can_manage_online_exams=True),
                 "valid-init-data",
             )
 
+        self.assertFalse(cursor.insert_params[-2])
         self.assertFalse(cursor.insert_params[-1])
 
     async def test_telegram_diagnostics_report_bot_and_matching_webhook(self):
