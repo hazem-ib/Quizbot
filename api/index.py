@@ -7019,7 +7019,7 @@ def set_collective_quiz_status(
 # published exams and may sit them; management/results APIs return 403
 # with no exam data. Correct answers live only in the server-side
 # attempt snapshot and are stripped from every student-facing payload
-# unless the exam's explanation_mode explicitly reveals them.
+# The answer key always reveals instantly; only explanations follow the mode.
 # ---------------------------------------------------------------------------
 
 _EXAM_EXPLANATION_MODES = ("after_question", "after_submit", "never")
@@ -7814,10 +7814,11 @@ def _build_exam_snapshot(rows, shuffle_questions, shuffle_options, question_coun
     return snapshot
 
 
-def _public_exam_questions(snapshot, reveal=False) -> List[Dict[str, Any]]:
-    # reveal only when explanation_mode == "after_question": the client
-    # then shows correct/wrong instantly on tap instead of waiting for a
-    # server round-trip per answer. Other modes never receive answers.
+def _public_exam_questions(snapshot, explanation_mode="after_submit") -> List[Dict[str, Any]]:
+    # Hazem's rule: the correct answer and correct/wrong state show
+    # instantly in every explanation mode, so the answer key always
+    # reaches the client. Only the explanation text follows the mode:
+    # immediate here, deferred to review, or never sent.
     questions = []
     for question in snapshot:
         item = {
@@ -7826,11 +7827,11 @@ def _public_exam_questions(snapshot, reveal=False) -> List[Dict[str, Any]]:
             "text": question.get("text") or "",
             "options": list(question.get("options") or []),
             "category": question.get("category") or "",
+            "correct_index": question.get("correct_index"),
+            "written_answer": question.get("written_answer") or "",
+            "explanation": ((question.get("explanation") or "")
+                            if explanation_mode == "after_question" else ""),
         }
-        if reveal:
-            item["correct_index"] = question.get("correct_index")
-            item["explanation"] = question.get("explanation") or ""
-            item["written_answer"] = question.get("written_answer") or ""
         questions.append(item)
     return questions
 
@@ -7916,16 +7917,13 @@ def _score_exam_attempt(snapshot, answers, pass_percent):
     return score, total_mcq, percent, passed
 
 
-def _exam_review(snapshot, answers) -> List[Dict[str, Any]]:
+def _exam_review(snapshot, answers, include_explanation=True) -> List[Dict[str, Any]]:
     review = []
     for question in snapshot:
         answer = answers.get(str(question.get("id"))) or {}
         q_type = question.get("type") or "mcq"
         if q_type == "written":
-            explanation = question.get("written_answer") or question.get("explanation") or ""
-            if question.get("written_answer") and question.get("explanation") \
-                    and question["explanation"] not in question["written_answer"]:
-                explanation = f"{question['written_answer']}\n{question['explanation']}"
+            explanation = question.get("explanation") or "" if include_explanation else ""
             review.append({
                 "question_id": question.get("id"),
                 "type": "written",
@@ -7954,7 +7952,7 @@ def _exam_review(snapshot, answers) -> List[Dict[str, Any]]:
                     selected is not None
                     and selected == question.get("correct_index")
                 ),
-                "explanation": question.get("explanation") or "",
+                "explanation": (question.get("explanation") or "") if include_explanation else "",
             })
     return review
 
@@ -7973,8 +7971,10 @@ def _exam_result_response(attempt, snapshot, answers, include_review=True):
             "percent": attempt.get("percent"),
             "passed": attempt.get("passed"),
         })
-    if include_review and attempt.get("explanation_mode") != "never":
-        result["review"] = _exam_review(snapshot, answers)
+    if include_review:
+        result["review"] = _exam_review(
+            snapshot, answers,
+            include_explanation=attempt.get("explanation_mode") != "never")
     return result
 
 
@@ -7994,8 +7994,7 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "submitted_at": None,
         "resumed": bool(resumed),
         "questions": _public_exam_questions(
-            snapshot,
-            reveal=(exam.get("explanation_mode") == "after_question")),
+            snapshot, exam.get("explanation_mode") or "after_submit"),
         "answers": _exam_answers_list(snapshot, answers),
     }
 
@@ -8192,8 +8191,6 @@ def answer_exam_attempt(
                 (json.dumps(answers, ensure_ascii=False), attempt_id),
             )
         conn.commit()
-    if attempt.get("explanation_mode") != "after_question":
-        return {"saved": True}
     question = next(
         q for q in snapshot if q.get("id") == req.question_id
     )
@@ -8204,16 +8201,13 @@ def answer_exam_attempt(
     elif req.selected_index is None:
         return {"saved": True}
     if (question.get("type") or "mcq") == "written":
-        explanation = question.get("written_answer") or question.get("explanation") or ""
-        if question.get("written_answer") and question.get("explanation") \
-                and question["explanation"] not in question["written_answer"]:
-            explanation = f"{question['written_answer']}\n{question['explanation']}"
         return {
             "saved": True,
             "correct": (True if req.text == "__revealed_correct__"
                         else False if req.text == "__revealed_wrong__" else None),
             "correct_index": None,
-            "explanation": explanation,
+            "explanation": ((question.get("explanation") or "")
+                            if attempt.get("explanation_mode") == "after_question" else ""),
             "written_answer": question.get("written_answer") or "",
         }
     return {
@@ -8223,7 +8217,8 @@ def answer_exam_attempt(
             and req.selected_index == question.get("correct_index")
         ),
         "correct_index": question.get("correct_index"),
-        "explanation": question.get("explanation") or "",
+        "explanation": ((question.get("explanation") or "")
+                        if attempt.get("explanation_mode") == "after_question" else ""),
     }
 
 
