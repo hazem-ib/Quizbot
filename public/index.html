@@ -1544,6 +1544,16 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 }
 .nav-bar.lg-tabs .nav-liquid-lens{display:none}
 #examPaneSlider{overflow:visible}
+/* Admin dock: many tabs in a horizontally scrolling bar. Items keep
+   their natural width (never squeezed into the visible width, so
+   icons and full labels never overlap or clip), and the drop is the
+   same dark translucent pill with a bright rim as the project. */
+#navBar .nav-item{flex:0 0 auto;min-width:64px;max-width:96px}
+#navBar .nav-liquid-lens{
+  background:linear-gradient(180deg,rgba(170,190,225,.30),rgba(120,140,180,.18));
+  border:1px solid rgba(255,255,255,.35);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(255,255,255,.10),0 4px 14px rgba(0,0,0,.35);
+}
 .nav-bar.is-scrollable{touch-action:pan-x!important}
 .nav-item.active,.exam-pane-item.active{color:#3b9dff}
 .switch-row>label.glass-switch{
@@ -1560,17 +1570,18 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   --glass-tone:dark;
   --glass-blur:8;
   --glass-saturate:1.4;
-  --glass-shine:.35;
   --glass-shade:.18;
   background:rgba(36,42,60,.78);
-  border:1px solid rgba(255,255,255,.22);
-  box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08);
+  /* Same dark frosted card as the project picture: a soft even
+     border all round, no white highlight line on the top edge. */
+  border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 14px 36px rgba(0,0,0,.45);
 }
 .modal-content,.exam-card,.history-card,.saved-card,.bank-card,
 .question-card,.history-item,.grid-row-card,.title-divider-card{
   background:linear-gradient(160deg,rgba(52,60,82,.55),rgba(28,33,48,.72));
-  border:1px solid rgba(255,255,255,.18);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.32);
+  border:1px solid rgba(255,255,255,.10);
+  box-shadow:0 6px 18px rgba(0,0,0,.32);
   backdrop-filter:blur(14px) saturate(140%);
   -webkit-backdrop-filter:blur(14px) saturate(140%);
 }
@@ -2226,7 +2237,7 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
   </div>
 
   <div class="nav-dock-wrap" id="navDockWrap" style="display:none;">
-    <nav class="nav-bar" id="navBar" data-glass="tabs">
+    <nav class="nav-bar" id="navBar">
       <div class="nav-liquid-lens" id="navLiquidLens"></div>
       <div class="nav-item active" data-glass-item data-tab="banks" onclick="switchTab('banks', this)">
         <svg class="ico"><use href="#i-folder"/></svg><span>البنوك</span>
@@ -4288,10 +4299,16 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
     }
 
     function navLensController() {
+      // The admin dock has many tabs and scrolls horizontally. The
+      // vendored library's tabs assume a non-scrolling bar: its drop
+      // and magnified-label layer ignore scrollLeft, so on this bar
+      // they land in the wrong place and overlap the labels. The
+      // in-house lens is scroll-aware and painted as the same dark
+      // drop, so the admin slider uses it; the visitor slider (three
+      // tabs, no scrolling) keeps the library control itself.
       const bar = document.getElementById("navBar");
       const onSelect = item => { if (item.dataset.tab) switchTab(item.dataset.tab, item); };
-      return glassTabAdapter(bar, ".nav-item", onSelect) ||
-        createLiquidLens(bar, document.getElementById("navLiquidLens"), ".nav-item", onSelect);
+      return createLiquidLens(bar, document.getElementById("navLiquidLens"), ".nav-item", onSelect);
     }
     function examLensController() {
       const bar = document.getElementById("examPaneSlider");
