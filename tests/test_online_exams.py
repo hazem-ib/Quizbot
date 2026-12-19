@@ -691,6 +691,34 @@ console.log(JSON.stringify({ immediate, wrong, deferred, never }));
             self.assertEqual(out[mode]["sounds"], [])
         self.assertNotIn("}, 320);", html)
 
+    def test_saved_export_no_explanation_title_then_category_order(self):
+        from api.index import _saved_export_items
+        def row(qid, text, q_type="mcq", category=""):
+            return (qid, 1, text, "a", "b", None, None, None, 0,
+                    "secret explanation", q_type, category, "", "Bank")
+        bank_rows = [
+            row(1, "Lecture A", "title"),
+            row(2, "q2", category="Final 2026"),
+            row(3, "q3", category="Med66"),
+            row(4, "q4", category="Final 2026"),
+            row(5, "Lecture B", "title"),
+            row(6, "q6", category="Med65"),
+        ]
+        def snap(qid, category):
+            return {"id": qid, "bank_id": 1, "text": f"q{qid}",
+                    "options": ["a", "b"], "correct_index": 0,
+                    "explanation": "secret explanation",
+                    "category": category, "type": "mcq"}
+        # Saved in scrambled order; export must regroup title -> category.
+        items = _saved_export_items(
+            [snap(6, "Med65"), snap(4, "Final 2026"),
+             snap(3, "Med66"), snap(2, "Final 2026")], bank_rows)
+        self.assertEqual(
+            [(i["q_type"], i["question"]) for i in items],
+            [("title", "Lecture A"), ("mcq", "q2"), ("mcq", "q4"),
+             ("mcq", "q3"), ("title", "Lecture B"), ("mcq", "q6")])
+        self.assertTrue(all(i["explanation"] == "" for i in items))
+
     def test_saved_collapsible_batch_save_and_instant_submit(self):
         from pathlib import Path
         html = Path("public/index.html").read_text(encoding="utf-8")
