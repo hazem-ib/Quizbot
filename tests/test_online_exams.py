@@ -380,7 +380,7 @@ class ExamListVisibilityTests(Base):
     def test_student_list_published_only_no_manager_fields(self):
         state = FakeState(fetchall=[[exam_row()]])
         exams = self.run_as(STUDENT, state, list_online_exams, "init")
-        self.assertIn("WHERE e.status = 'published'", state.sql()[0])
+        self.assertIn("WHERE e.status IN ('published', 'closed')", state.sql()[0])
         self.assertEqual(len(exams), 1)
         exam = exams[0]
         self.assertTrue(exam["can_start"])
@@ -395,7 +395,7 @@ class ExamListVisibilityTests(Base):
     def test_admin_without_perm_gets_student_view(self):
         state = FakeState(fetchall=[[exam_row()]])
         exams = self.run_as(ADMIN_NO_PERM, state, list_online_exams, "init")
-        self.assertIn("WHERE e.status = 'published'", state.sql()[0])
+        self.assertIn("WHERE e.status IN ('published', 'closed')", state.sql()[0])
         self.assertNotIn("attempts_count", exams[0])
 
     def test_manager_list_sees_all_with_attempts_count(self):
@@ -973,7 +973,7 @@ class StartAttemptTests(Base):
         result = self.run_as(STUDENT, state, discard_exam_attempt, 99, "init")
         self.assertTrue(result["discarded"])
         query, params = state.queries[0]
-        self.assertIn("submitted_at IS NULL", query)
+        self.assertIn("WHERE id = %s AND user_id = %s", query)
         self.assertEqual(params[1], STUDENT["user_id"])
 
     def test_resume_active_attempt(self):

@@ -7023,7 +7023,7 @@ def set_collective_quiz_status(
 # ---------------------------------------------------------------------------
 
 _EXAM_EXPLANATION_MODES = ("after_question", "after_submit", "never")
-_EXAM_STATUSES = ("draft", "published", "closed")
+_EXAM_STATUSES = ("draft", "published", "closed", "hidden")
 _EXAM_COLUMNS = (
     "e.id, e.title, e.description, e.bank_ids, e.question_count, "
     "e.duration_minutes, e.shuffle_questions, e.shuffle_options, "
@@ -7133,7 +7133,7 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
     elif status != "published":
         can_start = False
         if status == "closed":
-            reason, reason_code = "هذا الاختبار مغلق حالياً.", "closed"
+            reason, reason_code = "هذا الاختبار موقوف حاليًا.", "closed"
         else:
             reason, reason_code = "هذا الاختبار غير منشور بعد.", "not_published"
     # Published exams are always available: no opening/closing
@@ -7333,7 +7333,7 @@ def list_online_exams(x_telegram_init_data: str = Header(default="")):
                     "0, ", 1)
                 c.execute(
                     f"SELECT {_EXAM_COLUMNS}, {student_counts} "
-                    "FROM online_exams e WHERE e.status = 'published' "
+                    "FROM online_exams e WHERE e.status IN ('published', 'closed') "
                     "ORDER BY e.id DESC",
                     (user["user_id"], user["user_id"]),
                 )
@@ -8377,14 +8377,14 @@ def discard_exam_attempt(
     attempt_id: int,
     x_telegram_init_data: str = Header(default=""),
 ):
-    """Cancel the user's own unsubmitted attempt (start fresh)."""
+    """Delete one of the user's own attempts (pending or history)."""
     user = verify_user(x_telegram_init_data)
     _ensure_online_exams_schema()
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
                 """DELETE FROM online_exam_attempts
-                   WHERE id = %s AND user_id = %s AND submitted_at IS NULL
+                   WHERE id = %s AND user_id = %s
                    RETURNING id""",
                 (attempt_id, user["user_id"]),
             )
@@ -8450,6 +8450,94 @@ def save_question(
         conn.commit()
     return {"saved": True, "id": saved_id, "question_id": req.question_id}
 
+
+class SavedQuizReq(BaseModel):
+    question_seconds: int = 0
+
+
+@app.post("/api/saved-questions/attempt")
+@app.post("/saved-questions/attempt")
+def start_saved_questions_quiz(
+    req: Optional[SavedQuizReq] = None,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Start a practice attempt made of the user's saved questions.
+
+    Reuses the normal attempt machinery (runner, feedback, result,
+    history) via a per-user hidden exam row, so saved-question
+    practice behaves exactly like any other electronic exam.
+    """
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    question_seconds = max(0, min(3600, int(req.question_seconds or 0))) if req else 0
+    now = _exam_now()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT snapshot FROM saved_questions WHERE user_id = %s "
+                "ORDER BY id DESC LIMIT 2000",
+                (user["user_id"],),
+            )
+            snapshot = []
+            for row in c.fetchall():
+                snap = _json_dict(row[0])
+                if snap.get("text"):
+                    snapshot.append(snap)
+            if not snapshot:
+                raise HTTPException(
+                    status_code=400,
+                    detail="لا توجد أسئلة محفوظة لبدء اختبار عليها.",
+                )
+            c.execute(
+                """SELECT id FROM online_exams
+                   WHERE created_by = %s AND status = 'hidden'
+                     AND title = 'الأسئلة المحفوظة'
+                   ORDER BY id DESC LIMIT 1""",
+                (user["user_id"],),
+            )
+            found = c.fetchone()
+            if found:
+                exam_id = found[0]
+            else:
+                c.execute(
+                    """INSERT INTO online_exams
+                       (title, description, bank_ids, question_count,
+                        duration_minutes, shuffle_questions, shuffle_options,
+                        explanation_mode, show_result, pass_percent,
+                        max_attempts, status, allow_section_selection,
+                        excluded_categories, question_seconds, created_by)
+                       VALUES ('الأسئلة المحفوظة', '', '[]'::jsonb, 0, 0,
+                               FALSE, FALSE, 'after_question', TRUE, 60,
+                               0, 'hidden', FALSE, '[]'::jsonb, 0, %s)
+                       RETURNING id""",
+                    (user["user_id"],),
+                )
+                exam_id = c.fetchone()[0]
+            c.execute(
+                """INSERT INTO online_exam_attempts
+                   (exam_id, user_id, user_name, questions_snapshot, answers,
+                    started_at, expires_at, question_seconds, section_title,
+                    excluded_categories)
+                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, NULL, %s,
+                           'الأسئلة المحفوظة', '[]'::jsonb)
+                   RETURNING id, started_at, expires_at""",
+                (
+                    exam_id, user["user_id"], user.get("name") or "مستخدم",
+                    json.dumps(snapshot, ensure_ascii=False), now,
+                    question_seconds,
+                ),
+            )
+            inserted = c.fetchone()
+        conn.commit()
+    exam = {
+        "id": exam_id, "title": "الأسئلة المحفوظة", "duration_minutes": 0,
+        "question_seconds": question_seconds,
+        "explanation_mode": "after_question", "show_result": True,
+    }
+    attempt = _attempt_payload(
+        inserted[0], exam, inserted[1], inserted[2], snapshot, {},
+    )
+    return {"attempt": attempt}
 
 @app.get("/api/saved-questions")
 @app.get("/saved-questions")

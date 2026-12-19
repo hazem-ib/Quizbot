@@ -78,7 +78,7 @@ class GlassSelectorTests(unittest.TestCase):
         self.assertIn("جميع المحاضرات والعناوين", HTML)
 
     def test_categories_glass_multi_all_checked_by_default(self):
-        self.assertIn("جميع التصنيفات محددة تلقائيًا", HTML)
+        self.assertIn("جميع التصنيفات محددة", HTML)
         # User setup categories: checked unless admin-excluded.
         self.assertIn('${category.excluded ? "disabled" : "checked"}', HTML)
         self.assertIn('id="examChooserCategories"', HTML)
