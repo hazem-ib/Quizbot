@@ -152,7 +152,7 @@ def exam_row(**over):
     row = [
         7, "امتحان تجريبي", "وصف", [4], 0, 30, False, False,
         "after_submit", True, 50.0, 0, None, None, "published",
-        OWNER_ID, BASE_DT, BASE_DT, True, [], 3, 0, None, 3,
+        OWNER_ID, BASE_DT, BASE_DT, True, [], 0, 3, 0, None, 3,
     ]
     keys = [
         "id", "title", "description", "bank_ids", "question_count",
@@ -160,7 +160,7 @@ def exam_row(**over):
         "explanation_mode", "show_result", "pass_percent", "max_attempts",
         "opens_at", "closes_at", "status", "created_by", "created_at",
         "updated_at", "allow_section_selection", "excluded_categories",
-        "attempts_count",
+        "question_seconds", "attempts_count",
         "attempts_used", "active_attempt_id",
         "available_question_count",
     ]
@@ -646,12 +646,44 @@ class StartAttemptTests(Base):
         self.assertEqual(result["attempt"]["duration_minutes"], 0)
         insert = [p for q, p in state.queries
                   if "INSERT INTO online_exam_attempts" in q][0]
-        self.assertIsNone(insert[-1])  # expires_at
+        self.assertIsNone(insert[-2])  # expires_at
         state = self.start_state()
         result = self.run_as(
             STUDENT, state, start_online_exam_attempt, 7, "init",
             req=index.ExamStartReq(duration_minutes=45))
         self.assertEqual(result["attempt"]["duration_minutes"], 45)
+
+    def test_question_seconds_admin_default_and_user_override(self):
+        # Admin default flows to the attempt.
+        state = self.start_state(row=exam_row(question_seconds=60))
+        result = self.run_as(STUDENT, state, start_online_exam_attempt, 7, "init")
+        self.assertEqual(result["attempt"]["question_seconds"], 60)
+        insert = [p for q, p in state.queries
+                  if "INSERT INTO online_exam_attempts" in q][0]
+        self.assertEqual(insert[-1], 60)  # stored for resume
+        # User can change it, including disabling (0).
+        for chosen in (30, 0):
+            state = self.start_state(row=exam_row(question_seconds=60))
+            result = self.run_as(
+                STUDENT, state, start_online_exam_attempt, 7, "init",
+                req=index.ExamStartReq(question_seconds=chosen))
+            self.assertEqual(result["attempt"]["question_seconds"], chosen)
+        # Invalid values rejected.
+        for bad in (-1, 3601):
+            state = self.start_state(row=exam_row(question_seconds=60))
+            self.assert_http(400, lambda: self.run_as(
+                STUDENT, state, start_online_exam_attempt, 7, "init",
+                req=index.ExamStartReq(question_seconds=bad)))
+        # Save payload validation bounds.
+        cursor = FakeCursor(FakeState(fetchall=[[(4,)]]))
+        data = index._validate_exam_payload(
+            index.OnlineExamSaveReq(title="t", bank_ids=[4],
+                                    question_seconds=45), cursor)
+        self.assertEqual(data["question_seconds"], 45)
+        self.assert_http(400, lambda: index._validate_exam_payload(
+            index.OnlineExamSaveReq(title="t", bank_ids=[4],
+                                    question_seconds=9999),
+            FakeCursor(FakeState(fetchall=[[(4,)]]))))
 
     def test_resume_active_attempt(self):
         active = (99, BASE_DT, BASE_DT + timedelta(minutes=30),
