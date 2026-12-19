@@ -2892,7 +2892,7 @@ class WebhookEndpointTests(StateIsolation, unittest.IsolatedAsyncioTestCase):
             index._telegram_webhook_secret("bot-token"))
         commands = bot_app.bot.set_my_commands.await_args.args[0]
         self.assertEqual([c.command for c in commands],
-                         ["start", "stop", "skip", "id"])
+                         ["start", "app", "stop", "skip", "id"])
         bot_app.bot.set_chat_menu_button.assert_awaited_once()
 
 
@@ -2917,6 +2917,7 @@ class BotRegistrationTests(StateIsolation, unittest.TestCase):
             "stop_collective_quiz_cmd": frozenset({"stop"}),
             "skip_collective_quiz_question_cmd": frozenset({"skip"}),
             "id_cmd": frozenset({"id"}),
+            "app_cmd": frozenset({"app"}),
         })
         for name in ("written_answer_callback", "job_callback",
                      "collective_quiz_start_callback",

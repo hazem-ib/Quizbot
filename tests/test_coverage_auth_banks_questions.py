@@ -593,7 +593,7 @@ class VerifyActorTests(Base):
         self.assertEqual(len(state.queries), queries_after_first)
 
     def test_get_me_delegates_to_verify_actor(self):
-        with patch("api.index.verify_actor", return_value=OWNER) as verify:
+        with patch("api.index.verify_user", return_value=OWNER) as verify:
             self.assertIs(get_me("signed"), OWNER)
             verify.assert_called_once_with("signed")
 
@@ -1994,6 +1994,20 @@ EXPECTED_ROUTES = {
     '/upload_csv': ['POST'],
     '/upload_pdf': ['POST'],
     '/webhook': ['POST'],
+    '/api/exams': ['GET', 'POST'],
+    '/api/exams/{exam_id}': ['DELETE', 'PUT'],
+    '/api/exams/{exam_id}/attempts': ['GET', 'POST'],
+    '/api/exams/{exam_id}/status': ['PATCH'],
+    '/api/exam_attempts/{attempt_id}': ['GET'],
+    '/api/exam_attempts/{attempt_id}/answer': ['POST'],
+    '/api/exam_attempts/{attempt_id}/submit': ['POST'],
+    '/exams': ['GET', 'POST'],
+    '/exams/{exam_id}': ['DELETE', 'PUT'],
+    '/exams/{exam_id}/attempts': ['GET', 'POST'],
+    '/exams/{exam_id}/status': ['PATCH'],
+    '/exam_attempts/{attempt_id}': ['GET'],
+    '/exam_attempts/{attempt_id}/answer': ['POST'],
+    '/exam_attempts/{attempt_id}/submit': ['POST'],
     '/{full_path}': ['GET', 'POST'],
 }
 
@@ -2194,7 +2208,9 @@ class HttpShapeTests(Base):
 
     def test_auth_failure_403_shape_both_aliases(self):
         with patch("api.index.verify_actor",
-                   side_effect=HTTPException(403, "عذراً، أنت لست مشرفاً في البوت.")):
+                   side_effect=HTTPException(403, "عذراً، أنت لست مشرفاً في البوت.")), \
+                patch("api.index.verify_user",
+                      side_effect=HTTPException(403, "عذراً، أنت لست مشرفاً في البوت.")):
             for path in ("/api/me", "/me", "/api/banks", "/banks"):
                 with self.subTest(path):
                     resp = self.client.get(
@@ -2204,7 +2220,7 @@ class HttpShapeTests(Base):
                                      {"detail": "عذراً، أنت لست مشرفاً في البوت."})
 
     def test_me_success_shape_both_aliases(self):
-        with patch("api.index.verify_actor", return_value=OWNER):
+        with patch("api.index.verify_user", return_value=OWNER):
             for path in ("/api/me", "/me"):
                 with self.subTest(path):
                     resp = self.client.get(path)
