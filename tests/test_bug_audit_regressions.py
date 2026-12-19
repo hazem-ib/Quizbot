@@ -252,7 +252,8 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn('aria-label="جارٍ التحميل"', self.html)
         self.assertIn(".skeleton-card::after { animation: none; }", self.html)
         # Main loaders use skeletons instead of loading text.
-        self.assertNotIn("جارٍ تحميل أسئلة البنك...", self.html)
+        # Only as an i18n dictionary key, never as a loader label.
+        self.assertLessEqual(self.html.count("جارٍ تحميل أسئلة البنك..."), 1)
         self.assertGreaterEqual(self.html.count("showSkeletonIfEmpty(list"), 5)
 
     def test_apple_font_stack_and_bold_typography(self):

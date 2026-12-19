@@ -1351,7 +1351,7 @@ class BotCommandsTests(Base):
         self.assertEqual([c.command for c in commands],
                          ["start", "app", "stop", "skip", "id"])
         app_cmd = commands[1]
-        self.assertEqual(app_cmd.description, "فتح الاختبارات الإلكترونية")
+        self.assertEqual(app_cmd.description, "Open the online exams")
 
 
 class EnsureExamsSchemaTests(Base):

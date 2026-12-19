@@ -1260,8 +1260,8 @@ class DocumentStructureTests(unittest.TestCase):
         self.assertTrue(any("letter-spacing: normal" in b for b in heading))
 
     def test_rtl_details(self):
-        # Only the pre-auth runtime-error box is LTR (monospace diagnostics).
-        self.assertEqual(HTML.count('dir="ltr"'), 0)
+        # English is LTR by default; Arabic RTL rules are preserved.
+        self.assertIn('lang === "ar" ? "rtl" : "ltr"', HTML)
         self.assertIn("direction:ltr", HTML)
         for selector in (".glass-select-trigger", ".glass-chooser-option"):
             with self.subTest(selector=selector):

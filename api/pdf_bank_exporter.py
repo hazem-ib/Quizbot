@@ -393,7 +393,9 @@ def build_bank_pdf_bytes(
         str(q.get("q_type") or "mcq").strip().lower() == "title" for q in questions
     )
     show_index = _safe_bool(cfg.get("show_index"), True) and has_any_titles
-    index_title = _sanitize_glyphs(str(cfg.get("index_title") or "Table of Contents / فهرس المحاضرات")).strip()
+    pdf_lang = "ar" if str(cfg.get("lang") or "en").strip().lower() == "ar" else "en"
+    index_title = _sanitize_glyphs(str(cfg.get("index_title") or (
+        "فهرس المحاضرات" if pdf_lang == "ar" else "Table of Contents"))).strip()
 
     # Custom headings placed before specific question numbers
     custom_headings = cfg.get("custom_headings")
@@ -1101,7 +1103,7 @@ def build_bank_pdf_bytes(
             w_ans_raw = _sanitize_glyphs(str(item.get("written_answer") or "")).strip()
             if solved and w_ans_raw:
                 ans_is_ar = _is_arabic_dominant(w_ans_raw) or q_is_ar
-                prefix_lbl = "الإجابة: " if ans_is_ar else "Answer: "
+                prefix_lbl = "الإجابة: " if pdf_lang == "ar" else "Answer: "
                 ans_lines = [
                     _shape_single_line(ln)
                     for ln in _wrap_text(
@@ -1273,7 +1275,7 @@ def build_bank_pdf_bytes(
         idx_page, iy = _create_blank_page(final_doc, show_running=False)
         idx_page, iy = _draw_cover_block(idx_page, iy)
 
-        idx_is_ar = _is_arabic_dominant(index_title) or bank_is_ar
+        idx_is_ar = pdf_lang == "ar"
 
         # Table geometry (4 clean columns: # | Lecture Title | Questions | Page)
         tbl_x0 = margin_x
