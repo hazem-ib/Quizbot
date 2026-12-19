@@ -2468,7 +2468,8 @@ ALLOWED_KEYFRAMES = {
     "loaderSpin", "authProgress", "sheetUp", "progressPulse",
     "skeletonShimmer", "progressFadeIn", "progressCardIn",
     # Hazem explicitly requested the background sway + light particles.
-    "site-bg-sway", "site-bg-particles",
+    # The -perf variant is the same fall, transform-only for the A32.
+    "site-bg-sway", "site-bg-particles", "site-bg-particles-perf",
 }
 
 

@@ -1638,8 +1638,10 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
 /* ===== Site background: spotlight artwork Hazem chose =====
    The picture sits fixed behind everything; only the hanging
    figure sways gently, with light particles drifting down
-   inside the cone. Transform/background-position only; particles
-   and sway stop in perf-mode and for reduced motion. */
+   inside the cone. In perf-mode (Galaxy A32) the same sway and
+   falling particles keep running, but compositor-only: fewer
+   particle layers moved by transform instead of repainting
+   background-position every frame. Reduced motion still stops both. */
 body{background:transparent}
 #authScreen{background:transparent}
 body::before{
@@ -1681,11 +1683,33 @@ body::after{
   to{background-position:44% 170px,52% 140px,48% 110px,56% 70px}
 }
 html.perf-mode body{background:transparent}
-html.perf-mode::after{animation:none;will-change:auto}
-html.perf-mode body::after{display:none;animation:none}
+/* A32: identical sway (same keyframes, timing, angle), promoted to
+   its own compositor layer so it never repaints the page. */
+html.perf-mode::after{
+  animation:site-bg-sway 11s ease-in-out infinite alternate;
+  will-change:transform;contain:strict;backface-visibility:hidden;
+}
+/* A32: same falling light, same 9s fall, but two particle layers
+   on one tile height moved by transform only — the layer is
+   extended one tile above/below so the loop is seamless and no
+   background-position repaint happens per frame. */
+html.perf-mode body::after{
+  display:block;inset:-210px 0;
+  background-image:
+    radial-gradient(circle,rgba(255,255,255,.85) 0 1px,transparent 1.8px),
+    radial-gradient(circle,rgba(255,255,255,.6) 0 1.2px,transparent 2px);
+  background-size:110px 210px,150px 210px;
+  background-position:44% -40px,52% -120px;
+  animation:site-bg-particles-perf 9s linear infinite;
+  will-change:transform;contain:strict;backface-visibility:hidden;
+}
+@keyframes site-bg-particles-perf{
+  from{transform:translate3d(0,0,0)}
+  to{transform:translate3d(0,210px,0)}
+}
 @media (prefers-reduced-motion:reduce){
-  html::after{animation:none}
-  body::after{display:none;animation:none}
+  html::after,html.perf-mode::after{animation:none}
+  body::after,html.perf-mode body::after{display:none;animation:none}
 }
 
 /* ===== A32 smoothness pass: identical look and animation =====
