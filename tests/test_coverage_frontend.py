@@ -745,7 +745,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
     run(ctx, SNIP.api + ";globalThis.__x={api,_apiCacheTtl,invalidateApiCache,_apiCache}");
     const x = ctx.__x;
     const ttls = {};
-    ["/api/banks/3/questions", "/api/banks", "/api/communities", "/api/templates",
+    ["/api/banks/3/questions", "/api/banks", "/api/communities",
      "/api/admins", "/api/collective_quiz_settings", "/api/collective_quizzes",
      "/api/publish_jobs", "/api/logs", "/api/me", "/api/banks/3", "/api/logs/9/undo",
      "/api/banks?x=1"].forEach(u => { ttls[u] = x._apiCacheTtl(u); });
@@ -757,7 +757,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
     // dedupe concurrent identical GETs
     const resolvers = [];
     impl = url => new Promise(res => { resolvers.push(() => res({ url })); });
-    const p1 = x.api("/api/templates"), p2 = x.api("/api/templates"), p3 = x.api("/api/admins");
+    const p1 = x.api("/api/communities"), p2 = x.api("/api/communities"), p3 = x.api("/api/admins");
     const callsDuringDedupe = fetchCalls.length;
     resolvers.forEach(r => r());
     await Promise.allSettled([p1, p2, p3]);
@@ -976,8 +976,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
       skeletonCardsHtml: () => "<div></div>", escHtml: v => String(v),
       updateNavLens: () => {},
       loadAdmins: loader("admins"), loadLogs: loader("logs"),
-      loadPublishJobs: loader("publish"), loadTemplates: loader("templates"),
-      renderBroadcastPreview: loader("bcPreview"),
+      loadPublishJobs: loader("publish"),
       loadSystemDiagnostics: loader("diagnostics"),
       loadCollectiveQuizzes: loader("cq"), loadCollectiveQuizSettings: loader("cqSettings"),
       syncCollectiveQuizBankData: loader("cqBank"), loadExams: async () => loaded.push("exams"),
@@ -1265,7 +1264,7 @@ class DocumentStructureTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertTrue(any("text-align: right" in b
                                     for b in css_rule_bodies(selector)))
-        self.assertIn('toLocaleString("ar-EG")', JS)
+        self.assertIn('__quizbotLang === "ar" ? "ar-EG" : "en-GB"', JS)
 
     def test_inline_handlers_reference_defined_functions(self):
         defined = set(re.findall(r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", JS))
@@ -2215,7 +2214,7 @@ class ApiCacheBehaviourTests(NodeBehaviourCase):
         ttls = self.R["api_cache"]["ttls"]
         expected = {
             "/api/banks/3/questions": 30000, "/api/banks": 30000,
-            "/api/communities": 30000, "/api/templates": 30000,
+            "/api/communities": 30000,
             "/api/admins": 30000, "/api/collective_quiz_settings": 30000,
             "/api/collective_quizzes": 15000, "/api/publish_jobs": 15000,
             "/api/logs": 15000, "/api/me": 0, "/api/banks/3": 0,
@@ -2233,8 +2232,8 @@ class ApiCacheBehaviourTests(NodeBehaviourCase):
         self.assertTrue(r["freshDiffers"])
 
     def test_concurrent_identical_gets_deduped(self):
-        # banks + fresh + templates + admins = 4 fetches; the duplicate
-        # templates GET joins the in-flight promise.
+        # banks + fresh + communities + admins = 4 fetches; the duplicate
+        # communities GET joins the in-flight promise.
         self.assertEqual(self.R["api_cache"]["callsDuringDedupe"], 4)
 
     def test_successful_mutation_invalidates_all(self):

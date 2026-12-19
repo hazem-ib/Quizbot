@@ -350,7 +350,6 @@ class ManagementAccessHttpTests(Base):
             ("get", "/api/admins", {}),
             ("get", "/api/collective_quizzes", {}),
             ("get", "/api/communities", {}),
-            ("get", "/api/templates", {}),
             ("get", "/api/logs", {}),
             ("get", "/api/publish_jobs", {}),
             ("get", "/api/system/diagnostics", {}),
