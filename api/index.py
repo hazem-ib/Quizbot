@@ -7973,7 +7973,7 @@ def _exam_result_response(attempt, snapshot, answers, include_review=True):
             "percent": attempt.get("percent"),
             "passed": attempt.get("passed"),
         })
-    if include_review:
+    if include_review and attempt.get("explanation_mode") != "never":
         result["review"] = _exam_review(snapshot, answers)
     return result
 
@@ -7987,14 +7987,15 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "duration_minutes": exam["duration_minutes"],
         "question_seconds": int(exam.get("question_seconds") or 0),
         "current_index": int(exam.get("current_index") or 0),
-        "explanation_mode": "after_question",
+        "explanation_mode": exam.get("explanation_mode") or "after_submit",
         "show_result": exam["show_result"],
         "started_at": _iso_dt(started_at),
         "expires_at": _iso_dt(expires_at),
         "submitted_at": None,
         "resumed": bool(resumed),
         "questions": _public_exam_questions(
-            snapshot, reveal=True),
+            snapshot,
+            reveal=(exam.get("explanation_mode") == "after_question")),
         "answers": _exam_answers_list(snapshot, answers),
     }
 
@@ -8191,6 +8192,8 @@ def answer_exam_attempt(
                 (json.dumps(answers, ensure_ascii=False), attempt_id),
             )
         conn.commit()
+    if attempt.get("explanation_mode") != "after_question":
+        return {"saved": True}
     question = next(
         q for q in snapshot if q.get("id") == req.question_id
     )

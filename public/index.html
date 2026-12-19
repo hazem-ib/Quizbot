@@ -4899,7 +4899,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           <div class="exam-question-text">${escHtml(examQuestionText(question))}</div>
           ${written ? `
             ${!locked
-              ? `<button class="btn btn-primary-glass" onclick="revealWrittenAnswer()">عرض الإجابة</button>` : ""}
+              ? (state.explanationMode === "after_question"
+                ? `<button class="btn btn-primary-glass" onclick="revealWrittenAnswer()">عرض الإجابة</button>`
+                : `<button class="btn btn-outline" onclick="markWrittenAnswered()">تحديد هذا السؤال كمُجاب</button>`) : ""}
           ` : options.map((option, optionIndex) => {
             let cls = "";
             if (feedback && feedback.correct_index != null && optionIndex === Number(feedback.correct_index)) cls = "is-correct";
@@ -5087,6 +5089,16 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
       if (current.locked && current.feedback) return;
+      if (state.explanationMode !== "after_question") {
+        // «بعد التسليم» / «لا يظهر الشرح»: تحديد فقط، بلا صح/غلط
+        // ولا شرح ولا احتفال أو صوت يكشف النتيجة قبل وقتها.
+        state.answers.set(String(question.id), {
+          ...current, selected_index: optionIndex, locked: false, feedback: null,
+        });
+        renderExamQuestion();
+        saveExamAnswerInBackground(question, { selected_index: optionIndex });
+        return;
+      }
       if (question.correct_index != null) {
         // أولًا يتحدد الاختيار بلون واضح، ثم تظهر صح/غلط والشرح
         // في نفس السؤال من دون انتظار الخادم؛ الحفظ في الخلفية.
@@ -5132,6 +5144,17 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (examAttemptState === state) renderExamQuestion();
     }
 
+    function markWrittenAnswered() {
+      const state = examAttemptState;
+      if (!state) return;
+      const question = state.questions[state.index];
+      const answer = examAnswerFor(question);
+      state.answers.set(String(question.id), {
+        ...answer, text: "__answered__", locked: true, feedback: null,
+      });
+      renderExamQuestion();
+      saveExamAnswerInBackground(question, { text: "__answered__" });
+    }
     async function revealWrittenAnswer() {
       const state = examAttemptState;
       if (!state) return;
@@ -5304,17 +5327,20 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               answer.selected_index === Number(question.correct_index)) score++;
         }
       }
+      const knownLocally = state.questions.every(q =>
+        isWrittenExamQuestion(q) || q.correct_index != null);
       const percent = totalMcq ? Math.round(score * 1000 / totalMcq) / 10 : null;
       const passPercent = Number(state.exam.pass_percent);
       stopExamTimer();
-      renderExamResult({ score, total_mcq: totalMcq, percent,
+      renderExamResult(knownLocally ? { score, total_mcq: totalMcq, percent,
         passed: percent != null && Number.isFinite(passPercent)
-          ? percent >= passPercent : null }, state);
+          ? percent >= passPercent : null } : {}, state);
       examAttemptState = null;
       let tries = 0;
       const sendSubmit = () => api(`/api/exam_attempts/${state.attemptId}/submit`, {
         method: "POST", body: JSON.stringify({ answers }),
-      }).then(() => {
+      }).then(data => {
+        if (!knownLocally && data) renderExamResult(data, state);
         loadExams({ fresh: true, silent: true }).catch(() => {});
         loadExamHistory();
       }).catch(e => {
@@ -5330,7 +5356,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const review = result.review || data.review || [];
       const byId = new Map(state.questions.map(q => [String(q.id), q]));
       // لو الشرح بعد كل سؤال ومفيش review من الخادم، اعرض الشروح المحفوظة محلياً.
-      const items = review.length ? review : state.questions.map(question => {
+      const items = state.explanationMode === "never" ? []
+        : review.length ? review : state.questions.map(question => {
         const answer = state.answers.get(String(question.id)) || {};
         return {
           question_id: question.id,
