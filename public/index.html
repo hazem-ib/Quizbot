@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>منظومة إدارة الاختبارات والنشر</title>
+  <title>Quiz and Exam Management</title>
 <link rel="preconnect" href="https://telegram.org" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>
@@ -61,7 +61,7 @@
       }
       function showRuntimeProblem(message, line) {
         try {
-          var text = String(message || "خطأ غير متوقع في الواجهة");
+          var text = String(message || "Unexpected interface error");
           if (!window.__quizbotAuthDone) {
             var box = document.getElementById("authScreen");
             if (box) {
@@ -92,7 +92,7 @@
             var closeBtn = document.createElement("button");
             closeBtn.type = "button";
             closeBtn.className = "runtime-error-close";
-            closeBtn.textContent = "إغلاق";
+            closeBtn.textContent = "Close";
             closeBtn.addEventListener("click", function () { banner.remove(); });
             banner.appendChild(label);
             banner.appendChild(closeBtn);
@@ -100,7 +100,7 @@
           }
           var labelEl = document.getElementById("runtimeErrorBannerText");
           if (labelEl) {
-            labelEl.textContent = "حدث خطأ غير متوقع، لكن يمكنك متابعة العمل: " + text;
+            labelEl.textContent = "An unexpected error occurred, but you can continue: " + text;
           }
         } catch (_) { /* معالج الأخطاء نفسه يجب ألا يرمي أبداً */ }
       }
@@ -110,7 +110,7 @@
       window.addEventListener("unhandledrejection", function (event) {
         var reason = event && event.reason;
         var message = reason && reason.message ? reason.message : String(reason || "");
-        showRuntimeProblem(message || "تعذر إكمال عملية غير متزامنة");
+        showRuntimeProblem(message || "An asynchronous operation could not be completed");
       });
     })();
   </script>
@@ -133,8 +133,8 @@
   --glass-lens-highlight: inset 0 1px 0 rgba(255,255,255,.12);
   --success: #30d158;
   --danger: #ff453a;
-  --radius-card: 28px;
-  --radius-btn: 999px;
+  --radius-card: 24px;
+  --radius-btn: 16px;
   /* Apple system typography: real SF Pro / SF Arabic on Apple devices,
      clean fallbacks elsewhere. No bundled proprietary font files. */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Arabic", "Geeza Pro", "Helvetica Neue", "Segoe UI", Roboto, Arial, Tahoma, sans-serif;
@@ -252,7 +252,7 @@ input[type="checkbox"]:checked::before {
 #authScreen.auth-failed .auth-skeleton, #authScreen.auth-success .auth-skeleton { display: none; }
 .auth-steps { display: grid; gap: 8px; margin: 14px 0 4px; }
 .auth-step {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   background: var(--surface-2); border-radius: 16px; padding: 11px 12px;
   color: var(--hint); font-size: .86rem; font-weight: 700;
 }
@@ -308,7 +308,7 @@ input[type="checkbox"]:checked::before {
 .profile-eyebrow { display: block; color: var(--hint); font-size: .72rem; font-weight: 600; line-height: 1.35; margin-bottom: 2px; overflow-wrap: anywhere; }
 .user-primary-name { font-size: 1rem; font-weight: 700; line-height: 1.3; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .user-sub-handle { font-size: .78rem; color: #a1a1aa; margin-top: 4px; direction: ltr; text-align: right; overflow-wrap: anywhere; }
-.header-meta { flex: 0 1 auto; min-width: 0; flex-direction: column; display: flex; align-items: flex-start; justify-content: center; gap: 6px; }
+.header-meta { flex: 0 1 auto; min-width: 0; flex-direction: column; display: flex; align-items: flex-start; justify-content: center; gap: 8px; }
 #visitorModeBtn { min-height: 32px; padding: 5px 10px !important; gap: 5px; font-size: .76rem !important; line-height: 1.2; }
 #visitorModeBtn .ico { width: 15px; height: 15px; }
 @media (max-width: 480px) {
@@ -394,7 +394,7 @@ input[type="checkbox"]:checked::before {
 .btn-sm { padding: 9px 14px; font-size: .8rem; width: auto; border-radius: 999px; }
 
 .bank-actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-.bank-secondary-bar { display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: .5px solid var(--hairline); }
+.bank-secondary-bar { display: flex; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: .5px solid var(--hairline); }
 .bank-secondary-bar .btn-sm { flex: 1; }
 
 input, select, textarea {
@@ -475,7 +475,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
 .tab { display: none; }
 .tab.active { display: block; }
-.row-actions { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+.row-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 
 .opt-item { padding: 11px 14px; border-radius: 15px; background: var(--surface-2); margin-bottom: 6px; font-size: .86rem; }
 .opt-item.correct { background: rgba(48, 209, 88, .16); color: var(--success); font-weight: 600; }
@@ -485,7 +485,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   color: #86efac; font-size: .86rem; line-height: 1.5; margin-top: 8px;
 }
 
-.cat-chips-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.cat-chips-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .cat-chip {
   padding: 6px 11px; border-radius: 999px; font-size: .76rem; font-weight: 600;
   background: #3a3a3c; color: #d1d1d6; border: 1px solid transparent;
@@ -516,7 +516,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .modal-content .card input, .modal-content .card select, .modal-content .card textarea { background: #3a3a3c; }
 @keyframes sheetUp { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 
-.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; margin-bottom: 4px; font-size: .9rem; }
+.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; margin-bottom: 4px; font-size: .9rem; }
 .switch-row > div:first-child { flex: 1 1 auto; min-width: 0; }
 .switch-row > input[type="checkbox"] { flex: 0 0 51px; }
 .hint-box { background: var(--accent-soft); padding: 12px 14px; border-radius: 16px; font-size: .82rem; margin-bottom: 14px; color: #bcd9ff; line-height: 1.6; }
@@ -549,15 +549,15 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .question-picker-row:has(input:checked) { background: rgba(10,132,255,.09); border-color: rgba(10,132,255,.18); }
 .question-picker-row input { margin: 2px 0 0; }
 .question-picker-content { min-width: 0; }
-.question-picker-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 5px; }
+.question-picker-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
 .question-bank-number { color: #dcecff; font-size: .75rem; font-weight: 750; }
 .question-db-id, .question-category { color: var(--hint); font-size: .69rem; }
 .question-picker-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--text); font-size: .83rem; line-height: 1.5; overflow-wrap: anywhere; }
 .question-order-panel { margin: 12px 0 16px; padding: 13px; border: 1px solid rgba(10,132,255,.2); border-radius: 16px; background: linear-gradient(145deg, rgba(10,132,255,.08), rgba(255,255,255,.015)); }
-.question-order-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 4px; }
+.question-order-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
 .question-order-heading strong { font-size: .86rem; }
 .question-order-note { display: block; color: var(--hint); font-size: .72rem; line-height: 1.5; margin-bottom: 9px; }
-.question-order-list { display: grid; gap: 6px; max-height: 300px; overflow-y: auto; }
+.question-order-list { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
 .question-order-empty { padding: 12px; color: var(--hint); text-align: center; font-size: .78rem; border: 1px dashed rgba(255,255,255,.12); border-radius: 12px; }
 .question-order-item { display: grid; grid-template-columns: 30px 28px minmax(0, 1fr); align-items: center; gap: 8px; padding: 9px; border: 1px solid rgba(255,255,255,.06); border-radius: 12px; background: rgba(0,0,0,.14); }
 .question-order-item.is-dragging { opacity: .45; }
@@ -568,7 +568,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .question-order-copy { min-width: 0; }
 .question-order-copy small { display: block; color: var(--hint); font-size: .68rem; margin-bottom: 3px; }
 .question-order-copy span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
-.bank-order-item { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 6px; margin-bottom: 10px; }
+.bank-order-item { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 8px; margin-bottom: 10px; }
 .bank-order-item.is-dragging { opacity: .2; transform: scale(.985); }
 .bank-order-floating { position: fixed !important; top: 0; left: 0; z-index: 10001; margin: 0; pointer-events: none; opacity: .97; background: var(--surface-2); border-radius: 14px; box-shadow: 0 16px 32px rgba(0,0,0,.42); transform: translate3d(var(--drag-x), var(--drag-y), 0) scale(1.025) rotate(-.2deg); transform-origin: center; will-change: transform; }
 .bank-order-grip { display: grid; place-items: center; width: 34px; min-height: 52px; padding: 8px 0; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; color: var(--hint); background: var(--surface-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -681,7 +681,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   .pdf-progress-pulse { animation-duration: 3s; }
 }
 
-.perm-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.perm-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .perm-pill { font-size: .7rem; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--hint); }
 .perm-pill.active { background: var(--accent-soft); color: var(--accent); }
 
@@ -691,7 +691,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .log-desc { font-size: .88rem; line-height: 1.5; }
 .log-actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
 
-.studio-toolbar { display: flex; gap: 6px; flex-wrap: wrap; background: var(--surface-2); border-radius: 16px; padding: 8px; margin-bottom: 10px; }
+.studio-toolbar { display: flex; gap: 8px; flex-wrap: wrap; background: var(--surface-2); border-radius: 16px; padding: 8px; margin-bottom: 10px; }
 .fmt-btn {
   padding: 7px 12px; border-radius: 11px; border: none;
   background: #3a3a3c; color: var(--text); font-size: .8rem; font-weight: 600;
@@ -701,7 +701,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
 .grid-row-card { background: var(--surface-2); border-radius: 18px; padding: 12px; margin-bottom: 10px; }
 .grid-row-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: .8rem; color: var(--hint); }
-.grid-btn-slot { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: 6px; align-items: center; margin-bottom: 8px; }
+.grid-btn-slot { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .grid-btn-slot input { margin-bottom: 0; padding: 9px 11px; font-size: .84rem; background: #3a3a3c; }
 
 .tg-preview-frame { background: #0e0e10; border-radius: 18px; padding: 14px; margin-bottom: 12px; }
@@ -719,7 +719,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .tg-kb-row { display: flex; gap: 4px; }
 .tg-kb-pill {
   flex: 1; background: rgba(120, 140, 170, .28); color: #fff; border-radius: 10px; padding: 9px 10px;
-  font-size: .82rem; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: .82rem; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -729,7 +729,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   border:.5px solid rgba(255,255,255,.16); box-shadow: 0 14px 34px rgba(0,0,0,.55); }
 .runtime-error-banner {
   position: fixed; top: 12px; left: 14px; right: 14px; z-index: 99998;
-  max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 10px;
+  max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 8px;
   padding: 11px 14px; border-radius: 16px; font-size: .84rem; line-height: 1.5;
   color: #fecaca; background: rgba(60, 18, 18, .92);
   border: 1px solid rgba(255, 69, 58, .4); box-shadow: 0 14px 34px rgba(0,0,0,.55);
@@ -750,8 +750,8 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   --hint: #8e8e93;
   --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, .16);
-  --radius-card: 28px;
-  --radius-btn: 999px;
+  --radius-card: 24px;
+  --radius-btn: 16px;
 }
 
 body {
@@ -973,7 +973,7 @@ input:focus, select:focus, textarea:focus {
 .swipe-confirm-track[data-complete] .swipe-confirm-label { color: var(--text); }
 .swipe-confirm-cancel { width: 100%; }
 .glass-prompt-input { width: 100%; margin-bottom: 14px; }
-.glass-prompt-actions { display: flex; gap: 10px; }
+.glass-prompt-actions { display: flex; gap: 8px; }
 .glass-prompt-actions .btn { flex: 1; }
 @media (prefers-reduced-motion: reduce) {
   .swipe-confirm-fill, .swipe-confirm-label, .swipe-confirm-handle { transition: none; }
@@ -986,7 +986,7 @@ input:focus, select:focus, textarea:focus {
    button opening this single in-app popup, identical everywhere. */
 select.glass-select-native { display: none !important; }
 .glass-select-trigger {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 12px 15px; border-radius: 16px; margin-bottom: 12px;
   border: .5px solid rgba(255, 255, 255, .12);
   background: linear-gradient(145deg, rgba(58, 62, 74, .55), rgba(38, 40, 46, .88));
@@ -1062,7 +1062,7 @@ select.glass-select-native { display: none !important; }
   padding: 10px 12px 4px; font-size: .72rem; font-weight: 700; color: #98989f;
 }
 .glass-chooser-option {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 12px 16px; border: 1px solid transparent; border-radius: 999px;
   background: transparent; color: var(--text);
   font-size: .92rem; font-weight: 600; text-align: right; cursor: pointer;
@@ -1098,7 +1098,7 @@ select.glass-select-native { display: none !important; }
    iOS switches: the whole option is a glass pill like the chooser's
    selected lens, the native input stays only as the data source. */
 .glass-choice {
-  position: relative; display: flex; align-items: center; gap: 10px;
+  position: relative; display: flex; align-items: center; gap: 8px;
   padding: 12px 14px; margin: 6px 0; border-radius: 20px; cursor: pointer;
   border: .5px solid rgba(255,255,255,.12);
   background: linear-gradient(145deg, rgba(58,62,74,.55), rgba(38,40,46,.88));
@@ -1233,7 +1233,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-form-grid > div { min-width: 0; }
 .exam-form-grid input { min-width: 0; }
 @media (max-width: 420px) { .exam-form-grid { grid-template-columns: 1fr 1fr; gap: 0 9px; } }
-.exam-meta-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.exam-meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .exam-status-draft { background: rgba(255,255,255,.08); color: #d1d1d6; }
 .exam-status-published { background: rgba(48,209,88,.16); color: var(--success); }
 .exam-status-closed { background: rgba(255,69,58,.15); color: var(--danger); }
@@ -1247,7 +1247,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-pass { color: var(--success); font-weight: 700; }
 .exam-fail { color: var(--danger); font-weight: 700; }
 
-.exam-runner-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.exam-runner-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .exam-timer {
   flex-shrink: 0; direction: ltr; font-variant-numeric: tabular-nums; font-weight: 800;
   background: var(--accent-soft); color: #64b5ff; border-radius: 999px; padding: 7px 14px; font-size: .92rem;
@@ -1284,7 +1284,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
   background: var(--accent); color: #fff; font-size: .86rem; font-weight: 900; line-height: 1;
 }
 .exam-answer-confirmation {
-  display: flex; align-items: center; gap: 10px; margin: 4px 0 12px;
+  display: flex; align-items: center; gap: 8px; margin: 4px 0 12px;
   padding: 11px 13px; border-radius: 16px; line-height: 1.55;
   background: rgba(10,132,255,.13); color: #c9e5ff;
   border: 1px solid rgba(10,132,255,.28); font-size: .86rem;
@@ -1302,7 +1302,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .exam-score-big { font-size: 2rem; font-weight: 800; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
 .saved-question-head { width:100%; display:block; text-align:right; background:var(--surface-2); color:var(--text); border:1.5px solid transparent; border-radius:16px; padding:12px 14px; cursor:pointer; font-size:.92rem; font-weight:700; line-height:1.6; }
 .saved-question-head span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.saved-question-detail { margin-top:10px; }
+.saved-question-detail { margin-top:12px; }
 .exam-review-item { padding: 13px 0; border-bottom: .5px solid var(--hairline); }
 .exam-review-item:last-child { border-bottom: none; }
 
@@ -1316,12 +1316,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
   box-shadow:inset 0 1px 0 rgba(255,255,255,.07);
 }
 .exam-list-empty { text-align:center; color:var(--hint); padding:16px 10px; margin-top:12px; border-radius:20px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); }
-.collapsible-head { width:100%; display:flex; align-items:center; gap:10px; background:none; border:none; color:var(--text); cursor:pointer; padding:2px 0; text-align:right; font-size:1rem; font-weight:800; }
+.collapsible-head { width:100%; display:flex; align-items:center; gap:8px; background:none; border:none; color:var(--text); cursor:pointer; padding:2px 0; text-align:right; font-size:1rem; font-weight:800; }
 .collapsible-head .collapsible-title { flex:1; display:flex; align-items:center; gap:8px; }
 .collapsible-chevron, .saved-question-chevron { flex:0 0 auto; width:22px; height:22px; color:var(--hint); transition:transform .25s ease; }
 .collapsible-head[aria-expanded="true"] .collapsible-chevron { transform:rotate(180deg); }
-.collapsible-body { margin-top:10px; }
-.saved-question-head { display:flex; align-items:center; gap:10px; }
+.collapsible-body { margin-top:12px; }
+.saved-question-head { display:flex; align-items:center; gap:8px; }
 .saved-question-head .saved-question-text { flex:1; }
 .saved-question-head[aria-expanded="true"] .saved-question-chevron { transform:rotate(180deg); }
 .exam-back-btn { width:auto; margin-bottom:12px; }
@@ -1453,6 +1453,63 @@ html[dir="ltr"] .exam-results-table th { text-align: left; }
 html[dir="ltr"] .saved-question-head, html[dir="ltr"] .collapsible-head { text-align: left; }
 html[dir="ltr"] input, html[dir="ltr"] textarea, html[dir="ltr"] select { text-align: left; }
 html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px solid rgba(255,255,255,.5); border-radius: 8px 0 0 8px; }
+
+/* ============ Unified design system (standard dimensions) ============
+   Spacing scale: 4 / 8 / 12 / 16 / 20 / 24 / 32.
+   Radii proportional to size, never exaggerated: 12 small / 14 input+small button /
+   16 button / 18 inner card / 24 card; pill only for badges and the glass dock/slider.
+   Type scale: 12 / 13 / 14 / 15 / 16 / 17 / 20 / 28.
+   Controls: primary button 50, standard 44, small 38, input 50,
+   icon button 40, badge 26. Page column max 820, side padding 16. */
+:root{
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px;
+  --r-sm:12px; --r-md:14px; --r-lg:18px; --r-card:24px; --r-btn:16px; --r-btn-sm:14px; --r-pill:999px;
+  --fs-caption:.75rem; --fs-footnote:.8125rem; --fs-subhead:.875rem; --fs-callout:.9375rem;
+  --fs-body:1rem; --fs-headline:1.0625rem; --fs-title:1.25rem; --fs-large:1.75rem;
+  --btn-h:50px; --btn-h-md:44px; --btn-h-sm:38px; --input-h:50px; --icon-btn:40px;
+  --page-max:820px; --page-pad:16px; --card-pad:16px; --card-gap:12px;
+}
+body{padding:var(--sp-4) var(--page-pad) 112px;line-height:1.5}
+#appContainer{max-width:var(--page-max)}
+.card{border-radius:var(--r-card);padding:var(--card-pad);margin-bottom:var(--card-gap)}
+.card h3{margin:0 0 var(--sp-3);font-size:var(--fs-headline);gap:var(--sp-2);line-height:1.35}
+.card h3 .ico{width:32px;height:32px;padding:6px;border-radius:10px}
+.title-divider-card{border-radius:var(--r-lg);padding:var(--sp-3) var(--sp-4);margin-bottom:var(--sp-3)}
+.title-divider-card .sec-text{font-size:var(--fs-body)}
+.btn{min-height:var(--btn-h);padding:var(--sp-3) var(--sp-5);font-size:var(--fs-callout);gap:var(--sp-2);line-height:1.3;border-radius:var(--r-btn)}
+.btn-sm{min-height:var(--btn-h-sm);padding:var(--sp-2) var(--sp-4);font-size:var(--fs-subhead);border-radius:var(--r-btn-sm)}
+input,select,textarea{min-height:var(--input-h);padding:var(--sp-3) var(--sp-4);border-radius:var(--r-md);margin-bottom:var(--sp-3);font-size:var(--fs-callout);line-height:1.4}
+textarea{min-height:96px}
+label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
+.badge,.badge-tag,.badge-cat,.badge-written{min-height:26px;padding:var(--sp-1) 10px;font-size:var(--fs-caption)}
+.bank-actions-grid{gap:var(--sp-2);margin-top:var(--sp-3)}
+.bank-secondary-bar{gap:var(--sp-2);margin-top:var(--sp-3);padding-top:var(--sp-3)}
+.dyn-opt-row{gap:var(--sp-2);margin-bottom:var(--sp-2)}
+.dyn-opt-badge{width:28px;height:28px;font-size:var(--fs-footnote)}
+.nav-dock-wrap{left:var(--sp-3);right:var(--sp-3);max-width:var(--page-max)}
+.nav-bar{padding:var(--sp-1)}
+.nav-liquid-lens{top:var(--sp-1);bottom:var(--sp-1);left:var(--sp-1)}
+.nav-item{gap:2px;padding:var(--sp-2);min-height:52px}
+.diagnostic-check{padding:var(--sp-3);margin-top:var(--sp-2);border-radius:var(--r-lg);gap:var(--sp-3)}
+.diagnostic-check p{margin:var(--sp-1) 0 0;font-size:var(--fs-footnote)}
+.pdf-import-status{gap:var(--sp-3);margin:var(--sp-3) 0;padding:var(--sp-3);border-radius:var(--r-md)}
+.profile-header{gap:var(--sp-3)}
+.avatar-box{width:48px;height:48px;border-radius:14px}
+#visitorModeBtn{min-height:var(--btn-h-sm);padding:var(--sp-2) var(--sp-3)!important;font-size:var(--fs-footnote)!important;gap:6px}
+.exam-card,.history-card,.saved-card,.bank-card,.question-card{border-radius:var(--r-lg)}
+.cat-chip,.fmt-btn{min-height:var(--btn-h-sm);padding:var(--sp-2) var(--sp-3);border-radius:var(--r-btn-sm);font-size:var(--fs-subhead)}
+.glass-chooser-option,.glass-prompt-input{min-height:var(--btn-h)}
+.toast{padding:var(--sp-3) var(--sp-5);font-size:var(--fs-subhead)}
+@media (max-width:420px){
+  :root{--page-pad:12px;--card-pad:14px}
+  .btn{padding:var(--sp-3) var(--sp-4)}
+  .btn-sm{padding:var(--sp-2) var(--sp-3)}
+  .nav-item{min-width:60px;padding:var(--sp-2) 6px}
+}
+@media (min-width:768px){
+  :root{--page-pad:24px;--card-pad:20px}
+  body{padding-top:var(--sp-6)}
+}
 </style>
 </head>
 <body>
@@ -1533,7 +1590,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
     </div>
     <div id="startupLoadError" class="card startup-load-error" hidden role="alert">
-      <div id="startupLoadErrorText" style="font-size:.84rem; line-height:1.55; margin-bottom:10px;"></div>
+      <div id="startupLoadErrorText" style="font-size:.84rem; line-height:1.55; margin-bottom:12px;"></div>
       <button class="btn btn-sm btn-outline" id="retryStartupLoadBtn" onclick="loadInitialData()">إعادة تحميل البيانات</button>
     </div>
 
@@ -1546,7 +1603,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <svg class="ico"><use href="#i-upload"/></svg> استيراد ملفات
         </button>
       </div>
-      <button class="btn btn-sm btn-outline" style="margin-bottom:10px;" onclick="refreshBanksList()">
+      <button class="btn btn-sm btn-outline" style="margin-bottom:12px;" onclick="refreshBanksList()">
         <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث قائمة البنوك
       </button>
       <div id="banksList"></div>
@@ -1554,7 +1611,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
 
     <div id="tab-questions" class="tab">
       <div class="card bank-question-header" style="padding:13px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
           <button class="btn btn-outline btn-sm" onclick="switchTab('banks')">
             <svg class="ico ico-sm"><use href="#i-back"/></svg> البنوك
           </button>
@@ -1703,7 +1760,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div id="selectiveBox" style="display:none;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <small id="selectedCountBadge" style="color:#64b5ff; font-weight:bold;">الأسئلة المحددة: 0</small>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:8px;">
               <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllSelective(true)">تحديد الكل</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllSelective(false)">إلغاء الكل</button>
             </div>
@@ -1782,7 +1839,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> حالة عمليات النشر</h3>
           <button class="btn btn-sm btn-outline" onclick="loadPublishJobs(true, { fresh: true })">
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث
@@ -1820,7 +1877,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           </div>
           <input type="checkbox" id="cqShowInStart" checked />
         </div>
-        <div class="switch-row" id="cqParticipantTimingRow" style="display:none; margin-top:10px;">
+        <div class="switch-row" id="cqParticipantTimingRow" style="display:none; margin-top:12px;">
           <div>
             <span>السماح للمشارك باختيار المؤقت والفاصل</span>
           </div>
@@ -1840,7 +1897,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <input type="search" id="cqQuestionSearch" placeholder="ابحث برقم السؤال أو نصه أو المحاضرة أو الوسم..." oninput="scheduleRenderCollectiveQuestionOptions()" />
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0;">
           <strong id="cqSelectedCount" style="color:#64b5ff; font-size:.82rem;">المحدد: 0</strong>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:8px;">
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(true)">تحديد الظاهر</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(false)">إلغاء التحديد</button>
           </div>
@@ -1879,7 +1936,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         <div class="switch-row"><span>خلط ترتيب الأسئلة لكل مشارك</span><input type="checkbox" id="cqShuffleQuestions" /></div>
         <div class="switch-row"><span>خلط خيارات الإجابة لكل مشارك</span><input type="checkbox" id="cqShuffleOptions" /></div>
         <div class="switch-row"><span>السماح بمشاركات جديدة عبر الرابط</span><input type="checkbox" id="cqIsActive" checked /></div>
-        <div style="display:flex; gap:8px; margin-top:10px;">
+        <div style="display:flex; gap:8px; margin-top:12px;">
           <button class="btn btn-primary-glass" id="cqSaveBtn" onclick="saveCollectiveQuiz()">إنشاء الاختبار والرابط</button>
           <button class="btn btn-outline" id="cqCancelEditBtn" style="display:none;" onclick="resetCollectiveQuizForm()">إلغاء التعديل</button>
         </div>
@@ -1949,7 +2006,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <div class="switch-row"><span>خلط خيارات الإجابة لكل مستخدم</span><input type="checkbox" id="examShuffleOptions" checked /></div>
           <div class="switch-row"><span>إظهار النتيجة للمستخدم بعد التسليم</span><input type="checkbox" id="examShowResult" checked /></div>
           <div class="switch-row"><span>اختيار المحاضرة أو العنوان قبل البدء</span><input type="checkbox" id="examAllowSections" checked /></div>
-          <div style="display:flex; gap:8px; margin-top:10px;">
+          <div style="display:flex; gap:8px; margin-top:12px;">
             <button class="btn btn-primary-glass" id="examSaveBtn" onclick="saveExam()">إنشاء الاختبار</button>
             <button class="btn btn-outline" id="examCancelEditBtn" style="display:none;" onclick="resetExamForm()">إلغاء التعديل</button>
           </div>
@@ -2069,9 +2126,9 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
 
     <div id="tab-logs" class="tab">
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> سجل النشاط</h3>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:8px;">
             <button class="btn btn-sm btn-outline" onclick="loadLogs({ fresh: true })">
               <svg class="ico ico-sm"><use href="#i-refresh"/></svg>
             </button>
@@ -2142,7 +2199,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <textarea id="qText" rows="3"></textarea>
 
       <div id="mcqFieldsBox">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <label style="margin:0;">الخيارات (من 2 إلى 10 خيارات):</label>
           <button type="button" class="btn btn-sm btn-outline" id="btnAddDynOpt" onclick="addDynamicOptionRow('')">
             <svg class="ico ico-sm"><use href="#i-plus"/></svg> خيار إضافي
@@ -2221,7 +2278,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <h3 id="exportCsvModalTitle" style="margin-top:0;">تصدير CSV إلى محادثتك الخاصة</h3>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <small id="csvExportCountBadge" style="color:#64b5ff; font-weight:bold;">العناصر المحددة: 0</small>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:8px;">
           <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllCsvExport(true)">تحديد الكل</button>
           <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllCsvExport(false)">إلغاء الكل</button>
         </div>
@@ -2242,8 +2299,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <h3 id="pdfStudioTitle" style="margin-top:0;">استوديو تخصيص وتصدير PDF</h3>
 
       <!-- Section 1: Cover / Main Title before Index -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
-        <div class="switch-row" style="margin-bottom:6px;">
+      <div class="card" style="padding:12px; margin-bottom:12px;">
+        <div class="switch-row" style="margin-bottom:8px;">
           <strong style="font-size:0.88rem; color:var(--accent);">1. العنوان الرئيسي في البداية (قبل الفهرس)</strong>
           <input type="checkbox" id="pdfCoverEnabled" checked onchange="document.getElementById('pdfCoverBody').style.display = this.checked ? 'block' : 'none'" />
         </div>
@@ -2255,7 +2312,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <div>
               <label>المحاذاة:</label>
-              <select id="pdfCoverAlign" style="margin-bottom:6px;">
+              <select id="pdfCoverAlign" style="margin-bottom:8px;">
                 <option value="center" selected>وسط السطر (Center)</option>
                 <option value="right">يمين (Right)</option>
                 <option value="left">يسار (Left)</option>
@@ -2263,10 +2320,10 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             </div>
             <div>
               <label>حجم الخط (px):</label>
-              <input type="number" id="pdfCoverSize" min="13" max="30" value="19" style="margin-bottom:6px;" />
+              <input type="number" id="pdfCoverSize" min="13" max="30" value="19" style="margin-bottom:8px;" />
             </div>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:4px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px;">
             <div class="color-chip" style="flex:1;">
               <span>لون العنوان</span>
               <input type="color" id="pdfCoverColor" value="#66533f" />
@@ -2279,8 +2336,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 2: Hyperlinked Index / Table of Contents -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
-        <div class="switch-row" style="margin-bottom:6px;">
+      <div class="card" style="padding:12px; margin-bottom:12px;">
+        <div class="switch-row" style="margin-bottom:8px;">
           <strong style="font-size:0.88rem; color:var(--accent);">2. الفهرس التفاعلي (Index) في أول صفحة</strong>
           <input type="checkbox" id="pdfShowIndex" checked onchange="document.getElementById('pdfIndexBody').style.display = this.checked ? 'block' : 'none'" />
         </div>
@@ -2291,8 +2348,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 3: Filters (Question Type + Categories + Visibility) -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
-        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">3. فلترة المحتوى والتصنيفات والعناوين</strong>
+      <div class="card" style="padding:12px; margin-bottom:12px;">
+        <strong style="display:block; margin-bottom:12px; font-size:0.88rem; color:var(--accent);">3. فلترة المحتوى والتصنيفات والعناوين</strong>
 
         <label>نوع الأسئلة المراد تصديرها:</label>
         <select id="pdfQuestionTypeFilter" onchange="applyPdfStudioFilters()">
@@ -2302,9 +2359,9 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         </select>
 
         <div id="pdfCategoryFilterSection" style="display:none; margin-bottom:8px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <label style="margin:0;">تصفية حسب التصنيف (اختر واحد أو أكثر):</label>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:8px;">
               <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px; font-size:0.72rem;" onclick="toggleAllPdfCategories(true)">الكل</button>
               <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px; font-size:0.72rem;" onclick="toggleAllPdfCategories(false)">إلغاء</button>
             </div>
@@ -2339,8 +2396,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 4: Lecture Title (Section Divider) Styling -->
-      <div class="card" id="pdfSecStyleBox" style="padding:12px; margin-bottom:10px;">
-        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">4. تنسيق عناوين المحاضرات</strong>
+      <div class="card" id="pdfSecStyleBox" style="padding:12px; margin-bottom:12px;">
+        <strong style="display:block; margin-bottom:12px; font-size:0.88rem; color:var(--accent);">4. تنسيق عناوين المحاضرات</strong>
         <div class="color-grid" style="margin-bottom:8px;">
           <div class="color-chip"><span>خلفية العنوان</span><input type="color" id="colSecBg" value="#f7f1e8" /></div>
           <div class="color-chip"><span>لون خط العنوان</span><input type="color" id="colSecText" value="#66533f" /></div>
@@ -2354,8 +2411,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 5: Theme, Colors & Typography -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
-        <strong style="display:block; margin-bottom:10px; font-size:0.88rem; color:var(--accent);">5. المظهر والألوان والخطوط</strong>
+      <div class="card" style="padding:12px; margin-bottom:12px;">
+        <strong style="display:block; margin-bottom:12px; font-size:0.88rem; color:var(--accent);">5. المظهر والألوان والخطوط</strong>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label>الثيم الجاهز:</label>
@@ -2376,7 +2433,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           </div>
         </div>
 
-        <div class="color-grid" style="margin-bottom:10px;">
+        <div class="color-grid" style="margin-bottom:12px;">
           <div class="color-chip"><span>خلفية الصفحة</span><input type="color" id="colPageBg" value="#f3f4f2" /></div>
           <div class="color-chip"><span>خلفية البطاقة</span><input type="color" id="colCardBg" value="#fcfcfa" /></div>
           <div class="color-chip"><span>لون السؤال والاختيارات</span><input type="color" id="colText" value="#282c31" /></div>
@@ -2403,7 +2460,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 6: Custom Headings -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
+      <div class="card" style="padding:12px; margin-bottom:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <strong style="font-size:0.88rem; color:var(--accent);">6. عناوين إضافية قبل أسئلة محددة</strong>
           <button type="button" class="btn btn-sm btn-outline" onclick="addPdfCustomHeading()">
@@ -2414,10 +2471,10 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       </div>
 
       <!-- Section 7: Final Selected Items -->
-      <div class="card" style="padding:12px; margin-bottom:10px;">
+      <div class="card" style="padding:12px; margin-bottom:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <small id="pdfStudioCountBadge" style="color:#64b5ff; font-weight:bold;">العناصر المحددة: 0</small>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:8px;">
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllPdfItems(true)">تحديد الكل</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleAllPdfItems(false)">إلغاء الكل</button>
           </div>
@@ -2533,10 +2590,19 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           // actual change (zoom/resize, not scroll).
           const bottomOffset = Math.max(0, layoutHeight - visibleBottom);
           const dock = document.getElementById("navDockWrap");
-          if (dock && Math.abs(bottomOffset - (syncVisibleViewport._offset || 0)) > 0.5) {
-            syncVisibleViewport._offset = bottomOffset;
-            dock.style.transform = bottomOffset
-              ? `translate3d(0, ${-bottomOffset}px, 0)` : "";
+          // The slider is independent of the page: fixed position and
+          // fixed apparent size whatever the scroll, content height or
+          // pinch zoom (zoom itself stays unlocked on the content).
+          // Counter-scale by 1/visualViewport.scale so zooming the
+          // page does not grow/shrink the dock.
+          const zoomScale = (vv && vv.scale) || 1;
+          const dockKey = `${Math.round(bottomOffset)}|${zoomScale.toFixed(3)}`;
+          if (dock && dockKey !== syncVisibleViewport._dockKey) {
+            syncVisibleViewport._dockKey = dockKey;
+            dock.style.transformOrigin = "50% 100%";
+            dock.style.transform = (!bottomOffset && zoomScale === 1) ? ""
+              : `translate3d(0, ${-bottomOffset}px, 0)` +
+                (zoomScale === 1 ? "" : ` scale(${1 / zoomScale})`);
           }
           if (visibleBottom > 0 &&
               Math.abs(visibleBottom - (syncVisibleViewport._vh || 0)) > 1) {
@@ -4414,13 +4480,13 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             ${item.correct === true ? `<span class="badge exam-status-published">صحيحة</span>`
               : item.correct === false ? `<span class="badge exam-status-closed">خاطئة</span>` : ""}
           </div>
-          ${options.length ? `<div style="margin-top:10px;">${options.map((option, optionIndex) => `
+          ${options.length ? `<div style="margin-top:12px;">${options.map((option, optionIndex) => `
             <div class="exam-option ${optionIndex === correctIndex ? "is-correct" : optionIndex === selected ? "is-wrong" : ""}" style="cursor:default;">
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
               <span>${escHtml(typeof option === "string" ? option : (option.text || option.label || ""))}</span>
             </div>`).join("")}</div>` : ""}
-          ${writtenText ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">إجابة المستخدم: ${escHtml(writtenText)}</div>` : ""}
-          ${item.written_answer ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">الإجابة النموذجية: ${escHtml(item.written_answer)}</div>` : ""}
+          ${writtenText ? `<div class="opt-item" style="margin-top:12px; white-space:pre-wrap;">إجابة المستخدم: ${escHtml(writtenText)}</div>` : ""}
+          ${item.written_answer ? `<div class="opt-item" style="margin-top:12px; white-space:pre-wrap;">الإجابة النموذجية: ${escHtml(item.written_answer)}</div>` : ""}
           ${item.explanation ? `<div class="hint-box" style="margin:10px 0 0;">الشرح: ${escHtml(item.explanation)}</div>` : ""}
         </div>`;
       }).join("");
@@ -4529,13 +4595,13 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <option value="${escHtml(section.key)}">${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""} (${escHtml(section.question_count)} سؤال)</option>`).join("")}
           </select>
           <strong style="display:block; margin:14px 0 6px;">٢- اختر التصنيفات</strong>
-          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">جميع التصنيفات محددة. ألغِ تحديد أي تصنيف لاستبعاد أسئلته من محاولتك.</div>
+          <div style="color:var(--hint); font-size:.8rem; margin-bottom:8px;">جميع التصنيفات محددة. ألغِ تحديد أي تصنيف لاستبعاد أسئلته من محاولتك.</div>
           <div id="examChooserCategoriesWrap">${examChooserCategoriesHtml(categories)}</div>
           <strong style="display:block; margin:14px 0 6px;">٣- مدة الاختبار ومدة السؤال</strong>
           <label style="display:block;">مدة الاختبار الكلية بالدقائق (0 = بدون مؤقّت):
             <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(examId)}" value="${escHtml(exam.duration_minutes || 0)}" />
           </label>
-          <label style="display:block; margin-top:10px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
+          <label style="display:block; margin-top:12px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
             <input type="number" min="0" max="3600" id="examQuestionSecondsChoice-${escHtml(examId)}" value="${escHtml(exam.question_seconds || 0)}" />
           </label>
           <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">عند انتهاء مدة السؤال تنتقل تلقائيًا إلى السؤال التالي مع حفظ إجابتك، وتظل مدة الاختبار الكلية سارية.</div>
@@ -4779,7 +4845,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
               ${escHtml(pending.exam_title || "اختبار إلكتروني")}${pending.section_title ? ` · ${escHtml(pending.section_title)}` : ""}
               <br>إجاباتك وموضعك محفوظان، ويمكنك الاستكمال من حيث توقفت.
             </div>
-            <div class="row-actions" style="margin-top:10px;">
+            <div class="row-actions" style="margin-top:12px;">
               <button class="btn btn-primary-glass" onclick="startExam(${safeIdArg(pending.exam_id)})">استكمال آخر اختبار</button>
               <button class="btn btn-outline" onclick="discardPendingAttempt(${safeIdArg(pending.attempt_id)}, ${safeIdArg(pending.exam_id)})">بدء اختبار جديد</button>
               <button class="btn btn-outline" onclick="discardPendingAttempt(${safeIdArg(pending.attempt_id)})">إلغاء المحاولة المعلقة</button>
@@ -4820,7 +4886,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           </div>` : ""}
           ${history.length ? history.map(item => `
           <div class="history-item ${historySelectedIds.has(String(item.attempt_id)) ? "is-selected" : ""}">
-            <div style="display:flex; justify-content:space-between; gap:10px; align-items:center;">
+            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
               <strong style="font-size:1rem; line-height:1.6; min-width:0;">${escHtml(item.exam_title || "اختبار إلكتروني")}</strong>
               ${historyDeleteMode === "select" ? `
               <button type="button" class="history-select-toggle"
@@ -5047,7 +5113,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
                 سؤال ${escHtml(state.index + 1)} من ${escHtml(total)}
               </div>
             </div>
-            <span style="display:flex; gap:6px;">
+            <span style="display:flex; gap:8px;">
               ${state.questionSeconds ? `<span class="exam-timer" id="examQuestionTimer" title="الوقت المتبقي لهذا السؤال">--:--</span>` : ""}
               ${state.deadline ? `<span class="exam-timer" id="examTimer">--:--</span>` : ""}
             </span>
@@ -5055,7 +5121,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           <div class="exam-progress-track">
             <div class="exam-progress-fill" style="width:${Math.round(((state.index + 1) / total) * 100)}%;"></div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
             ${question.category ? `<span class="badge-cat">${escHtml(question.category)}</span>` : ""}
             ${written ? `<span class="badge-written">سؤال مقالي</span>` : ""}
             ${locked ? `<span class="badge">تم قفل إجابة هذا السؤال</span>` : ""}
@@ -5100,11 +5166,11 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
               ${feedback.explanation ? `<div style="margin-top:4px; white-space:pre-wrap;">${escHtml(feedback.explanation)}</div>` : ""}
             </div>
             ${written && !locked ? `
-            <div style="display:flex; gap:8px; margin-top:10px;">
+            <div style="display:flex; gap:8px; margin-top:12px;">
               <button class="btn btn-success" style="flex:1;" onclick="assessWrittenAnswer(true)">أجبتها بصورة صحيحة</button>
               <button class="btn btn-outline" style="flex:1;" onclick="assessWrittenAnswer(false)">أجبتها بصورة خاطئة</button>
             </div>` : `
-            <button class="btn btn-primary-glass" style="margin-top:10px;"
+            <button class="btn btn-primary-glass" style="margin-top:12px;"
               onclick="${state.index >= total - 1 ? "submitExam(false)" : `goToExamQuestion(${state.index + 1})`}">
               ${state.index >= total - 1 ? "تسليم الاختبار وعرض النتيجة" : "السؤال التالي"}
             </button>`}` : ""}
@@ -5620,7 +5686,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       section.style.display = "block";
       section.innerHTML = `
         <div class="card" style="text-align:center;">
-          <div class="perm-blur-icon" style="margin-bottom:10px;">
+          <div class="perm-blur-icon" style="margin-bottom:12px;">
             <svg class="ico"><use href="#i-exam"/></svg>
           </div>
           <h3 style="justify-content:center; margin-bottom:4px;">تم تسليم الاختبار بنجاح</h3>
@@ -5628,8 +5694,8 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
           ${hasScore ? `
             <div class="exam-score-big">${result.score != null ? escHtml(result.score) : "—"}${result.total_mcq != null ? ` <span style="color:var(--hint); font-size:1.1rem;">/ ${escHtml(result.total_mcq)}</span>` : ""}</div>
             ${result.percent != null ? `<div style="font-weight:700;">النسبة: ${escHtml(Math.round(Number(result.percent) * 10) / 10)}٪</div>` : ""}
-            ${result.passed === true ? `<div class="exam-pass" style="margin-top:6px;">أحسنت، لقد اجتزت الاختبار.</div>`
-              : result.passed === false ? `<div class="exam-fail" style="margin-top:6px;">لم تبلغ نسبة النجاح هذه المرة. راجع الشرح ثم حاول مرة أخرى.</div>` : ""}
+            ${result.passed === true ? `<div class="exam-pass" style="margin-top:8px;">أحسنت، لقد اجتزت الاختبار.</div>`
+              : result.passed === false ? `<div class="exam-fail" style="margin-top:8px;">لم تبلغ نسبة النجاح هذه المرة. راجع الشرح ثم حاول مرة أخرى.</div>` : ""}
           ` : `<p style="color:var(--hint); line-height:1.7; margin:12px 0 0;">وصلت إجاباتك بنجاح.</p>`}
           <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px;">
             <span class="badge exam-status-published">إجابات صحيحة: ${escHtml(correctCount)}</span>
@@ -6083,15 +6149,15 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       if (qt === "written") {
         const ansBlock = q.written_answer
           ? `<div class="written-ans-box"><strong>الإجابة النموذجية:</strong><br/>${escHtml(q.written_answer)}</div>`
-          : `<div style="font-size:0.78rem; color:var(--hint); margin-top:6px;">بدون إجابة مسجلة</div>`;
+          : `<div style="font-size:0.78rem; color:var(--hint); margin-top:8px;">بدون إجابة مسجلة</div>`;
 
         return `
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
               <span class="badge-written">سؤال مقالي</span>
               ${catBadge}
             </div>
-            <div style="font-weight:700; margin-bottom:6px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
+            <div style="font-weight:700; margin-bottom:8px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
             ${ansBlock}
             ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">المصدر / الشرح: ${escHtml(q.explanation)}</small>` : ""}
             <div class="row-actions">
@@ -6117,7 +6183,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       return `
         <div class="card">
           ${catBadge ? `<div style="margin-bottom:8px;">${catBadge}</div>` : ""}
-          <div style="font-weight:700; margin-bottom:10px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
+          <div style="font-weight:700; margin-bottom:12px; line-height:1.5;">${escHtml(q._displayNum)}. ${escHtml(q.question)}</div>
           ${optsHtml}
           ${q.explanation ? `<small style="color:var(--hint); display:block; margin-top:8px;">الشرح: ${escHtml(q.explanation)}</small>` : ""}
           <div class="row-actions">
@@ -6892,15 +6958,15 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       }
       box.innerHTML = pdfCustomHeadings.map((h, i) => `
         <div style="background:#3a3a3c; border-radius:12px; padding:9px; margin-bottom:8px;">
-          <input type="text" placeholder="نص العنوان الإضافي..." value="${escHtml(h.text)}" oninput="pdfCustomHeadings[${Number(i)}].text=this.value" style="margin-bottom:6px;" />
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
+          <input type="text" placeholder="نص العنوان الإضافي..." value="${escHtml(h.text)}" oninput="pdfCustomHeadings[${Number(i)}].text=this.value" style="margin-bottom:8px;" />
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
             <select onchange="pdfCustomHeadings[${Number(i)}].placement=this.value" style="margin-bottom:0;">
               <option value="before_q_1" ${h.placement==='before_q_1'?'selected':''}>قبل السؤال رقم 1</option>
               <option value="running_header" ${h.placement==='running_header'?'selected':''}>رأس علوي ثابت بكل صفحة</option>
             </select>
             <input type="number" min="1" placeholder="قبل سؤال رقم..." value="${escHtml(h.q_num || '')}" oninput="pdfCustomHeadings[${Number(i)}].q_num=this.value; pdfCustomHeadings[${Number(i)}].placement='before_q_'+(this.value||1)" style="margin-bottom:0;" />
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <input type="color" value="${escHtml(h.color || '#66533f')}" onchange="pdfCustomHeadings[${Number(i)}].color=this.value" />
             <label class="glass-choice glass-choice-inline">
               <input type="checkbox" ${h.bordered ? 'checked' : ''} onchange="pdfCustomHeadings[${Number(i)}].bordered=this.checked" /> إطار
@@ -7300,7 +7366,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         communitiesCache.forEach(c => {
           listFrag.push(`
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <div>
                 <strong>${escHtml(c.title)}</strong>
                 ${canManageDestinations ? `<div style="font-size:0.78rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(c.chat_id)} ${c.topic_id ? `• Topic: ${escHtml(c.topic_id)}` : ""}</div>` : ""}
@@ -7651,7 +7717,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
               سؤال مقالي مع إجابة مخفية وتقييم مشاركة</div>
             <div class="log-desc">تم الإرسال: ${escHtml(j.sent_count)} • متعذر مؤكد: ${escHtml(j.failed_count)} • نتيجة غير مؤكدة: ${escHtml(j.uncertain_count || 0)}</div>
             ${retryBtn || responsesBtn ? `<div class="log-actions">${retryBtn}${responsesBtn}</div>` : ""}
-            ${responsesBtn ? `<div id="publishResponses-${escHtml(j.id)}" style="display:none; margin-top:10px;"></div>` : ""}
+            ${responsesBtn ? `<div id="publishResponses-${escHtml(j.id)}" style="display:none; margin-top:12px;"></div>` : ""}
           </div>`;
       });
       return true;
@@ -8410,7 +8476,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
               <details style="margin-top:8px;">
                 <summary style="cursor:pointer;">إجابات آخر محاولة (${escHtml(person.answers.length)})</summary>
                 ${person.answers.map(answer => `
-                  <div class="log-desc" style="margin-top:6px;">
+                  <div class="log-desc" style="margin-top:8px;">
                     ${escHtml(answer.position)}. ${escHtml(answer.question)}<br />
                     الإجابة: <b>${escHtml(answer.answer)}</b>
                     ${answer.is_correct === null ? "" : (answer.is_correct ? " • صحيحة" : " • غير صحيحة")}
@@ -8460,12 +8526,12 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       adminsCache.forEach(a => {
         frag.push(`
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <div>
                 <strong>${escHtml(a.name)}</strong> <span class="badge-tag">${escHtml(a.tag)}</span>
                 <div style="font-size:0.75rem; color:var(--hint); margin-top:4px;">ID: ${escHtml(a.user_id)}</div>
               </div>
-              <div style="display:flex; gap:6px; flex-shrink:0;">
+              <div style="display:flex; gap:8px; flex-shrink:0;">
                 ${!a.is_owner ? `<button class="btn btn-sm btn-outline" onclick="editAdmin(${safeIdArg(a.user_id)})">تعديل</button><button class="btn btn-sm btn-danger" onclick="removeAdmin(${safeIdArg(a.user_id)})">إزالة</button>` : ""}
               </div>
             </div>
@@ -8635,7 +8701,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       if (!run) return `<div style="text-align:center;">لم يتم تشغيل الفحوصات بعد.</div>`;
       const statusLabels = { passed: "سليم", warning: "تحذير", failed: "فشل" };
       return `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
           <strong>نتيجة الفحص #${escHtml(run.id)}</strong>
           <span class="diagnostic-status ${escHtml(run.status)}">${statusLabels[run.status] || "غير معروف"}</span>
         </div>
@@ -8662,7 +8728,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <span class="diagnostic-status ${failed ? "failed" : "passed"}">${failed ? "فشل" : "سليم"}</span></div>
           <div class="diagnostic-check"><div><strong>الناجح / الفاشل</strong><p>${escHtml(tests.passed)} ناجح • ${escHtml(failed)} فاشل</p></div></div>
           <div class="diagnostic-check"><div><strong>آخر تشغيل</strong><p>${escHtml(when)}${tests.duration_seconds != null ? ` • ${escHtml(tests.duration_seconds)} ثانية` : ""}</p></div></div>
-          ${tests.failed_tests && tests.failed_tests.length ? `<div class="warn-box" style="margin-top:10px;">الاختبارات الفاشلة:<br>${tests.failed_tests.map(name => escHtml(name)).join("<br>")}</div>` : ""}`;
+          ${tests.failed_tests && tests.failed_tests.length ? `<div class="warn-box" style="margin-top:12px;">الاختبارات الفاشلة:<br>${tests.failed_tests.map(name => escHtml(name)).join("<br>")}</div>` : ""}`;
       }
       if (btn) {
         btn.disabled = Boolean(tests && tests.running);

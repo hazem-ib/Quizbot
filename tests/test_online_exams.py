@@ -705,7 +705,7 @@ console.log(JSON.stringify({ immediate, wrong, deferred, never }));
             "display: inline-flex; align-items: center; justify-content: center;",
             html)
         self.assertIn(
-            'style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;"',
+            'style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;"',
             html)
         # Correct/wrong shows instantly in every mode; only the
         # explanation text follows the mode setting.

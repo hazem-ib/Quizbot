@@ -327,7 +327,7 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
         self.assertIn("--bg: #000000;", css)
         self.assertIn("--surface: #1c1c1e;", css)
         self.assertIn("--accent: #0a84ff;", css)
-        self.assertIn("--radius-btn: 999px;", css)
+        self.assertIn("--radius-btn: 16px;", css)  # balanced radius, not exaggerated pill
         self.assertIn("linear-gradient(180deg, #2f9bff, #0a84ff)", css)
         self.assertNotIn("#9abaff", css)   # old pale periwinkle accent
         self.assertNotIn("#ffd60a", css)   # decorative yellow
