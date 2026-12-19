@@ -579,6 +579,26 @@ class ExamCrudTests(Base):
         self.assertIn("length: 90", html)
         self.assertIn("playExamAnswerSound(correct)", html)
 
+    def test_saved_collapsible_batch_save_and_instant_submit(self):
+        from pathlib import Path
+        html = Path("public/index.html").read_text(encoding="utf-8")
+        self.assertIn("saved-question-head", html)
+        self.assertIn("flushExamAnswerQueue", html)
+        self.assertIn("النتيجة فورية محليًا", html)
+        self.assertIn("items.slice(0, 50)", html)
+
+    def test_batch_answer_save_merges_without_snapshot(self):
+        from api.index import save_exam_answers_batch, ExamAnswersBatchReq, ExamAnswerItem
+        state = FakeState(fetchone=[(99,)])
+        result = self.run_as(
+            STUDENT, state, save_exam_answers_batch, 99,
+            ExamAnswersBatchReq(answers=[
+                ExamAnswerItem(question_id=i, selected_index=1)
+                for i in range(2160)]), "init")
+        self.assertEqual(result["count"], 2160)
+        sql = "\n".join(state.sql())
+        self.assertIn("answers = COALESCE(answers", sql)
+
     def test_empty_form_dates_and_bank_ids_accepted(self):
         req = OnlineExamSaveReq(title="x", bank_ids=None,
                                 opens_at="", closes_at="  ")
@@ -934,7 +954,7 @@ class AnswerSubmitTests(Base):
         state = FakeState(fetchone=[row])
         result = self.run_as(
             user, state, submit_exam_attempt, 99,
-            ExamSubmitReq(answers=answers), "init", now=now)
+            ExamSubmitReq(answers=answers, include_review=True), "init", now=now)
         return result, state
 
     def test_submit_score_pass_and_review_after_submit(self):

@@ -73,7 +73,7 @@ class _FakeBotApplication:
 
 
 class PdfExportJobTests(unittest.IsolatedAsyncioTestCase):
-    async def test_job_reports_real_stages_and_completes_both_deliveries(self):
+    async def test_job_default_sends_one_solved_pdf_only(self):
         question_rows = [(11, "Question", "A", "B", "", "", None, 1, "", "mcq", "", "")]
         bot_app = _FakeBotApplication()
         progress_updates = []
@@ -97,11 +97,27 @@ class PdfExportJobTests(unittest.IsolatedAsyncioTestCase):
                 {"name": "Sample Bank"},
             )
 
-        self.assertEqual(bot_app.bot.sent_documents, ["Sample_Bank_Solved.pdf", "Sample_Bank_Unsolved.pdf"])
+        self.assertEqual(bot_app.bot.sent_documents, ["Sample_Bank_Solved.pdf"])
         self.assertEqual(progress_updates[-1][1:4], ("completed", "completed", 100))
-        self.assertIn("building_unsolved", [update[2] for update in progress_updates])
-        self.assertIn("building_solved", [update[2] for update in progress_updates])
-        self.assertIn("sending_unsolved", [update[2] for update in progress_updates])
+        self.assertNotIn("building_unsolved", [u[2] for u in progress_updates])
+
+    async def test_job_explicit_opt_in_sends_unsolved_copy_too(self):
+        question_rows = [(11, "Question", "A", "B", "", "", None, 1, "", "mcq", "", "")]
+        bot_app = _FakeBotApplication()
+        request = ExportPdfReq(bank_id=7, question_ids=[11],
+                               ordered_question_ids=[11],
+                               include_unsolved_copy=True)
+        with (
+            patch("api.index.PooledConn", side_effect=lambda **kw: _FakePooledConn(question_rows, **kw)),
+            patch("api.index._update_pdf_export_job"),
+            patch("api.index.build_bank_pdf_bytes", return_value=b"pdf"),
+            patch("api.index.build_bot_app", return_value=bot_app),
+            patch("api.index.write_audit_log"),
+        ):
+            await _execute_pdf_export_job(93, request, {"user_id": 123},
+                                          {"name": "Sample Bank"})
+        self.assertEqual(bot_app.bot.sent_documents,
+                         ["Sample_Bank_Solved.pdf", "Sample_Bank_Unsolved.pdf"])
 
     async def test_job_records_failure_when_bank_is_empty(self):
         progress_updates = []

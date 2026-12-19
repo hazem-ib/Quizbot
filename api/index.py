@@ -2089,6 +2089,7 @@ class ExportPdfReq(BaseModel):
     question_ids: Optional[List[int]] = None
     ordered_question_ids: Optional[List[int]] = None
     shuffle_questions: bool = False
+    include_unsolved_copy: bool = False
     settings: Optional[Dict[str, Any]] = None
 
 
@@ -2277,6 +2278,11 @@ class ExamAnswerItem(BaseModel):
 
 class ExamSubmitReq(BaseModel):
     answers: List[ExamAnswerItem] = Field(default_factory=list)
+    include_review: bool = False
+
+
+class ExamAnswersBatchReq(BaseModel):
+    answers: List[ExamAnswerItem] = Field(default_factory=list, max_length=5000)
 
 
 class BroadcastButtonItem(BaseModel):
@@ -5635,29 +5641,18 @@ async def _execute_pdf_export_job(
             random.shuffle(shuffled_questions)
             cleaned_items = shuffled_questions
 
-        progress = 18
-        _update_pdf_export_job(
-            job_id,
-            "running",
-            "building_unsolved",
-            progress,
-            "جارٍ إنشاء النسخة غير المحلولة...",
-            exported_count,
-        )
-        unsolved_bytes = await run_in_threadpool(
-            _build_pdf_guarded, actor["user_id"],
-            bank["name"], cleaned_items, False, cfg,
-        )
-
+        include_unsolved = bool(getattr(req, "include_unsolved_copy", False))
+        unsolved_bytes = None
+        if include_unsolved and not unsolved_sent:
+            progress = 18
+            _update_pdf_export_job(job_id, "running", "building_unsolved",
+                progress, "جارٍ إنشاء النسخة غير المحلولة...", exported_count)
+            unsolved_bytes = await run_in_threadpool(
+                _build_pdf_guarded, actor["user_id"],
+                bank["name"], cleaned_items, False, cfg)
         progress = 48
-        _update_pdf_export_job(
-            job_id,
-            "running",
-            "building_solved",
-            progress,
-            "اكتملت النسخة غير المحلولة؛ جارٍ إنشاء النسخة المحلولة...",
-            exported_count,
-        )
+        _update_pdf_export_job(job_id, "running", "building_solved",
+            progress, "جارٍ إنشاء ملف PDF...", exported_count)
         solved_bytes = None
         if not solved_sent:
             solved_bytes = await run_in_threadpool(
@@ -5676,7 +5671,7 @@ async def _execute_pdf_export_job(
                 "running",
                 "sending_solved",
                 progress,
-                "اكتمل إنشاء الملفين؛ جارٍ إرسال النسخة المحلولة...",
+                "اكتمل إنشاء الملف؛ جارٍ إرساله...",
                 exported_count,
             )
             if not solved_sent:
@@ -5702,13 +5697,13 @@ async def _execute_pdf_export_job(
                 "running",
                 "sending_unsolved",
                 progress,
-                "تم إرسال النسخة المحلولة؛ جارٍ إرسال النسخة غير المحلولة...",
+                "تم إرسال ملف PDF؛ جارٍ تسجيل العملية...",
                 exported_count,
                 "",
                 True,
                 False,
             )
-            if not unsolved_sent:
+            if include_unsolved and not unsolved_sent:
                 try:
                     await bot_app.bot.send_document(
                         chat_id=actor["user_id"],
@@ -5729,7 +5724,7 @@ async def _execute_pdf_export_job(
             "running",
             "saving",
             progress,
-            "تم إرسال الملفين؛ جارٍ تسجيل العملية...",
+            "تم الإرسال؛ جارٍ تسجيل العملية...",
             exported_count,
         )
         write_audit_log(
@@ -5743,7 +5738,7 @@ async def _execute_pdf_export_job(
             "completed",
             "completed",
             progress,
-            "اكتمل التصدير وإرسال الملفين بنجاح.",
+            "اكتمل التصدير والإرسال بنجاح.",
             exported_count,
             "",
             True,
@@ -7964,7 +7959,7 @@ def _exam_review(snapshot, answers) -> List[Dict[str, Any]]:
     return review
 
 
-def _exam_result_response(attempt, snapshot, answers):
+def _exam_result_response(attempt, snapshot, answers, include_review=True):
     result = {
         "submitted": True,
         "attempt_id": attempt["id"],
@@ -7978,7 +7973,8 @@ def _exam_result_response(attempt, snapshot, answers):
             "percent": attempt.get("percent"),
             "passed": attempt.get("passed"),
         })
-    result["review"] = _exam_review(snapshot, answers)
+    if include_review:
+        result["review"] = _exam_review(snapshot, answers)
     return result
 
 
@@ -8228,6 +8224,52 @@ def answer_exam_attempt(
     }
 
 
+@app.post("/api/exam_attempts/{attempt_id}/answers")
+@app.post("/exam_attempts/{attempt_id}/answers")
+def save_exam_answers_batch(
+    attempt_id: int,
+    req: ExamAnswersBatchReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Compact batched answer save.
+
+    Each single-answer save used to load the whole question snapshot
+    (2160 questions) under a row lock and rewrite all answers, so
+    rapid answering serialized on the lock and timed out. This merges
+    only the changed answers in SQL without touching the snapshot.
+    """
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    patch = {}
+    for item in req.answers:
+        entry = {}
+        if item.selected_index is not None:
+            entry["selected_index"] = item.selected_index
+        if item.text:
+            entry["text"] = item.text[:4000]
+        if entry:
+            patch[str(item.question_id)] = entry
+    if not patch:
+        return {"saved": True, "count": 0}
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE online_exam_attempts
+                   SET answers = COALESCE(answers, '{}'::jsonb) || %s::jsonb
+                   WHERE id = %s AND user_id = %s AND submitted_at IS NULL
+                     AND (expires_at IS NULL OR expires_at > NOW())
+                   RETURNING id""",
+                (json.dumps(patch, ensure_ascii=False), attempt_id,
+                 user["user_id"]),
+            )
+            if not c.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="تعذر حفظ الإجابات: المحاولة غير متاحة أو انتهت مدتها.")
+        conn.commit()
+    return {"saved": True, "count": len(patch)}
+
+
 @app.post("/api/exam_attempts/{attempt_id}/submit")
 @app.post("/exam_attempts/{attempt_id}/submit")
 def submit_exam_attempt(
@@ -8251,7 +8293,7 @@ def submit_exam_attempt(
                         "score": score, "total_mcq": total,
                         "percent": percent, "passed": passed,
                     })
-                return _exam_result_response(attempt, snapshot, answers)
+                return _exam_result_response(attempt, snapshot, answers, req.include_review)
             expires_at = _aware_dt(attempt["expires_at"])
             expired = bool(expires_at and now >= expires_at)
             if not expired:
@@ -8279,7 +8321,7 @@ def submit_exam_attempt(
         "passed": passed,
         "submitted_at": now,
     })
-    return _exam_result_response(attempt, snapshot, answers)
+    return _exam_result_response(attempt, snapshot, answers, req.include_review)
 
 
 @app.get("/api/exam_attempts/{attempt_id}/review")
