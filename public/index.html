@@ -1283,6 +1283,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
 .saved-question-head .saved-question-text { flex:1; }
 .saved-question-head[aria-expanded="true"] .saved-question-chevron { transform:rotate(180deg); }
 .exam-back-btn { width:auto; margin-bottom:12px; }
+.exam-pane-slider { margin-bottom:14px; }
+.exam-pane-item { position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:.78rem; font-weight:600; cursor:pointer; padding:8px 4px; border-radius:999px; user-select:none; transition:color .18s; }
+.exam-pane-item.active { color:#0a84ff; font-weight:800; }
+.exam-pane-item .ico { width:21px; height:21px; }
+.exam-pane-item span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.15; }
 @media (prefers-reduced-motion: reduce) { .collapsible-chevron, .saved-question-chevron { transition:none; } }
 
 /* ===== Unified button system (QA pass) =====
@@ -2050,6 +2055,19 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
 
       <div id="examStudentSection">
         <div id="examListView">
+          <nav class="nav-bar exam-pane-slider" id="examPaneSlider" aria-label="أقسام الاختبارات الإلكترونية">
+            <div class="nav-liquid-lens" id="examPaneLens"></div>
+            <div class="exam-pane-item active" data-exam-pane="exams" onclick="switchExamPane('exams', this)">
+              <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات</span>
+            </div>
+            <div class="exam-pane-item" data-exam-pane="history" onclick="switchExamPane('history', this)">
+              <svg class="ico"><use href="#i-log"/></svg><span>السجل</span>
+            </div>
+            <div class="exam-pane-item" data-exam-pane="saved" onclick="switchExamPane('saved', this)">
+              <svg class="ico"><use href="#i-bookmark"/></svg><span>الأسئلة المحفوظة</span>
+            </div>
+          </nav>
+          <div id="examPaneExams">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
               <h3 id="examStudentHeading" style="margin:0;"><svg class="ico"><use href="#i-exam"/></svg> اختر الاختبار الذي تريد التدرب عليه</h3>
@@ -2063,8 +2081,13 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             <div id="examStudentList"></div>
           </div>
           <div id="examResumeSection"></div>
-          <div id="examHistorySection"></div>
-          <div id="savedQuestionsSection"></div>
+          </div>
+          <div id="examPaneHistory" style="display:none;">
+            <div id="examHistorySection"></div>
+          </div>
+          <div id="examPaneSaved" style="display:none;">
+            <div id="savedQuestionsSection"></div>
+          </div>
         </div>
         <div id="examSectionChooser" style="display:none;"></div>
       </div>
@@ -4576,16 +4599,27 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     }
 
     let examSetupState = null;
-    let examHistoryOpen = false;
-    let savedQuestionsOpen = false;
-    function toggleCollapsibleSection(kind, btn) {
-      const body = btn.nextElementSibling;
-      const open = body.hidden;
-      body.hidden = !open;
-      btn.setAttribute("aria-expanded", String(open));
-      if (kind === "history") examHistoryOpen = open;
-      if (kind === "saved") savedQuestionsOpen = open;
+    function switchExamPane(name, el) {
+      const panes = { exams: "examPaneExams", history: "examPaneHistory", saved: "examPaneSaved" };
+      for (const [key, id] of Object.entries(panes)) {
+        const pane = document.getElementById(id);
+        if (pane) pane.style.display = key === name ? "block" : "none";
+      }
+      const slider = document.getElementById("examPaneSlider");
+      if (!slider) return;
+      slider.querySelectorAll(".exam-pane-item").forEach(item =>
+        item.classList.toggle("active", item.dataset.examPane === name));
+      const active = el || slider.querySelector(`[data-exam-pane="${name}"]`);
+      const lens = document.getElementById("examPaneLens");
+      if (active && lens) {
+        lens.style.width = `${active.offsetWidth}px`;
+        lens.style.transform = `translateX(${active.offsetLeft - 5}px)`;
+      }
     }
+    window.addEventListener("resize", () => {
+      const active = document.querySelector("#examPaneSlider .exam-pane-item.active");
+      if (active) switchExamPane(active.dataset.examPane, active);
+    });
     function backFromExamSetup() {
       const box = document.getElementById("examSectionChooser");
       const listView = document.getElementById("examListView");
@@ -4742,14 +4776,10 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         const visible = needle ? items.filter(item =>
           `${item.text || ""} ${item.category || ""} ${item.bank_name || ""}`
             .toLowerCase().includes(needle)) : items;
-        if (filterText) savedQuestionsOpen = true;
         box.innerHTML = `
           <div class="card">
-            <button type="button" class="collapsible-head" aria-expanded="${savedQuestionsOpen}" onclick="toggleCollapsibleSection('saved', this)">
-              <span class="collapsible-title"><svg class="ico"><use href="#i-bookmark"/></svg> الأسئلة المحفوظة (${escHtml(items.length)})</span>
-              <svg class="collapsible-chevron"><use href="#i-chevron-down"/></svg>
-            </button>
-            <div class="collapsible-body" ${savedQuestionsOpen ? "" : "hidden"}>
+            <h3><svg class="ico"><use href="#i-bookmark"/></svg> الأسئلة المحفوظة (${escHtml(items.length)})</h3>
+            <div>
             ${items.length ? `
             <input type="search" placeholder="ابحث في الأسئلة المحفوظة…" value="${escHtml(filterText)}"
               oninput="loadSavedQuestions(this.value)" style="margin-bottom:10px;" />
@@ -4860,11 +4890,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         }
         box.innerHTML = `
           <div class="card">
-            <button type="button" class="collapsible-head" aria-expanded="${examHistoryOpen}" onclick="toggleCollapsibleSection('history', this)">
-              <span class="collapsible-title"><svg class="ico"><use href="#i-log"/></svg> سجل اختباراتي السابقة</span>
-              <svg class="collapsible-chevron"><use href="#i-chevron-down"/></svg>
-            </button>
-            <div class="collapsible-body" ${examHistoryOpen ? "" : "hidden"}>
+            <h3><svg class="ico"><use href="#i-log"/></svg> سجل اختباراتي السابقة</h3>
+            <div>
             ${history.length ? history.map(item => `
             <div class="exam-review-item">
               <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
@@ -4900,7 +4927,6 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       if (!confirmed) return;
       try {
         await api(`/api/exam_attempts/${attemptId}`, { method: "DELETE" });
-        examHistoryOpen = true;
         showToast("حُذفت المحاولة من سجل اختباراتك.", 3000, "success");
         loadExamHistory();
       } catch (e) { showToast(e.message, 3800, "error"); }

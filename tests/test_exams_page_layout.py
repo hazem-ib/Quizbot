@@ -13,16 +13,16 @@ class ExamsPageLayoutTests(unittest.TestCase):
         self.assertIn("اختر اختبارًا لبدء التدريب. تُحفظ إجاباتك تلقائيًا", HTML)
         self.assertNotIn("اختر الاختبار المناسب وابدأ الحل مباشرة هنا", HTML)
 
-    def test_history_and_saved_collapsed_by_default_with_chevrons(self):
-        self.assertIn("let examHistoryOpen = false;", HTML)
-        self.assertIn("let savedQuestionsOpen = false;", HTML)
-        self.assertIn("toggleCollapsibleSection('history', this)", HTML)
-        self.assertIn("toggleCollapsibleSection('saved', this)", HTML)
+    def test_glass_slider_panes_with_chevrons_on_saved_questions(self):
+        self.assertIn('id="examPaneSlider"', HTML)
+        self.assertIn("nav-bar exam-pane-slider", HTML)
+        for pane in ("exams", "history", "saved"):
+            self.assertIn(f'data-exam-pane="{pane}"', HTML)
+        self.assertIn("switchExamPane", HTML)
         self.assertIn('id="i-chevron-down"', HTML)
         self.assertIn('id="i-bookmark"', HTML)
-        self.assertIn("#i-log", HTML)
-        # Saved questions themselves carry a chevron too.
         self.assertIn("saved-question-chevron", HTML)
+        self.assertNotIn("toggleCollapsibleSection", HTML)
 
     def test_setup_replaces_page_with_back_button(self):
         self.assertIn('id="examListView"', HTML)
