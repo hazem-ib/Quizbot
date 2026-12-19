@@ -207,9 +207,11 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn('node.tagName === "SELECT"', self.html)
 
     def test_no_sound_effects_at_all(self):
-        # Owner request (explicit reversal of the old always-on rule):
-        # all WebAudio sounds removed, and no on/off toggle either.
-        for needle in ("AudioContext", "createOscillator", "playSound",
+        # Owner request: no general sounds and no on/off toggle; the
+        # only exception (2026-12-19) is the short correct/wrong
+        # answer sound in the exam runner.
+        self.assertIn("playExamAnswerSound", self.html)
+        for needle in ("playSound",
                        "ensureAudioContext", "quizbot_sound_enabled",
                        "soundToggleBtn", "toggleSoundEffects"):
             with self.subTest(needle=needle):
