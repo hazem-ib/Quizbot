@@ -1341,6 +1341,19 @@ body.exam-pane-bottom #examListView {
 .exam-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .exam-card-head h3 { flex:1; min-width:0; margin:0; line-height:1.45; }
 .exam-refresh-btn { flex:0 0 auto; align-self:center; white-space:nowrap; }
+.history-item { padding:14px; margin-top:12px; border-radius:20px; background:linear-gradient(160deg, rgba(58,62,74,.55), rgba(38,40,46,.88)); border:1px solid rgba(255,255,255,.09); box-shadow:inset 0 1px 0 rgba(255,255,255,.07); }
+.history-item.is-selected { border-color:rgba(10,132,255,.65); background:rgba(10,132,255,.12); }
+.history-meta-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+.history-meta { background:rgba(0,0,0,.18); border-radius:14px; padding:9px 11px; min-width:0; }
+.history-meta small { display:block; color:var(--hint); font-size:.72rem; margin-bottom:3px; }
+.history-meta strong { display:block; font-size:.9rem; line-height:1.45; overflow-wrap:anywhere; }
+.history-select-toggle { flex:0 0 auto; width:28px; height:28px; border-radius:50%; display:grid; place-items:center; border:1.5px solid rgba(255,255,255,.28); background:transparent; color:#fff; font-weight:900; cursor:pointer; }
+.history-item.is-selected .history-select-toggle { background:var(--accent); border-color:var(--accent); }
+.history-delete-options { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.history-delete-options .btn { flex:1 1 0; }
+.saved-actions { display:flex; gap:8px; margin-top:14px; }
+.saved-actions .btn { flex:1 1 0; min-width:0; }
+.saved-search { margin-bottom:12px; }
 #examStudentHint { margin-top:12px; }
 @media (prefers-reduced-motion: reduce) { .collapsible-chevron, .saved-question-chevron { transition:none; } }
 
@@ -4877,19 +4890,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             <h3><svg class="ico"><use href="#i-bookmark"/></svg> الأسئلة المحفوظة (${escHtml(items.length)})</h3>
             <div>
             ${items.length ? `
-            <input type="search" placeholder="ابحث في الأسئلة المحفوظة…" value="${escHtml(filterText)}"
-              oninput="loadSavedQuestions(this.value)" style="margin-bottom:10px;" />
-            <label style="display:block; margin-bottom:10px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
-              <input type="number" min="0" max="3600" id="savedQuizQuestionSeconds" value="0" />
-            </label>
-            <div class="row-actions" style="margin-bottom:10px;">
-              <button class="btn btn-primary-glass" onclick="startSavedQuestionsQuiz(this)">
-                <svg class="ico"><use href="#i-exam"/></svg> بدء اختبار على الأسئلة المحفوظة
-              </button>
-              <button class="btn btn-outline" onclick="exportSavedQuestionsPdf(this)">
-                تصدير الأسئلة المحفوظة PDF (محلولة وغير محلولة)
-              </button>
-            </div>
+            <input type="search" class="saved-search" placeholder="ابحث في الأسئلة المحفوظة…" value="${escHtml(filterText)}"
+              oninput="loadSavedQuestions(this.value)" />
             ${visible.map(item => `
             <div class="exam-review-item">
               <button type="button" class="saved-question-head" aria-expanded="false"
@@ -4912,25 +4914,58 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
                 onclick="toggleSaveQuestion(${safeIdArg(item.question_id)}, this)">إزالة من المحفوظة</button>
               </div>
             </div>`).join("") || `<div style="color:var(--hint);">لا توجد نتائج مطابقة لبحثك.</div>`}
+            <div class="saved-actions">
+              <button class="btn btn-primary-glass" onclick="showSavedQuizSetup()">
+                <svg class="ico"><use href="#i-exam"/></svg> اختبر عليهم
+              </button>
+              <button class="btn btn-outline" onclick="exportSavedQuestionsPdf(this)">
+                <svg class="ico"><use href="#i-download"/></svg> تصدير PDF
+              </button>
+            </div>
             ` : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8;">لا توجد أسئلة محفوظة بعد. اضغط «حفظ السؤال» أثناء الاختبار لحفظ أي سؤال هنا.</div>`}
             </div>
           </div>`;
       } catch (e) { /* المحفوظة إضافية */ }
     }
+    function showSavedQuizSetup() {
+      const box = document.getElementById("savedQuestionsSection");
+      if (!box) return;
+      box.innerHTML = `
+        <button class="btn btn-sm btn-outline exam-back-btn" onclick="loadSavedQuestions()">
+          <svg class="ico ico-sm"><use href="#i-back"/></svg> رجوع
+        </button>
+        <div class="card">
+          <h3><svg class="ico"><use href="#i-exam"/></svg> إعداد اختبار الأسئلة المحفوظة</h3>
+          <label>مدة الاختبار بالدقائق (0 = بدون مؤقّت):
+            <input type="number" min="0" max="1440" id="savedQuizDurationMinutes" value="0" />
+          </label>
+          <label>مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
+            <input type="number" min="0" max="3600" id="savedQuizQuestionSeconds" value="0" />
+          </label>
+          <button class="btn btn-primary-glass" onclick="startSavedQuestionsQuiz(this)">
+            <svg class="ico"><use href="#i-exam"/></svg> بدء اختبار على الأسئلة المحفوظة
+          </button>
+        </div>`;
+      document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+    }
     async function startSavedQuestionsQuiz(btn) {
       const input = document.getElementById("savedQuizQuestionSeconds");
       const questionSeconds = input
         ? Math.max(0, Math.min(3600, Math.round(Number(input.value) || 0))) : 0;
+      const durationInput = document.getElementById("savedQuizDurationMinutes");
+      const durationMinutes = durationInput
+        ? Math.max(0, Math.min(1440, Math.round(Number(durationInput.value) || 0))) : 0;
       if (btn) btn.disabled = true;
       try {
         const data = await api("/api/saved-questions/attempt", {
           method: "POST",
-          body: JSON.stringify({ question_seconds: questionSeconds }),
+          body: JSON.stringify({ question_seconds: questionSeconds,
+            duration_minutes: durationMinutes }),
         });
         const attempt = data.attempt || data;
         openExamAttempt(data, attempt.exam_id, {
           id: attempt.exam_id, title: "الأسئلة المحفوظة",
-          duration_minutes: 0, question_seconds: questionSeconds,
+          duration_minutes: durationMinutes, question_seconds: questionSeconds,
           explanation_mode: "after_question",
         });
       } catch (e) {
@@ -4948,7 +4983,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       } catch (e) {
         showToast(e.message, 4600, "error");
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "تصدير الأسئلة المحفوظة PDF (محلولة وغير محلولة)"; }
+        if (btn) { btn.disabled = false; btn.innerHTML = `<svg class="ico"><use href="#i-download"/></svg> تصدير PDF`; }
       }
     }
     async function discardPendingAttempt(attemptId, examId) {
@@ -4984,48 +5019,103 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             </div>
           </div>` : "";
         }
-        box.innerHTML = `
-          <div class="card">
-            <h3><svg class="ico"><use href="#i-log"/></svg> سجل اختباراتي السابقة</h3>
-            <div>
-            ${history.length ? history.map(item => `
-            <div class="exam-review-item">
-              <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
-                <strong style="line-height:1.7;">${escHtml(item.exam_title || "اختبار إلكتروني")}</strong>
-                ${item.percent != null ? `<span class="badge">${escHtml(Math.round(Number(item.percent) * 10) / 10)}٪</span>` : ""}
-              </div>
-              <div style="color:var(--hint); font-size:.82rem; line-height:1.8;">
-                ${item.section_title ? `المحاضرة أو العنوان: ${escHtml(item.section_title)}<br>` : ""}
-                ${item.excluded_categories && item.excluded_categories.length ? `تصنيفات مستبعدة: ${escHtml(item.excluded_categories.join("، "))}<br>` : ""}
-                ${item.score != null ? `الدرجة: ${escHtml(item.score)}${item.total_mcq != null ? ` من ${escHtml(item.total_mcq)}` : ""} · ` : ""}
-                ${item.submitted_at ? `التاريخ: ${escHtml(new Date(item.submitted_at).toLocaleString("ar-EG"))}` : "محاولة غير مسلَّمة بعد"}
-                ${item.duration_seconds != null ? ` · الوقت المستغرق: ${escHtml(Math.floor(item.duration_seconds / 60))} دقيقة و${escHtml(item.duration_seconds % 60)} ثانية` : ""}
-              </div>
-              <div class="row-actions" style="margin-top:8px;">
-                ${item.submitted ? `<button class="btn btn-sm btn-outline" onclick="reviewHistoryAttempt(${safeIdArg(item.attempt_id)})">مراجعة الإجابات</button>` : ""}
-                ${item.exam_status === "published" ? `<button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(item.exam_id)})">إعادة الاختبار</button>` : ""}
-                <button class="btn btn-sm btn-danger" onclick="deleteHistoryAttempt(${safeIdArg(item.attempt_id)})">
-                  <svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف من السجل
-                </button>
-              </div>
-            </div>`).join("") : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8;">لا توجد اختبارات سابقة بعد. ستظهر هنا نتائج اختباراتك فور تسليمها.</div>`}
-            </div>
-          </div>`;
+        examHistoryCache = history;
+        renderExamHistory();
       } catch (e) { /* السجل إضافي، لا يعطل قائمة الاختبارات */ }
     }
-    async function deleteHistoryAttempt(attemptId) {
+    let examHistoryCache = [];
+    let historyDeleteMode = ""; // "" | "options" | "select"
+    let historySelectedIds = new Set();
+    function renderExamHistory() {
+      const box = document.getElementById("examHistorySection");
+      if (!box) return;
+      const history = examHistoryCache;
+      box.innerHTML = `
+        <div class="card">
+          <div class="exam-card-head">
+            <h3><svg class="ico"><use href="#i-log"/></svg> سجل اختباراتي السابقة</h3>
+            ${history.length && !historyDeleteMode ? `
+            <button class="btn btn-sm btn-danger exam-refresh-btn" onclick="openHistoryDeleteOptions()">
+              <svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف
+            </button>` : ""}
+          </div>
+          ${historyDeleteMode === "options" ? `
+          <div class="history-delete-options">
+            <button class="btn btn-danger" onclick="deleteAllHistory()">حذف الكل</button>
+            <button class="btn btn-outline" onclick="startHistorySelection()">تحديد محاولات</button>
+            <button class="btn btn-outline" onclick="cancelHistoryDelete()">إلغاء</button>
+          </div>` : ""}
+          ${historyDeleteMode === "select" ? `
+          <div class="history-delete-options">
+            <button class="btn btn-danger" ${historySelectedIds.size ? "" : "disabled"}
+              onclick="deleteSelectedHistory()">حذف المحدد (${escHtml(historySelectedIds.size)})</button>
+            <button class="btn btn-outline" onclick="cancelHistoryDelete()">إلغاء</button>
+          </div>` : ""}
+          ${history.length ? history.map(item => `
+          <div class="history-item ${historySelectedIds.has(String(item.attempt_id)) ? "is-selected" : ""}">
+            <div style="display:flex; justify-content:space-between; gap:10px; align-items:center;">
+              <strong style="font-size:1rem; line-height:1.6; min-width:0;">${escHtml(item.exam_title || "اختبار إلكتروني")}</strong>
+              ${historyDeleteMode === "select" ? `
+              <button type="button" class="history-select-toggle"
+                aria-pressed="${historySelectedIds.has(String(item.attempt_id))}"
+                aria-label="تحديد هذه المحاولة للحذف"
+                onclick="toggleHistorySelection(${safeIdArg(item.attempt_id)})">${historySelectedIds.has(String(item.attempt_id)) ? "✓" : ""}</button>`
+              : item.percent != null ? `<span class="badge">${escHtml(Math.round(Number(item.percent) * 10) / 10)}٪</span>` : ""}
+            </div>
+            ${item.section_title ? `<div style="color:var(--hint); font-size:.82rem; margin-top:4px;">المحاضرة أو العنوان: ${escHtml(item.section_title)}</div>` : ""}
+            ${item.excluded_categories && item.excluded_categories.length ? `<div style="color:var(--hint); font-size:.82rem; margin-top:2px;">تصنيفات مستبعدة: ${escHtml(item.excluded_categories.join("، "))}</div>` : ""}
+            <div class="history-meta-grid">
+              <div class="history-meta"><small>الدرجة</small><strong>${item.score != null ? `${escHtml(item.score)}${item.total_mcq != null ? ` من ${escHtml(item.total_mcq)}` : ""}` : "—"}</strong></div>
+              <div class="history-meta"><small>النسبة</small><strong>${item.percent != null ? `${escHtml(Math.round(Number(item.percent) * 10) / 10)}٪` : "—"}</strong></div>
+              <div class="history-meta"><small>التاريخ</small><strong>${item.submitted_at ? escHtml(new Date(item.submitted_at).toLocaleString("ar-EG")) : "غير مسلَّمة بعد"}</strong></div>
+              <div class="history-meta"><small>الوقت المستغرق</small><strong>${item.duration_seconds != null ? `${escHtml(Math.floor(item.duration_seconds / 60))} دقيقة و${escHtml(item.duration_seconds % 60)} ثانية` : "—"}</strong></div>
+            </div>
+            ${historyDeleteMode !== "select" ? `
+            <div class="row-actions" style="margin-top:12px;">
+              ${item.submitted ? `<button class="btn btn-sm btn-outline" onclick="reviewHistoryAttempt(${safeIdArg(item.attempt_id)})">مراجعة الإجابات</button>` : ""}
+              ${item.exam_status === "published" ? `<button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(item.exam_id)})">إعادة الاختبار</button>` : ""}
+            </div>` : ""}
+          </div>`).join("") : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8; margin-top:12px;">لا توجد اختبارات سابقة بعد. ستظهر هنا نتائج اختباراتك فور تسليمها.</div>`}
+        </div>`;
+    }
+    function openHistoryDeleteOptions() { historyDeleteMode = "options"; renderExamHistory(); }
+    function startHistorySelection() {
+      historyDeleteMode = "select"; historySelectedIds = new Set(); renderExamHistory();
+    }
+    function cancelHistoryDelete() {
+      historyDeleteMode = ""; historySelectedIds = new Set(); renderExamHistory();
+    }
+    function toggleHistorySelection(attemptId) {
+      const key = String(attemptId);
+      if (historySelectedIds.has(key)) historySelectedIds.delete(key);
+      else historySelectedIds.add(key);
+      renderExamHistory();
+    }
+    async function deleteHistoryBulk(payload, title, message, actionLabel) {
       const confirmed = await requestSwipeConfirmation({
-        title: "حذف هذه المحاولة من السجل",
-        message: "ستُحذف هذه المحاولة وحدها نهائيًا من سجل اختباراتك، ولن تتأثر بقية المحاولات.",
-        actionLabel: "حذف المحاولة",
-        danger: true,
+        title, message, actionLabel, danger: true,
       });
       if (!confirmed) return;
       try {
-        await api(`/api/exam_attempts/${attemptId}`, { method: "DELETE" });
-        showToast("حُذفت المحاولة من سجل اختباراتك.", 3000, "success");
+        const data = await api("/api/exams/history/delete", {
+          method: "POST", body: JSON.stringify(payload),
+        });
+        historyDeleteMode = ""; historySelectedIds = new Set();
+        showToast(`حُذفت ${data.deleted || 0} محاولة من سجل اختباراتك.`, 3200, "success");
         loadExamHistory();
       } catch (e) { showToast(e.message, 3800, "error"); }
+    }
+    function deleteAllHistory() {
+      return deleteHistoryBulk({ all: true }, "حذف سجل الاختبارات بالكامل",
+        "ستُحذف جميع محاولاتك نهائيًا من السجل، ولن يمكن التراجع عن هذا الإجراء.",
+        "حذف الكل");
+    }
+    function deleteSelectedHistory() {
+      const ids = Array.from(historySelectedIds).map(Number).filter(Number.isFinite);
+      if (!ids.length) return;
+      return deleteHistoryBulk({ attempt_ids: ids }, "حذف المحاولات المحددة",
+        `ستُحذف ${ids.length} محاولة محددة نهائيًا من سجل اختباراتك، ولن تتأثر بقية المحاولات.`,
+        "حذف المحدد");
     }
     async function reviewHistoryAttempt(attemptId) {
       try {

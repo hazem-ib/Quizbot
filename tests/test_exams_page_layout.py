@@ -88,12 +88,21 @@ class ExamCardAndStatesTests(unittest.TestCase):
 
 
 class HistoryDeleteTests(unittest.TestCase):
-    def test_delete_single_own_attempt_with_confirmation(self):
+    def test_history_one_delete_button_all_or_selected_with_confirmation(self):
         api = (pathlib.Path(__file__).resolve().parents[1] / "api" / "index.py").read_text(encoding="utf-8")
-        self.assertIn("WHERE id = %s AND user_id = %s", api)
-        self.assertIn("حذف من السجل", HTML)
-        self.assertIn("deleteHistoryAttempt", HTML)
-        self.assertIn("ستُحذف هذه المحاولة وحدها نهائيًا", HTML)
+        self.assertIn("WHERE user_id = %s AND id = ANY(%s)", api)
+        self.assertIn('"/api/exams/history/delete"', api)
+        self.assertIn("openHistoryDeleteOptions", HTML)
+        self.assertIn("حذف الكل", HTML)
+        self.assertIn("تحديد محاولات", HTML)
+        self.assertIn("حذف المحدد", HTML)
+        self.assertIn("cancelHistoryDelete", HTML)
+        self.assertNotIn("deleteHistoryAttempt", HTML)
+        # Clean attempt card: score/percent/date/duration in a grid,
+        # not one stacked run of text.
+        self.assertIn("history-meta-grid", HTML)
+        for label in ("الدرجة", "النسبة", "التاريخ", "الوقت المستغرق"):
+            self.assertIn(f"<small>{label}</small>", HTML)
 
 
 class SavedQuizTests(unittest.TestCase):
@@ -103,6 +112,22 @@ class SavedQuizTests(unittest.TestCase):
         self.assertIn("startSavedQuestionsQuiz", HTML)
         self.assertIn('"/api/saved-questions/attempt"', api)
         self.assertIn("savedQuizQuestionSeconds", HTML)
+
+    def test_saved_order_search_questions_then_actions_and_time_setup(self):
+        saved = HTML.split("async function loadSavedQuestions", 1)[1].split(
+            "function showSavedQuizSetup", 1)[0]
+        self.assertLess(saved.index('class="saved-search"'),
+                        saved.index("visible.map"))
+        self.assertLess(saved.index("visible.map"),
+                        saved.index('class="saved-actions"'))
+        self.assertIn("اختبر عليهم", saved)
+        self.assertIn("تصدير PDF", saved)
+        self.assertIn("function showSavedQuizSetup()", HTML)
+        self.assertIn('id="savedQuizDurationMinutes"', HTML)
+        self.assertIn('id="savedQuizQuestionSeconds"', HTML)
+        api = (pathlib.Path(__file__).resolve().parents[1] / "api" / "index.py").read_text(encoding="utf-8")
+        self.assertIn("duration_minutes: int = 0", api)
+        self.assertIn("expires_at = now + timedelta(minutes=duration_minutes)", api)
 
 
 class VisitorModeTests(unittest.TestCase):
