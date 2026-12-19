@@ -1137,6 +1137,96 @@ html.android .toast {
   box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.14);
 }
 html.android body { background-attachment: scroll; }
+
+/* ===== Electronic exams + permission blur ===== */
+/* Denied tab: real children are hidden outright (never blurred real
+   data); only generated empty skeleton placeholders are blurred. */
+.tab.perm-denied > *:not(.perm-blur-overlay) { display: none !important; }
+.perm-blur-overlay { position: relative; min-height: 420px; }
+.perm-blur-fake { filter: blur(7px); opacity: .75; pointer-events: none; user-select: none; }
+.perm-blur-fake .skeleton-card::after { display: none; animation: none; }
+.perm-blur-message {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 18px;
+}
+.perm-blur-card {
+  max-width: 420px; width: 100%; text-align: center; padding: 26px 22px;
+  background: var(--glass-bg); border: var(--glass-border); border-radius: 28px;
+  box-shadow: var(--glass-shadow), var(--glass-lens-highlight);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+}
+html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.perm-blur-icon {
+  width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 16px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(150deg, #2f9bff, #0a64d8);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
+}
+.perm-blur-icon .ico { width: 27px; height: 27px; }
+.perm-blur-card h3 { margin: 0 0 10px; font-size: 1.05rem; line-height: 1.6; }
+.perm-blur-card p { margin: 0 0 18px; color: var(--hint); font-size: .88rem; line-height: 1.7; }
+
+.exam-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.exam-form-grid > div { min-width: 0; }
+.exam-form-grid input { min-width: 0; }
+@media (max-width: 420px) { .exam-form-grid { grid-template-columns: 1fr 1fr; gap: 0 9px; } }
+.exam-meta-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.exam-status-draft { background: rgba(255,255,255,.08); color: #d1d1d6; }
+.exam-status-published { background: rgba(48,209,88,.16); color: var(--success); }
+.exam-status-closed { background: rgba(255,69,58,.15); color: var(--danger); }
+.exam-reason { margin-top: 10px; color: #64b5ff; font-size: .82rem; line-height: 1.6; }
+.exam-results-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.exam-results-table th { color: var(--hint); font-weight: 600; text-align: right; padding: 8px 6px; border-bottom: .5px solid var(--hairline); white-space: nowrap; }
+.exam-results-table td { padding: 10px 6px; border-bottom: .5px solid var(--hairline); vertical-align: middle; }
+.exam-results-table tbody tr { cursor: pointer; }
+.exam-results-table tbody tr:active td { background: rgba(255,255,255,.04); }
+.exam-table-wrap { overflow-x: auto; }
+.exam-pass { color: var(--success); font-weight: 700; }
+.exam-fail { color: var(--danger); font-weight: 700; }
+
+.exam-runner-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.exam-timer {
+  flex-shrink: 0; direction: ltr; font-variant-numeric: tabular-nums; font-weight: 800;
+  background: var(--accent-soft); color: #64b5ff; border-radius: 999px; padding: 7px 14px; font-size: .92rem;
+}
+.exam-timer.is-low { background: rgba(255,69,58,.16); color: var(--danger); }
+.exam-progress-track { height: 7px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; margin: 12px 0 6px; }
+.exam-progress-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.exam-question-text { font-size: 1.02rem; font-weight: 700; line-height: 1.75; margin: 12px 0 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.exam-option {
+  width: 100%; display: flex; align-items: flex-start; gap: 11px; text-align: right;
+  background: var(--surface-2); color: var(--text); border: 1.5px solid transparent;
+  border-radius: 18px; padding: 14px 15px; margin-bottom: 9px; cursor: pointer;
+  font-size: .93rem; line-height: 1.6; overflow-wrap: anywhere;
+}
+.exam-option .exam-option-letter {
+  flex-shrink: 0; width: 27px; height: 27px; border-radius: 50%;
+  background: rgba(255,255,255,.09); color: #d1d1d6;
+  display: grid; place-items: center; font-size: .78rem; font-weight: 800;
+}
+.exam-option.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+.exam-option.is-selected .exam-option-letter { background: var(--accent); color: #fff; }
+.exam-option.is-correct { border-color: rgba(48,209,88,.65); background: rgba(48,209,88,.15); }
+.exam-option.is-correct .exam-option-letter { background: var(--success); color: #fff; }
+.exam-option.is-wrong { border-color: rgba(255,69,58,.6); background: rgba(255,69,58,.13); }
+.exam-option.is-wrong .exam-option-letter { background: var(--danger); color: #fff; }
+.exam-option:disabled { cursor: default; opacity: 1; }
+.exam-feedback { border-radius: 16px; padding: 12px 14px; font-size: .87rem; line-height: 1.7; margin: 4px 0 12px; }
+.exam-feedback.is-correct { background: rgba(48,209,88,.13); color: #a7f0bc; }
+.exam-feedback.is-wrong { background: rgba(255,69,58,.12); color: #ffb3ad; }
+.exam-numbers { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 4px; }
+.exam-number-btn {
+  width: 38px; height: 38px; border-radius: 50%; border: .5px solid rgba(255,255,255,.16);
+  background: rgba(120,130,150,.18); color: #d1d1d6; font-weight: 700; font-size: .82rem; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.exam-number-btn.is-answered { background: var(--accent-soft); color: #64b5ff; border-color: rgba(10,132,255,.5); }
+.exam-number-btn.is-current { background: var(--accent); color: #fff; border-color: var(--accent); }
+.exam-nav-row { display: flex; gap: 8px; margin-top: 14px; }
+.exam-nav-row .btn { flex: 1; }
+.exam-score-big { font-size: 2rem; font-weight: 800; text-align: center; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
+.exam-review-item { padding: 13px 0; border-bottom: .5px solid var(--hairline); }
+.exam-review-item:last-child { border-bottom: none; }
 </style>
 </head>
 <body>
@@ -1161,6 +1251,7 @@ html.android body { background-attachment: scroll; }
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M21 10.3H9.9V6.2c0-.9-1.1-1.4-1.8-.8l-5.2 5.2c-.6.6-.6 1.5 0 2.1l5.2 5.2c.7.6 1.8.1 1.8-.8v-4.1H21c.4 0 .7-.3.7-.7v-1.3c0-.4-.3-.7-.7-.7z"/></symbol>
       <symbol id="i-broadcast" viewBox="0 0 24 24"><path d="M5 10.4a10 10 0 0 1 14 0M7.7 13.1a6 6 0 0 1 8.6 0" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="12" cy="15.9" r="2.2"/><path d="M10.7 17.6h2.6l.8 4.6H9.9l.8-4.6z"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2.6 21.4 7 12 11.4 2.6 7 12 2.6z"/><path opacity=".72" d="M3.4 11.2 12 15.2l8.6-4 1.8 1-10.4 4.9L1.6 12.2l1.8-1z" transform="translate(0 .6)"/><path opacity=".45" d="M3.4 15.4 12 19.4l8.6-4 1.8 1L12 21.3 1.6 16.4l1.8-1z"/></symbol>
+      <symbol id="i-exam" viewBox="0 0 24 24"><rect x="4.4" y="3.1" width="15.2" height="18.6" rx="3.1"/><rect x="8.9" y="1.6" width="6.2" height="3.7" rx="1.85"/><circle cx="12" cy="3.45" r="1.05" fill="rgba(0,0,0,.4)"/><path d="m7.1 10.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="9.2" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><circle cx="8.6" cy="14.6" r="1.65" fill="none" stroke="rgba(0,0,0,.42)" stroke-width="1.7"/><rect x="12.7" y="13.7" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><path d="m7.1 19.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="18.2" width="3.4" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.9c5.1 0 9.4 3.2 11.1 7.1-1.7 3.9-6 7.1-11.1 7.1S2.6 15.9.9 12C2.6 8.1 6.9 4.9 12 4.9z"/><circle cx="12" cy="12" r="3.3" fill="rgba(0,0,0,.45)"/><circle cx="13.1" cy="10.9" r="1" fill="rgba(255,255,255,.85)"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a4.6 4.6 0 0 0 6.5.6l3-3a4.6 4.6 0 0 0-6.5-6.5l-1.7 1.7M13.8 10.2a4.6 4.6 0 0 0-6.5-.6l-3 3a4.6 4.6 0 0 0 6.5 6.5l1.7-1.7" stroke="currentColor" stroke-width="2.7" fill="none" stroke-linecap="round"/></symbol>
       <symbol id="i-save" viewBox="0 0 24 24"><path d="M5.2 3h10.6L21 8.2v10.6a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 18.8V5.2A2.4 2.4 0 0 1 5.2 3z"/><rect x="7.4" y="3.2" width="8.6" height="5.6" rx="1" fill="rgba(0,0,0,.35)"/><rect x="6.8" y="13.4" width="10.4" height="7.4" rx="1.2" fill="rgba(0,0,0,.35)"/></symbol>
@@ -1189,7 +1280,7 @@ html.android body { background-attachment: scroll; }
       </div>
       <div class="auth-steps" aria-hidden="true">
         <div class="auth-step is-active" id="authStepIdentity"><span class="auth-step-icon">✓</span>التحقق من هوية تيليجرام</div>
-        <div class="auth-step" id="authStepAdmin"><span class="auth-step-icon">✓</span>التأكد من صلاحية الإدارة</div>
+        <div class="auth-step" id="authStepAdmin"><span class="auth-step-icon">✓</span><span id="authStepAdminLabel">التأكد من صلاحيات الحساب</span></div>
       </div>
       <p id="authMsg">يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.</p>
       <div class="auth-progress" aria-hidden="true"><div class="auth-progress-bar"></div></div>
@@ -1202,7 +1293,7 @@ html.android body { background-attachment: scroll; }
       <div class="user-identity">
         <div class="avatar-box" id="userAvatar"></div>
         <div class="user-names">
-          <span class="profile-eyebrow">لوحة إدارة الاختبارات</span>
+          <span class="profile-eyebrow" id="profileEyebrow">لوحة إدارة الاختبارات</span>
           <div class="user-primary-name" id="userDisplayName">...</div>
           <div class="user-sub-handle" id="userSubHandle">...</div>
         </div>
@@ -1746,6 +1837,102 @@ html.android body { background-attachment: scroll; }
       <div id="collectiveQuizzesList"></div>
     </div>
 
+    <div id="tab-exams" class="tab">
+      <div id="examAdminSection" style="display:none;">
+        <div class="card">
+          <h3 id="examFormTitle"><svg class="ico"><use href="#i-exam"/></svg> إنشاء اختبار إلكتروني</h3>
+          <div class="hint-box">
+            أنشئ اختباراً يُحل داخل التطبيق مباشرة: اختر مصدر الأسئلة وإعدادات الوقت والشرح، ثم انشره ليظهر للطلاب في صفحة الاختبارات الإلكترونية.
+          </div>
+          <input type="hidden" id="examEditId" />
+          <label for="examTitle">عنوان الاختبار:</label>
+          <input type="text" id="examTitle" maxlength="160" placeholder="مثال: اختبار الجهاز التنفسي" />
+          <label for="examDescription">وصف الاختبار (اختياري):</label>
+          <textarea id="examDescription" rows="2" placeholder="نبذة قصيرة تظهر للطالب قبل البدء..."></textarea>
+          <label for="examBankMode">مصدر الأسئلة:</label>
+          <select id="examBankMode" onchange="toggleExamBankMode()">
+            <option value="all">كل بنوك الأسئلة</option>
+            <option value="selected">بنوك محددة</option>
+          </select>
+          <div id="examBankPicker" style="display:none;">
+            <label>اختر البنوك:</label>
+            <div id="examBankList" class="select-list"></div>
+          </div>
+          <div class="exam-form-grid">
+            <div>
+              <label for="examQuestionCount">عدد الأسئلة:</label>
+              <input type="number" id="examQuestionCount" min="1" max="500" value="20" />
+            </div>
+            <div>
+              <label for="examDuration">المدة بالدقائق (0 = بدون مدة):</label>
+              <input type="number" id="examDuration" min="0" max="1440" value="30" />
+            </div>
+            <div>
+              <label for="examPassPercent">نسبة النجاح ٪:</label>
+              <input type="number" id="examPassPercent" min="0" max="100" value="60" />
+            </div>
+            <div>
+              <label for="examMaxAttempts">عدد المحاولات (0 = غير محدود):</label>
+              <input type="number" id="examMaxAttempts" min="0" max="100" value="1" />
+            </div>
+          </div>
+          <label for="examExplanationMode">وضع الشرح:</label>
+          <select id="examExplanationMode">
+            <option value="after_submit">يظهر الشرح بعد التسليم</option>
+            <option value="after_question">يظهر الشرح بعد كل سؤال</option>
+            <option value="never">لا يظهر الشرح</option>
+          </select>
+          <label for="examStatus">حالة الاختبار:</label>
+          <select id="examStatus">
+            <option value="draft">مسودة</option>
+            <option value="published">منشور</option>
+            <option value="closed">مغلق</option>
+          </select>
+          <div class="exam-form-grid">
+            <div>
+              <label for="examOpensAt">يفتح في (اختياري):</label>
+              <input type="datetime-local" id="examOpensAt" />
+            </div>
+            <div>
+              <label for="examClosesAt">يغلق في (اختياري):</label>
+              <input type="datetime-local" id="examClosesAt" />
+            </div>
+          </div>
+          <div class="switch-row"><span>خلط ترتيب الأسئلة لكل طالب</span><input type="checkbox" id="examShuffleQuestions" checked /></div>
+          <div class="switch-row"><span>خلط خيارات الإجابة لكل طالب</span><input type="checkbox" id="examShuffleOptions" checked /></div>
+          <div class="switch-row"><span>إظهار النتيجة للطالب بعد التسليم</span><input type="checkbox" id="examShowResult" checked /></div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button class="btn btn-primary-glass" id="examSaveBtn" onclick="saveExam()">إنشاء الاختبار</button>
+            <button class="btn btn-outline" id="examCancelEditBtn" style="display:none;" onclick="resetExamForm()">إلغاء التعديل</button>
+          </div>
+        </div>
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <h3 style="margin:0;"><svg class="ico"><use href="#i-exam"/></svg> الاختبارات الإلكترونية</h3>
+            <button class="btn btn-sm btn-outline" onclick="loadExams({ fresh: true })">تحديث</button>
+          </div>
+        </div>
+        <div id="examAdminList"></div>
+        <div id="examResultsBox"></div>
+      </div>
+
+      <div id="examStudentSection">
+        <div class="card">
+          <h3 id="examStudentHeading"><svg class="ico"><use href="#i-exam"/></svg> عايز تختبر على إيه؟</h3>
+          <div class="hint-box" id="examStudentHint">
+            اختر الاختبار المناسب وابدأ الحل مباشرة هنا. إجاباتك بتتحفظ أثناء الحل، ولو الاختبار له مدة محددة هيتسلم تلقائياً عند انتهائها.
+          </div>
+          <button class="btn btn-sm btn-outline" onclick="loadExams({ fresh: true })">
+            <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث قائمة الاختبارات
+          </button>
+        </div>
+        <div id="examStudentList"></div>
+      </div>
+
+      <div id="examRunnerSection" style="display:none;"></div>
+      <div id="examResultSection" style="display:none;"></div>
+    </div>
+
     <div id="tab-admins" class="tab">
       <div class="card">
         <h3><svg class="ico"><use href="#i-shield"/></svg> إدارة المشرفين والصلاحيات</h3>
@@ -1841,6 +2028,9 @@ html.android body { background-attachment: scroll; }
       </div>
       <div class="nav-item" data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
         <svg class="ico"><use href="#i-layers"/></svg><span>اختبار جماعي</span>
+      </div>
+      <div class="nav-item" data-tab="exams" id="navExams" style="flex:1.35 0 96px;" onclick="switchTab('exams', this)">
+        <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات الإلكترونية</span>
       </div>
       <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
@@ -3332,8 +3522,12 @@ html.android body { background-attachment: scroll; }
       }
 
       const tagBadge = document.getElementById("tagBadge");
-      tagBadge.textContent = actor.tag || "";
-      tagBadge.hidden = !actor.tag;
+      const student = actor.role === "student";
+      tagBadge.textContent = student ? (actor.role_label || "طالب") : (actor.tag || "");
+      tagBadge.hidden = !tagBadge.textContent;
+      const eyebrow = document.getElementById("profileEyebrow");
+      if (eyebrow) eyebrow.textContent = student ? "الاختبارات الإلكترونية" : "لوحة إدارة الاختبارات";
+      document.title = student ? "الاختبارات الإلكترونية" : "منظومة إدارة الاختبارات والنشر";
     }
 
     function applyPermissionsToUI(actor) {
@@ -3346,8 +3540,14 @@ html.android body { background-attachment: scroll; }
       if (!isOwner && !actor.can_publish) {
         document.getElementById("btnSendBroadcast").disabled = true;
       }
+      // الطالب: لا nav dock أصلاً — صفحة الاختبارات كأنها الصفحة الوحيدة.
+      // الأدمن (حتى محدود الصلاحيات): nav كامل ظاهر، وغير المصرّح يرى بلوراً.
+      const student = actor.role === "student";
+      document.getElementById("navDockWrap").style.display = student ? "none" : "";
+      if (!student) {
+        document.querySelectorAll("#navBar .nav-item").forEach(el => { el.style.display = "flex"; });
+      }
       if (isOwner || actor.can_manage_admins) {
-        document.getElementById("navAdmins").style.display = "flex";
         document.getElementById("permManageAdminsRow").style.display = isOwner ? "flex" : "none";
       }
       document.getElementById("adminPermissionsSection").style.display = isOwner ? "block" : "none";
@@ -3355,12 +3555,7 @@ html.android body { background-attachment: scroll; }
         !isOwner && actor.can_manage_admins ? "block" : "none";
       document.getElementById("communityManagementForm").style.display =
         isOwner || actor.can_manage_destinations ? "block" : "none";
-      if (isOwner || actor.can_view_diagnostics) {
-        document.getElementById("navDiagnostics").style.display = "flex";
-      }
       document.getElementById("permViewDiagnosticsRow").style.display = isOwner ? "flex" : "none";
-      document.getElementById("navCollectiveQuizzes").style.display =
-        isOwner || actor.can_manage_collective_quizzes ? "flex" : "none";
       document.getElementById("permManageCollectiveQuizzesRow").style.display = isOwner ? "flex" : "none";
       if (isOwner) {
         document.getElementById("btnClearLogs").style.display = "inline-flex";
@@ -3379,12 +3574,18 @@ html.android body { background-attachment: scroll; }
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             const startupOpts = { silent: true, rethrow: true };
-            const requests = [
-              loadBanks(startupOpts), loadCommunities(startupOpts),
-              loadPublishJobs(false, startupOpts), loadTemplates(startupOpts),
-            ];
-            if (currentActor.role === "owner" || currentActor.can_manage_collective_quizzes) {
-              requests.push(loadCollectiveQuizzes(startupOpts), loadCollectiveQuizSettings(startupOpts));
+            // لا تُحمَّل بيانات أي تبويب لا يملك الحساب صلاحيته أصلاً:
+            // الطالب يحمّل الاختبارات فقط، والأدمن المحدود حسب صلاحياته.
+            const requests = [loadExams(startupOpts)];
+            if (!isStudentActor()) {
+              requests.push(loadBanks(startupOpts));
+              if (canAccessTab("communities")) requests.push(loadCommunities(startupOpts));
+              if (canAccessTab("publish")) {
+                requests.push(loadPublishJobs(false, startupOpts), loadTemplates(startupOpts));
+              }
+              if (canAccessTab("collective-quizzes")) {
+                requests.push(loadCollectiveQuizzes(startupOpts), loadCollectiveQuizSettings(startupOpts));
+              }
             }
             const results = await Promise.allSettled(requests);
             const failedRequest = results.find(result => result.status === "rejected");
@@ -3398,11 +3599,13 @@ html.android body { background-attachment: scroll; }
           }
         }
         if (lastError) throw lastError;
-        initBroadcastComposer();
+        if (canAccessTab("broadcast")) initBroadcastComposer();
         errorBox.hidden = true;
       } catch (err) {
         errorBox.hidden = false;
-        errorText.textContent = `تم التحقق من هويتك، لكن تعذر تحميل بيانات لوحة التحكم: ${err.message}`;
+        errorText.textContent = isStudentActor()
+          ? `تم التحقق من هويتك، لكن تعذر تحميل الاختبارات الإلكترونية: ${err.message}`
+          : `تم التحقق من هويتك، لكن تعذر تحميل بيانات لوحة التحكم: ${err.message}`;
       } finally {
         retryButton.disabled = false;
         retryButton.textContent = "إعادة تحميل البيانات";
@@ -3473,7 +3676,14 @@ html.android body { background-attachment: scroll; }
       authScreenEl.setAttribute("aria-busy", "false");
       document.getElementById("authStatusBadge").textContent = "تم التحقق";
       document.getElementById("authTitle").textContent = "أهلاً بك";
-      document.getElementById("authMsg").textContent = "تم التأكد من حسابك وصلاحياتك، جاري فتح لوحة الاختبارات...";
+      const authStepLabel = document.getElementById("authStepAdminLabel");
+      if (authStepLabel) {
+        authStepLabel.textContent = isStudentActor()
+          ? "التأكد من حساب الطالب" : "التأكد من صلاحية الإدارة";
+      }
+      document.getElementById("authMsg").textContent = isStudentActor()
+        ? "تم التأكد من حسابك، جاري فتح الاختبارات الإلكترونية..."
+        : "تم التأكد من حسابك وصلاحياتك، جاري فتح لوحة الاختبارات...";
       setAuthStep("authStepIdentity", "is-done");
       setAuthStep("authStepAdmin", "is-done");
       const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -3487,7 +3697,17 @@ html.android body { background-attachment: scroll; }
       setTimeout(() => { authScreenEl.style.display = "none"; },
         (reducedMotion || window.__quizbotPerfMode) ? 0 : 340);
       document.getElementById("appContainer").style.display = "block";
-      document.getElementById("navDockWrap").style.display = "block";
+      // الطالب بلا nav dock نهائياً؛ الأدمن يراه كاملاً.
+      document.getElementById("navDockWrap").style.display = isStudentActor() ? "none" : "block";
+      if (isStudentActor()) document.body.style.paddingBottom = "24px";
+      // Deep link (?tab=exams أو start_param=exams)؛ الطالب يهبط على
+      // الاختبارات دائماً، وأي رابط لتبويب إدارة يرجع به إليها.
+      const initialTab = requestedInitialTab();
+      if (isStudentActor()) {
+        switchTab("exams");
+      } else if (initialTab) {
+        switchTab(initialTab);
+      }
       syncVisibleViewport();
       updateNavLayoutSpace();
       requestAnimationFrame(() => updateNavLens(document.querySelector(".nav-item.active"), false));
@@ -3609,25 +3829,979 @@ html.android body { background-attachment: scroll; }
       }
     }
 
-    function switchTab(tabName, navEl = null) {
-      if (tabName === "diagnostics" && (!currentActor || (currentActor.role !== "owner" && !currentActor.can_view_diagnostics))) {
-        showToast("لا تملك صلاحية الوصول إلى صفحة الفحوصات.", 3200, "warning");
+
+    // =====================================================================
+    // الاختبارات الإلكترونية + صلاحيات التبويبات
+    // الطالب: صفحة الاختبارات فقط (بلا nav dock وبلا أي بيانات إدارة).
+    // الأدمن محدود الصلاحيات: nav ظاهر، والصفحة غير المصرّحة تظهر
+    // skeleton وهمياً فارغاً مبلوراً + رسالة، دون تحميل بياناتها أصلاً.
+    // =====================================================================
+    let examsCache = [];
+    let editingExamId = null;
+    let examResultsExamId = null;
+    let examAttemptState = null;
+    let examTimerInterval = null;
+    let examsLoadPromise = null;
+    let examsLoadedAt = 0;
+    let examWrittenSaveTimer = null;
+
+    function isStudentActor(actor = currentActor) {
+      return Boolean(actor && actor.role === "student");
+    }
+    function isOwnerActor(actor = currentActor) {
+      return Boolean(actor && actor.role === "owner");
+    }
+    function canManageExams(actor = currentActor) {
+      return Boolean(actor && (actor.role === "owner" || actor.can_manage_collective_quizzes));
+    }
+    // خريطة صلاحيات التبويبات. exams متاح للجميع (طالب وأدمن)؛
+    // banks/questions/upload لأي أدمن؛ والباقي حسب صلاحيته.
+    function canAccessTab(tabName, actor = currentActor) {
+      if (!actor) return false;
+      if (tabName === "exams") return true;
+      if (isStudentActor(actor)) return false;
+      if (isOwnerActor(actor)) return true;
+      switch (tabName) {
+        case "banks":
+        case "questions":
+        case "upload":
+          return true;
+        case "communities":
+          return Boolean(actor.can_manage_destinations);
+        case "broadcast":
+        case "publish":
+          return Boolean(actor.can_publish);
+        case "collective-quizzes":
+          return Boolean(actor.can_manage_collective_quizzes);
+        case "diagnostics":
+          return Boolean(actor.can_view_diagnostics);
+        case "admins":
+        case "logs":
+          return Boolean(actor.can_manage_admins);
+        default:
+          return false;
+      }
+    }
+
+    function ensurePermBlurOverlay(tabEl) {
+      if (!tabEl || tabEl.querySelector(":scope > .perm-blur-overlay")) return;
+      const overlay = document.createElement("div");
+      overlay.className = "perm-blur-overlay";
+      // Placeholders فارغة مولّدة فقط — لا نصوص ولا بيانات حقيقية تحت البلور.
+      overlay.innerHTML = `
+        <div class="perm-blur-fake" aria-hidden="true">
+          ${skeletonCardsHtml(3)}
+          ${skeletonCardsHtml(2, "row")}
+        </div>
+        <div class="perm-blur-message">
+          <div class="perm-blur-card" role="alert">
+            <div class="perm-blur-icon"><svg class="ico"><use href="#i-lock"/></svg></div>
+            <h3>عذرًا يا باشا، الصفحة دي مش من صلاحيات حسابك</h3>
+            <p>هذه الصفحة مخصصة لأصحاب الصلاحية، وحسابك الحالي لا يشملها. تقدر ترجع للاختبارات الإلكترونية وتكمل شغلك من هناك، ولو محتاج الصلاحية دي اطلبها من مالك الحساب.</p>
+            <button type="button" class="btn btn-primary-glass" onclick="switchTab('exams')">
+              <svg class="ico"><use href="#i-exam"/></svg> الرجوع للاختبارات الإلكترونية
+            </button>
+          </div>
+        </div>`;
+      tabEl.appendChild(overlay);
+    }
+
+    // يطبّق البلور على تبويب أدمن غير مصرّح؛ يعيد true لو مسموح.
+    function applyTabPermission(tabName) {
+      const tabEl = document.getElementById("tab-" + tabName);
+      if (!tabEl) return false;
+      const allowed = canAccessTab(tabName);
+      if (!allowed && !isStudentActor()) ensurePermBlurOverlay(tabEl);
+      tabEl.classList.toggle("perm-denied", !allowed && !isStudentActor());
+      return allowed;
+    }
+
+    const KNOWN_TABS = ["banks", "questions", "upload", "communities", "broadcast",
+      "publish", "collective-quizzes", "exams", "admins", "diagnostics", "logs"];
+    function requestedInitialTab() {
+      let raw = "";
+      try {
+        const params = new URLSearchParams(window.location.search || "");
+        raw = params.get("tab") || params.get("start_param") ||
+          params.get("tgWebAppStartParam") || "";
+      } catch (_) {}
+      if (!raw && tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
+        raw = String(tg.initDataUnsafe.start_param);
+      }
+      raw = String(raw || "").trim().toLowerCase();
+      const aliases = {
+        exam: "exams", "electronic-exams": "exams", electronic_exams: "exams",
+        collective: "collective-quizzes", collective_quizzes: "collective-quizzes",
+      };
+      const tab = aliases[raw] || raw;
+      return KNOWN_TABS.includes(tab) ? tab : null;
+    }
+
+    // ---- أدوات عرض الاختبارات ----
+    function examStatusLabel(status) {
+      return { draft: "مسودة", published: "منشور", closed: "مغلق" }[status] || status || "—";
+    }
+    function examExplanationLabel(mode) {
+      return {
+        after_question: "الشرح بعد كل سؤال",
+        after_submit: "الشرح بعد التسليم",
+        never: "بدون شرح",
+        none: "بدون شرح",
+      }[mode] || "";
+    }
+    function fmtExamDate(value) {
+      if (!value) return "";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      return date.toLocaleString("ar-EG", {
+        day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+      });
+    }
+    function toLocalInputValue(value) {
+      if (!value) return "";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      const pad = n => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+        `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+    function fromLocalInputValue(value) {
+      if (!value) return null;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    }
+    function normalizeExamList(data) {
+      if (Array.isArray(data)) return data;
+      if (data && Array.isArray(data.exams)) return data.exams;
+      if (data && Array.isArray(data.items)) return data.items;
+      return [];
+    }
+    function examMetaChipsHtml(exam, { forAdmin = false } = {}) {
+      const chips = [];
+      if (exam.question_count != null) chips.push(`${escHtml(exam.question_count)} سؤال`);
+      chips.push(exam.duration_minutes
+        ? `المدة ${escHtml(exam.duration_minutes)} دقيقة` : "بدون مدة محددة");
+      if (exam.pass_percent != null) chips.push(`النجاح من ${escHtml(exam.pass_percent)}٪`);
+      if (exam.max_attempts) {
+        if (!forAdmin && exam.attempts_used != null) {
+          const remaining = Math.max(0, Number(exam.max_attempts) - Number(exam.attempts_used));
+          chips.push(`المحاولات المتبقية ${escHtml(remaining)} من ${escHtml(exam.max_attempts)}`);
+        } else {
+          chips.push(`المحاولات ${escHtml(exam.max_attempts)}`);
+        }
+      } else if (exam.max_attempts === 0) {
+        chips.push("محاولات غير محدودة");
+      }
+      if (forAdmin && exam.attempts_count != null) {
+        chips.push(`محاولات الطلاب ${escHtml(exam.attempts_count)}`);
+      }
+      const explanation = examExplanationLabel(exam.explanation_mode);
+      if (explanation) chips.push(explanation);
+      if (exam.opens_at) chips.push(`يفتح ${escHtml(fmtExamDate(exam.opens_at))}`);
+      if (exam.closes_at) chips.push(`يغلق ${escHtml(fmtExamDate(exam.closes_at))}`);
+      return `<div class="exam-meta-row">${chips.map(c =>
+        `<span class="badge">${c}</span>`).join("")}</div>`;
+    }
+
+    function renderExamBankChoices() {
+      const list = document.getElementById("examBankList");
+      if (!list) return;
+      const checked = new Set(Array.from(
+        list.querySelectorAll("input[type=checkbox]:checked")).map(el => String(el.value)));
+      if (!banksCache.length) {
+        list.innerHTML = `<div style="padding:12px 2px; color:var(--hint); font-size:.85rem;">لا توجد بنوك أسئلة محملة بعد.</div>`;
         return;
       }
-      if (tabName === "collective-quizzes" &&
-          (!currentActor || (currentActor.role !== "owner" && !currentActor.can_manage_collective_quizzes))) {
-        showToast("لا تملك صلاحية إدارة الاختبارات الجماعية.", 3200, "warning");
-        return;
+      list.innerHTML = banksCache.map(bank => `
+        <label class="select-q-item" style="cursor:pointer;">
+          <input type="checkbox" value="${escHtml(bank.id)}" ${checked.has(String(bank.id)) ? "checked" : ""} />
+          <span>${escHtml(bank.name)} <small style="color:var(--hint);">(${escHtml(bank.count != null ? bank.count : ((bank.mcq_count || 0) + (bank.written_count || 0)))} سؤال)</small></span>
+        </label>`).join("");
+    }
+
+    function toggleExamBankMode() {
+      const mode = document.getElementById("examBankMode").value;
+      document.getElementById("examBankPicker").style.display = mode === "selected" ? "block" : "none";
+      if (mode === "selected") renderExamBankChoices();
+    }
+
+    function renderExams() {
+      const manage = canManageExams();
+      const adminSection = document.getElementById("examAdminSection");
+      if (adminSection) adminSection.style.display = manage ? "block" : "none";
+      const heading = document.getElementById("examStudentHeading");
+      if (heading && manage) {
+        heading.innerHTML = `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كطالب`;
       }
-      document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
-      document.getElementById("tab-" + tabName).classList.add("active");
-      document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
-      const targetNav = navEl || document.querySelector(`.nav-item[data-tab="${CSS.escape(String(tabName))}"]`);
-      if (targetNav) {
-        targetNav.classList.add("active");
-        updateNavLens(targetNav, true);
+      if (manage) renderExamBankChoices();
+
+      const adminList = document.getElementById("examAdminList");
+      if (adminList && manage) {
+        adminList.innerHTML = examsCache.length ? examsCache.map(exam => `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div style="min-width:0;">
+                <strong style="font-size:1rem;">${escHtml(exam.title || "اختبار بدون عنوان")}</strong>
+                ${exam.description ? `<div style="font-size:.82rem; color:var(--hint); margin-top:4px; line-height:1.6;">${escHtml(exam.description)}</div>` : ""}
+              </div>
+              <span class="badge exam-status-${escHtml(exam.status || "draft")}">${escHtml(examStatusLabel(exam.status))}</span>
+            </div>
+            ${examMetaChipsHtml(exam, { forAdmin: true })}
+            <div class="row-actions">
+              <button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(exam.id)})">
+                <svg class="ico ico-sm"><use href="#i-eye"/></svg> بدء / معاينة كطالب
+              </button>
+              <button class="btn btn-sm btn-outline" onclick="editExam(${safeIdArg(exam.id)})">
+                <svg class="ico ico-sm"><use href="#i-edit"/></svg> تعديل
+              </button>
+              ${exam.status === "published"
+                ? `<button class="btn btn-sm btn-outline" onclick="setExamStatus(${safeIdArg(exam.id)}, 'closed')">إيقاف</button>`
+                : `<button class="btn btn-sm btn-success" onclick="setExamStatus(${safeIdArg(exam.id)}, 'published')">تفعيل / نشر</button>`}
+              <button class="btn btn-sm btn-outline" onclick="loadExamResults(${safeIdArg(exam.id)})">
+                <svg class="ico ico-sm"><use href="#i-log"/></svg> النتائج
+              </button>
+              <button class="btn btn-sm btn-danger" onclick="deleteExam(${safeIdArg(exam.id)})">
+                <svg class="ico ico-sm"><use href="#i-trash"/></svg> حذف
+              </button>
+            </div>
+          </div>`).join("")
+          : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات إلكترونية بعد. أنشئ أول اختبار من النموذج بالأعلى.</div>`;
       }
 
+      const studentList = document.getElementById("examStudentList");
+      // المسودات لا تظهر لغير مدير الاختبارات حتى لو وصلت في الرد.
+      const visibleExams = manage ? examsCache
+        : examsCache.filter(exam => exam.status !== "draft");
+      if (studentList) {
+        studentList.innerHTML = visibleExams.length ? visibleExams.map(exam => {
+          const canStart = exam.can_start !== false && (manage || exam.status === "published" || exam.can_start === true);
+          const reason = exam.reason ||
+            (!canStart && exam.status && exam.status !== "published"
+              ? "هذا الاختبار غير متاح حالياً." : "");
+          return `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div style="min-width:0;">
+                <strong style="font-size:1rem;">${escHtml(exam.title || "اختبار بدون عنوان")}</strong>
+                ${exam.description ? `<div style="font-size:.82rem; color:var(--hint); margin-top:4px; line-height:1.6;">${escHtml(exam.description)}</div>` : ""}
+              </div>
+              ${manage ? `<span class="badge exam-status-${escHtml(exam.status || "draft")}">${escHtml(examStatusLabel(exam.status))}</span>` : ""}
+            </div>
+            ${examMetaChipsHtml(exam)}
+            ${reason && !canStart ? `<div class="exam-reason">${escHtml(reason)}</div>` : ""}
+            <div class="row-actions">
+              <button class="btn btn-primary-glass" ${canStart ? "" : "disabled"}
+                onclick="startExam(${safeIdArg(exam.id)})">
+                <svg class="ico"><use href="#i-exam"/></svg> ${canStart ? "ابدأ الاختبار" : "غير متاح حالياً"}
+              </button>
+            </div>
+          </div>`;
+        }).join("")
+          : `<div class="card" style="text-align:center; color:var(--hint);">لا توجد اختبارات متاحة حالياً. تابعنا، وأول ما ينزل اختبار جديد هتلاقيه هنا.</div>`;
+      }
+    }
+
+    async function loadExams(options = {}) {
+      if (examsLoadPromise && !options.fresh) return examsLoadPromise;
+      if (!options.fresh && examsLoadedAt && Date.now() - examsLoadedAt < 10000) return true;
+      const studentList = document.getElementById("examStudentList");
+      const adminList = document.getElementById("examAdminList");
+      if (studentList) showSkeletonIfEmpty(studentList, 2);
+      if (adminList && canManageExams()) showSkeletonIfEmpty(adminList, 2);
+      const promise = (async () => {
+        try {
+          const data = await api("/api/exams", { fresh: Boolean(options.fresh) });
+          examsCache = normalizeExamList(data);
+          examsLoadedAt = Date.now();
+          renderExams();
+          return true;
+        } catch (e) {
+          if (studentList && hasSkeleton(studentList)) {
+            studentList.innerHTML = `<div class="card warn-box">تعذر تحميل الاختبارات: ${escHtml(e.message)}</div>`;
+          }
+          if (adminList && hasSkeleton(adminList)) {
+            adminList.innerHTML = `<div class="card warn-box">تعذر تحميل الاختبارات: ${escHtml(e.message)}</div>`;
+          }
+          if (!options.silent) showToast(`تعذر تحميل الاختبارات: ${e.message}`, 3800, "error");
+          if (options.rethrow) throw e;
+          return false;
+        } finally {
+          if (examsLoadPromise === promise) examsLoadPromise = null;
+        }
+      })();
+      examsLoadPromise = promise;
+      return promise;
+    }
+
+    function resetExamForm() {
+      editingExamId = null;
+      document.getElementById("examEditId").value = "";
+      document.getElementById("examFormTitle").innerHTML =
+        `<svg class="ico"><use href="#i-exam"/></svg> إنشاء اختبار إلكتروني`;
+      document.getElementById("examTitle").value = "";
+      document.getElementById("examDescription").value = "";
+      document.getElementById("examBankMode").value = "all";
+      document.getElementById("examQuestionCount").value = 20;
+      document.getElementById("examDuration").value = 30;
+      document.getElementById("examPassPercent").value = 60;
+      document.getElementById("examMaxAttempts").value = 1;
+      document.getElementById("examExplanationMode").value = "after_submit";
+      document.getElementById("examStatus").value = "draft";
+      document.getElementById("examOpensAt").value = "";
+      document.getElementById("examClosesAt").value = "";
+      document.getElementById("examShuffleQuestions").checked = true;
+      document.getElementById("examShuffleOptions").checked = true;
+      document.getElementById("examShowResult").checked = true;
+      document.getElementById("examSaveBtn").textContent = "إنشاء الاختبار";
+      document.getElementById("examCancelEditBtn").style.display = "none";
+      toggleExamBankMode();
+    }
+
+    function editExam(id) {
+      const exam = examsCache.find(item => String(item.id) === String(id));
+      if (!exam) return showToast("لم يتم العثور على الاختبار.", 3200, "warning");
+      editingExamId = exam.id;
+      document.getElementById("examEditId").value = exam.id;
+      document.getElementById("examFormTitle").innerHTML =
+        `<svg class="ico"><use href="#i-edit"/></svg> تعديل الاختبار`;
+      document.getElementById("examTitle").value = exam.title || "";
+      document.getElementById("examDescription").value = exam.description || "";
+      const bankIds = Array.isArray(exam.bank_ids) ? exam.bank_ids : [];
+      document.getElementById("examBankMode").value = bankIds.length ? "selected" : "all";
+      renderExamBankChoices();
+      document.querySelectorAll("#examBankList input[type=checkbox]").forEach(el => {
+        el.checked = bankIds.some(bankId => String(bankId) === String(el.value));
+      });
+      toggleExamBankMode();
+      document.getElementById("examQuestionCount").value = exam.question_count != null ? exam.question_count : 20;
+      document.getElementById("examDuration").value = exam.duration_minutes != null ? exam.duration_minutes : 0;
+      document.getElementById("examPassPercent").value = exam.pass_percent != null ? exam.pass_percent : 60;
+      document.getElementById("examMaxAttempts").value = exam.max_attempts != null ? exam.max_attempts : 1;
+      document.getElementById("examExplanationMode").value = exam.explanation_mode || "after_submit";
+      document.getElementById("examStatus").value = exam.status || "draft";
+      document.getElementById("examOpensAt").value = toLocalInputValue(exam.opens_at);
+      document.getElementById("examClosesAt").value = toLocalInputValue(exam.closes_at);
+      document.getElementById("examShuffleQuestions").checked = exam.shuffle_questions !== false;
+      document.getElementById("examShuffleOptions").checked = exam.shuffle_options !== false;
+      document.getElementById("examShowResult").checked = exam.show_result !== false;
+      document.getElementById("examSaveBtn").textContent = "حفظ التعديلات";
+      document.getElementById("examCancelEditBtn").style.display = "";
+      document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+    }
+
+    async function saveExam() {
+      if (!canManageExams()) return showToast("لا تملك صلاحية إدارة الاختبارات الإلكترونية.", 3200, "warning");
+      const title = document.getElementById("examTitle").value.trim();
+      if (!title) return showToast("يرجى إدخال عنوان الاختبار.", 3200, "warning");
+      const questionCount = Number(document.getElementById("examQuestionCount").value);
+      if (!Number.isFinite(questionCount) || questionCount < 1) {
+        return showToast("يرجى إدخال عدد أسئلة صحيح.", 3200, "warning");
+      }
+      const bankMode = document.getElementById("examBankMode").value;
+      const bankIds = bankMode === "selected"
+        ? Array.from(document.querySelectorAll("#examBankList input[type=checkbox]:checked"))
+            .map(el => Number(el.value)).filter(Number.isFinite)
+        : [];
+      if (bankMode === "selected" && !bankIds.length) {
+        return showToast("اختر بنكاً واحداً على الأقل أو اجعل المصدر كل البنوك.", 3400, "warning");
+      }
+      const opensAt = fromLocalInputValue(document.getElementById("examOpensAt").value);
+      const closesAt = fromLocalInputValue(document.getElementById("examClosesAt").value);
+      if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+        return showToast("موعد الإغلاق يجب أن يكون بعد موعد الفتح.", 3400, "warning");
+      }
+      const payload = {
+        title,
+        description: document.getElementById("examDescription").value.trim(),
+        bank_ids: bankIds,
+        question_count: Math.round(questionCount),
+        duration_minutes: Math.max(0, Math.round(Number(document.getElementById("examDuration").value) || 0)),
+        shuffle_questions: document.getElementById("examShuffleQuestions").checked,
+        shuffle_options: document.getElementById("examShuffleOptions").checked,
+        explanation_mode: document.getElementById("examExplanationMode").value,
+        show_result: document.getElementById("examShowResult").checked,
+        pass_percent: Math.min(100, Math.max(0, Number(document.getElementById("examPassPercent").value) || 0)),
+        max_attempts: Math.max(0, Math.round(Number(document.getElementById("examMaxAttempts").value) || 0)),
+        opens_at: opensAt,
+        closes_at: closesAt,
+        status: document.getElementById("examStatus").value,
+      };
+      const release = beginSubmit("saveExam", "examSaveBtn");
+      if (!release) return;
+      try {
+        if (editingExamId != null) {
+          await api(`/api/exams/${editingExamId}`, { method: "PUT", body: JSON.stringify(payload) });
+          showToast("تم حفظ تعديلات الاختبار.", 3200, "success");
+        } else {
+          await api("/api/exams", { method: "POST", body: JSON.stringify(payload) });
+          showToast("تم إنشاء الاختبار الإلكتروني.", 3200, "success");
+        }
+        resetExamForm();
+        await refreshAfterMutation(
+          () => loadExams({ fresh: true, silent: true, rethrow: true }), "تحديث قائمة الاختبارات");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
+    }
+
+    async function deleteExam(id) {
+      const exam = examsCache.find(item => String(item.id) === String(id));
+      const confirmed = await requestSwipeConfirmation({
+        title: "تأكيد حذف الاختبار",
+        message: `سيتم حذف «${exam ? exam.title : "الاختبار"}» وجميع محاولات الطلاب ونتائجهم نهائياً.`,
+        actionLabel: "حذف الاختبار",
+        danger: true,
+      });
+      if (!confirmed) return;
+      const release = beginSubmit(`deleteExam:${id}`, null);
+      if (!release) return;
+      try {
+        await api(`/api/exams/${id}`, { method: "DELETE" });
+        if (String(editingExamId) === String(id)) resetExamForm();
+        if (String(examResultsExamId) === String(id)) {
+          examResultsExamId = null;
+          document.getElementById("examResultsBox").innerHTML = "";
+        }
+        showToast("تم حذف الاختبار.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadExams({ fresh: true, silent: true, rethrow: true }), "تحديث قائمة الاختبارات");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
+    }
+
+    async function setExamStatus(id, status) {
+      const release = beginSubmit(`examStatus:${id}`, null);
+      if (!release) return;
+      try {
+        await api(`/api/exams/${id}/status`, {
+          method: "PATCH", body: JSON.stringify({ status }),
+        });
+        showToast(status === "published" ? "تم نشر الاختبار." : "تم إيقاف الاختبار.", 3200, "success");
+        await refreshAfterMutation(
+          () => loadExams({ fresh: true, silent: true, rethrow: true }), "تحديث قائمة الاختبارات");
+      } catch (e) { showToast(e.message, 3800, "error"); } finally { release(); }
+    }
+
+    function examAttemptDurationLabel(attempt) {
+      if (attempt.duration_seconds != null) {
+        const total = Math.max(0, Math.round(Number(attempt.duration_seconds) || 0));
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+      }
+      if (attempt.started_at && attempt.submitted_at) {
+        const seconds = Math.round(
+          (new Date(attempt.submitted_at) - new Date(attempt.started_at)) / 1000);
+        if (Number.isFinite(seconds) && seconds >= 0) {
+          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        }
+      }
+      return "—";
+    }
+
+    async function loadExamResults(examId) {
+      if (!canManageExams()) return;
+      examResultsExamId = examId;
+      const box = document.getElementById("examResultsBox");
+      const exam = examsCache.find(item => String(item.id) === String(examId));
+      box.innerHTML = `<div class="card"><h3><svg class="ico"><use href="#i-log"/></svg> نتائج: ${escHtml(exam ? exam.title : "")}</h3>${skeletonCardsHtml(2, "row")}</div>`;
+      box.scrollIntoView({ block: "start" });
+      try {
+        const data = await api(`/api/exams/${examId}/attempts`, { fresh: true });
+        const attempts = Array.isArray(data) ? data : (data.attempts || data.items || []);
+        box.innerHTML = `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h3 style="margin:0;"><svg class="ico"><use href="#i-log"/></svg> نتائج: ${escHtml(exam ? exam.title : "")}</h3>
+              <button class="btn btn-sm btn-outline" onclick="document.getElementById('examResultsBox').innerHTML=''">إغلاق</button>
+            </div>
+            ${attempts.length ? `
+            <div class="exam-table-wrap">
+              <table class="exam-results-table">
+                <thead><tr><th>الاسم</th><th>الدرجة</th><th>النسبة</th><th>الوقت</th><th>التاريخ</th></tr></thead>
+                <tbody>
+                  ${attempts.map(attempt => `
+                  <tr onclick="loadExamAttemptDetail(${safeIdArg(attempt.id)})" title="عرض تفاصيل المحاولة">
+                    <td><strong>${escHtml(attempt.user_name || attempt.name || ("مستخدم " + (attempt.user_id != null ? attempt.user_id : "")))}</strong>
+                      ${attempt.passed === true ? `<span class="exam-pass">ناجح</span>` : attempt.passed === false ? `<span class="exam-fail">لم يجتز</span>` : ""}</td>
+                    <td>${attempt.score != null ? escHtml(attempt.score) : "—"}${attempt.total_mcq != null ? ` / ${escHtml(attempt.total_mcq)}` : ""}</td>
+                    <td>${attempt.percent != null ? `${escHtml(Math.round(Number(attempt.percent) * 10) / 10)}٪` : "—"}</td>
+                    <td style="direction:ltr; text-align:right;">${escHtml(examAttemptDurationLabel(attempt))}</td>
+                    <td>${escHtml(fmtExamDate(attempt.submitted_at || attempt.started_at))}</td>
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+            <small style="display:block; color:var(--hint); margin-top:8px;">اضغط على أي محاولة لعرض تفاصيل إجاباتها.</small>`
+            : `<div style="text-align:center; color:var(--hint); padding:14px 0;">لا توجد محاولات مسجلة لهذا الاختبار بعد.</div>`}
+            <div id="examAttemptDetailBox"></div>
+          </div>`;
+      } catch (e) {
+        box.innerHTML = `<div class="card warn-box">تعذر تحميل النتائج: ${escHtml(e.message)}</div>`;
+      }
+    }
+
+    function examReviewItemsHtml(items, questionsById = new Map()) {
+      if (!items.length) return `<div style="color:var(--hint); font-size:.85rem;">لا توجد تفاصيل إجابات متاحة.</div>`;
+      return items.map((item, index) => {
+        const question = questionsById.get(String(item.question_id)) || {};
+        const text = item.question_text || item.text || question.text || question.question || `سؤال ${index + 1}`;
+        const options = item.options || question.options || question.choices || [];
+        const selected = item.selected_index != null ? Number(item.selected_index) : null;
+        const correctIndex = item.correct_index != null ? Number(item.correct_index) : null;
+        const writtenText = item.answer_text != null ? item.answer_text
+          : (typeof item.text === "string" && item.question_text ? item.text : null);
+        return `
+        <div class="exam-review-item">
+          <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+            <strong style="line-height:1.7; overflow-wrap:anywhere;">${escHtml(index + 1)}. ${escHtml(text)}</strong>
+            ${item.correct === true ? `<span class="badge exam-status-published">صحيحة</span>`
+              : item.correct === false ? `<span class="badge exam-status-closed">خاطئة</span>` : ""}
+          </div>
+          ${options.length ? `<div style="margin-top:10px;">${options.map((option, optionIndex) => `
+            <div class="exam-option ${optionIndex === correctIndex ? "is-correct" : optionIndex === selected ? "is-wrong" : ""}" style="cursor:default;">
+              <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
+              <span>${escHtml(typeof option === "string" ? option : (option.text || option.label || ""))}</span>
+            </div>`).join("")}</div>` : ""}
+          ${writtenText ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">إجابة الطالب: ${escHtml(writtenText)}</div>` : ""}
+          ${item.explanation ? `<div class="hint-box" style="margin:10px 0 0;">الشرح: ${escHtml(item.explanation)}</div>` : ""}
+        </div>`;
+      }).join("");
+    }
+
+    async function loadExamAttemptDetail(attemptId) {
+      const box = document.getElementById("examAttemptDetailBox");
+      if (!box) return;
+      box.innerHTML = skeletonCardsHtml(2, "row");
+      try {
+        const data = await api(`/api/exam_attempts/${attemptId}`, { fresh: true });
+        const detail = data.attempt || data;
+        const items = detail.answers || detail.review || detail.questions || data.answers || data.review || [];
+        const questions = detail.questions && detail.answers ? detail.questions : [];
+        const byId = new Map(questions.map(q => [String(q.id), q]));
+        box.innerHTML = `
+          <div style="margin-top:14px; padding-top:12px; border-top:.5px solid var(--hairline);">
+            <strong>تفاصيل المحاولة${detail.user_name ? `: ${escHtml(detail.user_name)}` : ""}</strong>
+            ${detail.score != null ? `<span class="badge" style="margin-inline-start:6px;">الدرجة ${escHtml(detail.score)}${detail.total_mcq != null ? ` / ${escHtml(detail.total_mcq)}` : ""}</span>` : ""}
+            ${detail.percent != null ? `<span class="badge">${escHtml(Math.round(Number(detail.percent) * 10) / 10)}٪</span>` : ""}
+            ${examReviewItemsHtml(Array.isArray(items) ? items : [], byId)}
+          </div>`;
+        box.scrollIntoView({ block: "nearest" });
+      } catch (e) {
+        box.innerHTML = `<div class="warn-box">تعذر تحميل تفاصيل المحاولة: ${escHtml(e.message)}</div>`;
+      }
+    }
+
+    // ---- حل الاختبار داخل التطبيق ----
+    function examQuestionText(question) {
+      return question.text || question.question || "";
+    }
+    function examQuestionOptions(question) {
+      const options = question.options || question.choices || [];
+      return (Array.isArray(options) ? options : []).map(option =>
+        typeof option === "string" ? option : (option.text || option.label || ""));
+    }
+    function isWrittenExamQuestion(question) {
+      return String(question.type || question.q_type || "mcq").toLowerCase() === "written";
+    }
+
+    async function startExam(examId) {
+      const release = beginSubmit(`startExam:${examId}`, null);
+      if (!release) return;
+      try {
+        const data = await api(`/api/exams/${examId}/attempts`, {
+          method: "POST", body: JSON.stringify({}),
+        });
+        const attempt = data.attempt || data;
+        const questions = attempt.questions || data.questions || [];
+        if (!attempt.id || !Array.isArray(questions) || !questions.length) {
+          throw new Error("لم تصل أسئلة الاختبار من الخادم. حاول مرة أخرى.");
+        }
+        const exam = examsCache.find(item => String(item.id) === String(examId)) || data.exam || {};
+        examAttemptState = {
+          attemptId: attempt.id,
+          examId,
+          exam,
+          explanationMode: attempt.explanation_mode || data.explanation_mode ||
+            exam.explanation_mode || "after_submit",
+          questions,
+          answers: new Map(),
+          index: 0,
+          deadline: null,
+          submitting: false,
+        };
+        const durationMinutes = Number(attempt.duration_minutes != null
+          ? attempt.duration_minutes : exam.duration_minutes) || 0;
+        if (attempt.expires_at && !Number.isNaN(new Date(attempt.expires_at).getTime())) {
+          examAttemptState.deadline = new Date(attempt.expires_at).getTime();
+        } else if (durationMinutes > 0) {
+          const started = attempt.started_at ? new Date(attempt.started_at).getTime() : Date.now();
+          const fromStart = (Number.isNaN(started) ? Date.now() : started) + durationMinutes * 60000;
+          // حماية من اختلاف المنطقة الزمنية في started_at: لا تتجاوز المدة من الآن.
+          examAttemptState.deadline = Math.min(fromStart, Date.now() + durationMinutes * 60000);
+        }
+        document.getElementById("examAdminSection").style.display = "none";
+        document.getElementById("examStudentSection").style.display = "none";
+        document.getElementById("examResultSection").style.display = "none";
+        document.getElementById("examRunnerSection").style.display = "block";
+        renderExamQuestion();
+        startExamTimer();
+        document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+      } catch (e) {
+        showToast(e.message, 4000, "error");
+        loadExams({ fresh: true, silent: true }).catch(() => {});
+      } finally { release(); }
+    }
+
+    function examAnswerFor(question) {
+      return examAttemptState.answers.get(String(question.id)) || {};
+    }
+    function examAnsweredCount() {
+      let count = 0;
+      for (const question of examAttemptState.questions) {
+        const answer = examAnswerFor(question);
+        if (isWrittenExamQuestion(question)
+          ? String(answer.text || "").trim()
+          : answer.selected_index != null) count++;
+      }
+      return count;
+    }
+
+    function renderExamQuestion() {
+      const state = examAttemptState;
+      if (!state) return;
+      const question = state.questions[state.index];
+      const answer = examAnswerFor(question);
+      const written = isWrittenExamQuestion(question);
+      const options = examQuestionOptions(question);
+      const answered = examAnsweredCount();
+      const total = state.questions.length;
+      const feedback = answer.feedback;
+      const locked = Boolean(answer.locked);
+      document.getElementById("examRunnerSection").innerHTML = `
+        <div class="card">
+          <div class="exam-runner-head">
+            <div style="min-width:0;">
+              <strong style="font-size:1rem;">${escHtml(state.exam.title || "الاختبار الإلكتروني")}</strong>
+              <div style="color:var(--hint); font-size:.8rem; margin-top:3px;">
+                سؤال ${escHtml(state.index + 1)} من ${escHtml(total)} · أجبت عن ${escHtml(answered)}
+              </div>
+            </div>
+            ${state.deadline ? `<span class="exam-timer" id="examTimer">--:--</span>` : ""}
+          </div>
+          <div class="exam-progress-track">
+            <div class="exam-progress-fill" style="width:${Math.round(((state.index + 1) / total) * 100)}%;"></div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+            ${question.category ? `<span class="badge-cat">${escHtml(question.category)}</span>` : ""}
+            ${written ? `<span class="badge-written">سؤال مقالي</span>` : ""}
+            ${locked ? `<span class="badge">تم قفل إجابة هذا السؤال</span>` : ""}
+          </div>
+          <div class="exam-question-text">${escHtml(examQuestionText(question))}</div>
+          ${written ? `
+            <textarea id="examWrittenInput" rows="6" placeholder="اكتب إجابتك هنا..."
+              ${locked ? "disabled" : ""} oninput="examWrittenInput(this.value)">${escHtml(answer.text || "")}</textarea>
+            ${state.explanationMode === "after_question" && !locked
+              ? `<button class="btn btn-success" onclick="confirmExamWrittenAnswer()">تأكيد الإجابة وعرض الشرح</button>` : ""}
+          ` : options.map((option, optionIndex) => {
+            let cls = "";
+            if (feedback && feedback.correct_index != null && optionIndex === Number(feedback.correct_index)) cls = "is-correct";
+            else if (feedback && optionIndex === answer.selected_index && feedback.correct === false) cls = "is-wrong";
+            else if (optionIndex === answer.selected_index) cls = "is-selected";
+            return `
+            <button type="button" class="exam-option ${cls}" ${locked || answer.saving ? "disabled" : ""}
+              onclick="chooseExamOption(${optionIndex})">
+              <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
+              <span>${escHtml(option)}</span>
+            </button>`;
+          }).join("")}
+          ${feedback ? `
+            <div class="exam-feedback ${feedback.correct ? "is-correct" : "is-wrong"}">
+              <strong>${feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
+              ${feedback.explanation ? `<div style="margin-top:4px;">${escHtml(feedback.explanation)}</div>` : ""}
+            </div>` : ""}
+          <div class="exam-numbers" aria-label="أرقام الأسئلة">
+            ${state.questions.map((item, itemIndex) => {
+              const itemAnswer = examAnswerFor(item);
+              const done = isWrittenExamQuestion(item)
+                ? Boolean(String(itemAnswer.text || "").trim())
+                : itemAnswer.selected_index != null;
+              return `<button type="button" class="exam-number-btn ${done ? "is-answered" : ""} ${itemIndex === state.index ? "is-current" : ""}"
+                onclick="goToExamQuestion(${itemIndex})">${itemIndex + 1}</button>`;
+            }).join("")}
+          </div>
+          <div class="exam-nav-row">
+            <button class="btn btn-outline" ${state.index === 0 ? "disabled" : ""}
+              onclick="goToExamQuestion(${state.index - 1})">السابق</button>
+            <button class="btn btn-outline" ${state.index >= total - 1 ? "disabled" : ""}
+              onclick="goToExamQuestion(${state.index + 1})">التالي</button>
+          </div>
+          <div class="exam-nav-row">
+            <button class="btn btn-primary-glass" id="examSubmitBtn" onclick="submitExam(false)">
+              <svg class="ico"><use href="#i-send"/></svg> تسليم الاختبار
+            </button>
+            <button class="btn btn-outline" style="flex:0 0 auto; width:auto;" onclick="exitExamRunner()">خروج</button>
+          </div>
+        </div>`;
+      updateExamTimerLabel();
+    }
+
+    async function saveExamAnswer(question, payload) {
+      const state = examAttemptState;
+      const data = await api(`/api/exam_attempts/${state.attemptId}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ question_id: question.id, ...payload }),
+      });
+      const answer = { ...examAnswerFor(question), ...payload, saving: false };
+      if (state.explanationMode === "after_question" && data &&
+          (data.correct !== undefined || data.correct_index !== undefined || data.explanation)) {
+        answer.feedback = {
+          correct: data.correct,
+          correct_index: data.correct_index,
+          explanation: data.explanation,
+        };
+        answer.locked = true;
+      }
+      state.answers.set(String(question.id), answer);
+      return data;
+    }
+
+    async function chooseExamOption(optionIndex) {
+      const state = examAttemptState;
+      if (!state || state.submitting) return;
+      const question = state.questions[state.index];
+      const current = examAnswerFor(question);
+      if (current.locked || current.saving) return;
+      state.answers.set(String(question.id), {
+        ...current, selected_index: optionIndex,
+        saving: state.explanationMode === "after_question",
+      });
+      renderExamQuestion();
+      try {
+        await saveExamAnswer(question, { selected_index: optionIndex });
+      } catch (e) {
+        const answer = examAnswerFor(question);
+        answer.saving = false;
+        if (state.explanationMode === "after_question") {
+          // لم تصل الإجابة للخادم: فك القفل حتى يقدر الطالب يعيد المحاولة.
+          delete answer.selected_index;
+        }
+        state.answers.set(String(question.id), answer);
+        showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
+      }
+      if (examAttemptState === state) renderExamQuestion();
+    }
+
+    function examWrittenInput(value) {
+      const state = examAttemptState;
+      if (!state) return;
+      const question = state.questions[state.index];
+      const current = examAnswerFor(question);
+      if (current.locked) return;
+      state.answers.set(String(question.id), { ...current, text: value });
+      if (state.explanationMode === "after_question") return;
+      clearTimeout(examWrittenSaveTimer);
+      examWrittenSaveTimer = setTimeout(() => {
+        if (examAttemptState !== state) return;
+        saveExamAnswer(question, { text: value }).catch(e =>
+          showToast(`تعذر حفظ الإجابة: ${e.message}`, 3400, "error"));
+      }, 900);
+    }
+
+    async function confirmExamWrittenAnswer() {
+      const state = examAttemptState;
+      if (!state) return;
+      const question = state.questions[state.index];
+      const answer = examAnswerFor(question);
+      if (!String(answer.text || "").trim()) {
+        return showToast("اكتب إجابتك أولاً.", 3000, "warning");
+      }
+      try {
+        await saveExamAnswer(question, { text: answer.text });
+        const saved = examAnswerFor(question);
+        if (!saved.locked) { saved.locked = true; state.answers.set(String(question.id), saved); }
+      } catch (e) {
+        showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
+      }
+      if (examAttemptState === state) renderExamQuestion();
+    }
+
+    function flushExamWrittenAnswer() {
+      const state = examAttemptState;
+      if (!state) return Promise.resolve();
+      clearTimeout(examWrittenSaveTimer);
+      const question = state.questions[state.index];
+      if (!question || !isWrittenExamQuestion(question)) return Promise.resolve();
+      const answer = examAnswerFor(question);
+      if (answer.locked || answer.text == null) return Promise.resolve();
+      return saveExamAnswer(question, { text: answer.text }).catch(() => {});
+    }
+
+    async function goToExamQuestion(index) {
+      const state = examAttemptState;
+      if (!state || index < 0 || index >= state.questions.length) return;
+      await flushExamWrittenAnswer();
+      if (examAttemptState !== state) return;
+      state.index = index;
+      renderExamQuestion();
+      document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+    }
+
+    function updateExamTimerLabel() {
+      const state = examAttemptState;
+      const label = document.getElementById("examTimer");
+      if (!state || !state.deadline || !label) return;
+      const remaining = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
+      label.textContent = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
+      label.classList.toggle("is-low", remaining <= 60);
+    }
+    function startExamTimer() {
+      stopExamTimer();
+      if (!examAttemptState || !examAttemptState.deadline) return;
+      examTimerInterval = setInterval(() => {
+        updateExamTimerLabel();
+        if (examAttemptState && examAttemptState.deadline &&
+            Date.now() >= examAttemptState.deadline && !examAttemptState.submitting) {
+          showToast("انتهت مدة الاختبار، جارٍ التسليم تلقائياً.", 3600, "warning");
+          submitExam(true);
+        }
+      }, 500);
+    }
+    function stopExamTimer() {
+      if (examTimerInterval) clearInterval(examTimerInterval);
+      examTimerInterval = null;
+    }
+
+    function showExamListSections() {
+      stopExamTimer();
+      examAttemptState = null;
+      document.getElementById("examRunnerSection").style.display = "none";
+      document.getElementById("examRunnerSection").innerHTML = "";
+      document.getElementById("examResultSection").style.display = "none";
+      document.getElementById("examResultSection").innerHTML = "";
+      document.getElementById("examStudentSection").style.display = "block";
+      document.getElementById("examAdminSection").style.display = canManageExams() ? "block" : "none";
+    }
+
+    async function exitExamRunner() {
+      const confirmed = await requestSwipeConfirmation({
+        title: "الخروج من الاختبار",
+        message: "ستخرج من شاشة الحل الآن، وإجاباتك المحفوظة ستبقى كما هي على الخادم.",
+        actionLabel: "الخروج",
+        danger: false,
+      });
+      if (!confirmed) return;
+      await flushExamWrittenAnswer();
+      showExamListSections();
+      loadExams({ fresh: true, silent: true }).catch(() => {});
+    }
+
+    async function submitExam(auto = false) {
+      const state = examAttemptState;
+      if (!state || state.submitting) return;
+      await flushExamWrittenAnswer();
+      if (examAttemptState !== state) return;
+      const unanswered = state.questions.length - examAnsweredCount();
+      if (!auto) {
+        const confirmed = await requestSwipeConfirmation({
+          title: "تأكيد تسليم الاختبار",
+          message: unanswered > 0
+            ? `لسه فيه ${unanswered} سؤال بدون إجابة. بعد التسليم مش هتقدر تعدّل إجاباتك.`
+            : "أجبت عن كل الأسئلة. بعد التسليم مش هتقدر تعدّل إجاباتك.",
+          actionLabel: "تسليم الاختبار",
+          danger: false,
+        });
+        if (!confirmed) return;
+      }
+      state.submitting = true;
+      const submitBtn = document.getElementById("examSubmitBtn");
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "جارٍ التسليم..."; }
+      const answers = state.questions.map(question => {
+        const answer = examAnswerFor(question);
+        const entry = { question_id: question.id };
+        if (isWrittenExamQuestion(question)) entry.text = answer.text || "";
+        else if (answer.selected_index != null) entry.selected_index = answer.selected_index;
+        return entry;
+      });
+      try {
+        const data = await api(`/api/exam_attempts/${state.attemptId}/submit`, {
+          method: "POST", body: JSON.stringify({ answers }),
+        });
+        stopExamTimer();
+        renderExamResult(data, state);
+        examAttemptState = null;
+        loadExams({ fresh: true, silent: true }).catch(() => {});
+      } catch (e) {
+        state.submitting = false;
+        showToast(`تعذر تسليم الاختبار: ${e.message}`, 4200, "error");
+        if (examAttemptState === state) renderExamQuestion();
+      }
+    }
+
+    function renderExamResult(data, state) {
+      const result = data.result || data;
+      const review = result.review || data.review || [];
+      const byId = new Map(state.questions.map(q => [String(q.id), q]));
+      // لو الشرح بعد كل سؤال ومفيش review من الخادم، اعرض الشروح المحفوظة محلياً.
+      const items = review.length ? review : state.questions.map(question => {
+        const answer = state.answers.get(String(question.id)) || {};
+        return {
+          question_id: question.id,
+          selected_index: answer.selected_index,
+          text: answer.text,
+          correct: answer.feedback ? answer.feedback.correct : undefined,
+          correct_index: answer.feedback ? answer.feedback.correct_index : undefined,
+          explanation: answer.feedback ? answer.feedback.explanation : undefined,
+        };
+      }).filter(item => item.explanation || item.correct !== undefined);
+      const hasScore = result.score != null || result.percent != null;
+      document.getElementById("examRunnerSection").style.display = "none";
+      document.getElementById("examRunnerSection").innerHTML = "";
+      const section = document.getElementById("examResultSection");
+      section.style.display = "block";
+      section.innerHTML = `
+        <div class="card" style="text-align:center;">
+          <div class="perm-blur-icon" style="margin-bottom:10px;">
+            <svg class="ico"><use href="#i-exam"/></svg>
+          </div>
+          <h3 style="justify-content:center; margin-bottom:4px;">تم تسليم الاختبار بنجاح</h3>
+          <div style="color:var(--hint); font-size:.86rem;">${escHtml(state.exam.title || "")}</div>
+          ${hasScore ? `
+            <div class="exam-score-big">${result.score != null ? escHtml(result.score) : "—"}${result.total_mcq != null ? ` <span style="color:var(--hint); font-size:1.1rem;">/ ${escHtml(result.total_mcq)}</span>` : ""}</div>
+            ${result.percent != null ? `<div style="font-weight:700;">النسبة: ${escHtml(Math.round(Number(result.percent) * 10) / 10)}٪</div>` : ""}
+            ${result.passed === true ? `<div class="exam-pass" style="margin-top:6px;">مبروك، اجتزت الاختبار.</div>`
+              : result.passed === false ? `<div class="exam-fail" style="margin-top:6px;">لم تصل لنسبة النجاح هذه المرة، راجع الشرح وحاول تاني.</div>` : ""}
+          ` : `<p style="color:var(--hint); line-height:1.7; margin:12px 0 0;">وصلت إجاباتك، والنتيجة هتظهر حسب إعدادات الاختبار.</p>`}
+          <button class="btn btn-primary-glass" style="margin-top:18px;" onclick="backToExamList()">
+            الرجوع لقائمة الاختبارات
+          </button>
+        </div>
+        ${items.length ? `<div class="card"><h3><svg class="ico"><use href="#i-eye"/></svg> مراجعة الإجابات والشرح</h3>${examReviewItemsHtml(items, byId)}</div>` : ""}`;
+      document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+    }
+
+    function backToExamList() {
+      showExamListSections();
+      loadExams({ fresh: true, silent: true }).catch(() => {});
+    }
+
+
+    function switchTab(tabName, navEl = null) {
+      // الطالب صفحته الوحيدة هي الاختبارات: أي محاولة لتبويب إدارة
+      // (رابط مباشر أو غيره) ترجع به إليها، بلا بلور وبلا تحميل بيانات.
+      if (isStudentActor() && tabName !== "exams") tabName = "exams";
+      const tabEl = document.getElementById("tab-" + tabName);
+      if (!tabEl) return;
+      document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
+      tabEl.classList.add("active");
+      document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
+      const targetNav = (!isStudentActor() && navEl && navEl.dataset && navEl.dataset.tab === tabName)
+        ? navEl
+        : document.querySelector(`.nav-item[data-tab="${CSS.escape(String(tabName))}"]`);
+      if (targetNav && !isStudentActor()) {
+        targetNav.classList.add("active");
+        targetNav.scrollIntoView({ block: "nearest", inline: "nearest" });
+        updateNavLens(targetNav, true);
+      }
+      // أدمن بلا صلاحية: بلور على skeleton وهمي، ولا يُنادى أي loader.
+      if (!applyTabPermission(tabName)) return;
+
+      if (tabName === "exams") loadExams().catch(() => {});
       if (tabName === "admins") loadAdmins();
       if (tabName === "logs") loadLogs();
       if (tabName === "publish") loadPublishJobs(true);

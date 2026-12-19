@@ -495,7 +495,7 @@ class PooledConn:
 # Bump whenever init_db's DDL changes. When the stored version matches,
 # startup skips all ~126 DDL statements (each a round-trip to the
 # remote DB, in one transaction holding locks) and does one SELECT.
-_SCHEMA_VERSION = "2026-12-14.1"
+_SCHEMA_VERSION = "2026-12-19.1"
 
 
 def _schema_is_current() -> bool:
@@ -973,6 +973,50 @@ def init_db(blocking: bool = True):
                        ON collective_quiz_attempts(current_question_expires_at)
                        WHERE current_question_expires_at IS NOT NULL"""
                 )
+                # --- Online exams (student-facing Mini App exams) ---
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS online_exams (
+                        id SERIAL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        bank_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        question_count INTEGER NOT NULL DEFAULT 0,
+                        duration_minutes INTEGER NOT NULL DEFAULT 0,
+                        shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
+                        shuffle_options BOOLEAN NOT NULL DEFAULT FALSE,
+                        explanation_mode TEXT NOT NULL DEFAULT 'after_submit',
+                        show_result BOOLEAN NOT NULL DEFAULT TRUE,
+                        pass_percent DOUBLE PRECISION NOT NULL DEFAULT 50,
+                        max_attempts INTEGER NOT NULL DEFAULT 0,
+                        opens_at TIMESTAMP WITH TIME ZONE,
+                        closes_at TIMESTAMP WITH TIME ZONE,
+                        status TEXT NOT NULL DEFAULT 'draft',
+                        created_by BIGINT,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    )
+                """)
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS online_exam_attempts (
+                        id BIGSERIAL PRIMARY KEY,
+                        exam_id INTEGER NOT NULL REFERENCES online_exams(id) ON DELETE CASCADE,
+                        user_id BIGINT NOT NULL,
+                        user_name TEXT NOT NULL DEFAULT '',
+                        questions_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        score INTEGER,
+                        total_mcq INTEGER,
+                        percent DOUBLE PRECISION,
+                        passed BOOLEAN,
+                        started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        submitted_at TIMESTAMP WITH TIME ZONE,
+                        expires_at TIMESTAMP WITH TIME ZONE
+                    )
+                """)
+                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_submitted ON online_exam_attempts(exam_id, submitted_at DESC)")
                 c.execute(
                     """INSERT INTO config (key, value) VALUES ('schema_version', %s)
                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
@@ -1212,7 +1256,7 @@ def _validate_telegram_init_data(
     return parsed
 
 
-def verify_actor(init_data: str) -> Dict[str, Any]:
+def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[str, Any]:
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="متغير BOT_TOKEN غير مضاف في إعدادات البيئة.")
     # Never queue auth behind startup DDL; bounded wait only.
@@ -1322,6 +1366,25 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
             profile_row = c.fetchone()
 
     if not profile_row:
+        if allow_student:
+            # Students are never written to the admin actor cache: a
+            # cached student must not satisfy verify_actor later, and a
+            # newly promoted admin must be picked up immediately.
+            return {
+                "user_id": user_id,
+                "name": display_name,
+                "role": "student",
+                "role_label": "طالب",
+                "tag": "طالب",
+                "can_create_bank": False,
+                "can_edit_others_banks": False,
+                "can_delete": False,
+                "can_publish": False,
+                "can_manage_admins": False,
+                "can_view_diagnostics": False,
+                "can_manage_destinations": False,
+                "can_manage_collective_quizzes": False,
+            }
         raise HTTPException(status_code=403, detail="عذراً، أنت لست مشرفاً في البوت.")
 
     _admin_actor = {
@@ -1342,6 +1405,17 @@ def verify_actor(init_data: str) -> Dict[str, Any]:
     with _actor_cache_lock:
         _actor_cache[user_id] = (time.monotonic(), dict(_admin_actor))
     return _admin_actor
+
+
+def verify_actor(init_data: str) -> Dict[str, Any]:
+    """Admin-only auth for every management API (unchanged contract)."""
+    return _verify_telegram_user(init_data, allow_student=False)
+
+
+def verify_user(init_data: str) -> Dict[str, Any]:
+    """Any signed Telegram user: owner/admin as-is, else a student
+    profile with every can_* permission False."""
+    return _verify_telegram_user(init_data, allow_student=True)
 
 
 def require_perm(actor: Dict[str, Any], perm_key: str, error_msg: str):
@@ -1818,6 +1892,69 @@ class CollectiveQuizStatusReq(BaseModel):
 
 class CollectiveQuizSettingsReq(BaseModel):
     show_start_catalog: bool = True
+
+
+class OnlineExamSaveReq(BaseModel):
+    title: str
+    description: Optional[str] = ""
+    bank_ids: List[int] = Field(default_factory=list)
+    question_count: int = 0
+    duration_minutes: int = 0
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+    explanation_mode: str = "after_submit"
+    show_result: bool = True
+    pass_percent: float = 50
+    max_attempts: int = 0
+    opens_at: Optional[datetime] = None
+    closes_at: Optional[datetime] = None
+    status: str = "draft"
+
+    @field_validator(
+        "bank_ids", "question_count", "duration_minutes",
+        "pass_percent", "max_attempts", mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("numeric exam fields must not be booleans")
+        if isinstance(value, list) and any(isinstance(v, bool) for v in value):
+            raise ValueError("bank_ids must be integers")
+        return value
+
+    @field_validator("bank_ids", mode="before")
+    @classmethod
+    def _empty_bank_ids(cls, value):
+        return [] if value is None else value
+
+    @field_validator("opens_at", "closes_at", mode="before")
+    @classmethod
+    def _empty_datetime(cls, value):
+        # The Mini App form sends "" for an unset open/close time.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+
+class OnlineExamStatusReq(BaseModel):
+    status: str
+
+
+class ExamAnswerItem(BaseModel):
+    question_id: int
+    selected_index: Optional[int] = None
+    text: Optional[str] = None
+
+    @field_validator("question_id", "selected_index", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("question_id/selected_index must be integers")
+        return value
+
+
+class ExamSubmitReq(BaseModel):
+    answers: List[ExamAnswerItem] = Field(default_factory=list)
 
 
 class BroadcastButtonItem(BaseModel):
@@ -3517,10 +3654,44 @@ async def _answer_written_callback(query, context, answer: str):
         logger.exception("Could not send long written answer privately to user %s", query.from_user.id)
 
 
+def _online_exams_webapp_url(webapp_url: str = "") -> str:
+    base = (webapp_url or _configured_base_url() or "").rstrip("/")
+    if not base.startswith("https://"):
+        return ""
+    return f"{base}/?tab=exams"
+
+
 def build_bot_app(webapp_url: str = ""):
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is not configured.")
     application = Application.builder().token(BOT_TOKEN).build()
+
+    async def _send_online_exams_invite(update: Update):
+        msg = update.effective_message
+        if not msg:
+            return
+        url = _online_exams_webapp_url(webapp_url)
+        text = (
+            "أهلاً بك 👋\n\n"
+            "من هنا تقدر تدخل <b>الاختبارات الإلكترونية</b>، تختار الاختبار المتاح، "
+            "وتبدأ الحل مباشرة داخل التطبيق. بالتوفيق! 📝"
+        )
+        keyboard = None
+        if url:
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "فتح الاختبارات الإلكترونية 📝",
+                    web_app=WebAppInfo(url=url),
+                )
+            ]])
+        else:
+            text += "\n\nرابط التطبيق غير مهيأ حالياً، حاول مرة أخرى بعد قليل."
+        await msg.reply_text(
+            text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        )
+
+    async def app_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        await _send_online_exams_invite(update)
 
     async def written_answer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         query = update.callback_query
@@ -3584,6 +3755,9 @@ def build_bot_app(webapp_url: str = ""):
         except Exception:
             logger.exception("init_db failed during /start; continuing with fallback")
         start_payload = context.args[0] if context.args else ""
+        if start_payload == "exams":
+            await _send_online_exams_invite(update)
+            return
         quiz_match = re.fullmatch(r"cq_([A-Za-z0-9_-]{10,50})", start_payload)
         if quiz_match:
             msg = update.effective_message
@@ -4356,6 +4530,7 @@ def build_bot_app(webapp_url: str = ""):
 
     application.add_error_handler(_bot_error_handler)
     application.add_handler(CommandHandler("start", start_cmd))
+    application.add_handler(CommandHandler("app", app_cmd))
     application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
     application.add_handler(CommandHandler("skip", skip_collective_quiz_question_cmd))
     application.add_handler(CommandHandler("id", id_cmd))
@@ -4395,6 +4570,7 @@ async def setup_webhook(
         )
         await bot_app.bot.set_my_commands([
             BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
+            BotCommand("app", "فتح الاختبارات الإلكترونية"),
             BotCommand("stop", "إيقاف الاختبار الجاري"),
             BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
             BotCommand("id", "عرض معرّف المحادثة"),
@@ -4471,7 +4647,7 @@ async def telegram_webhook(request: Request):
 @app.get("/api/me")
 @app.get("/me")
 def get_me(x_telegram_init_data: str = Header(default="")):
-    return verify_actor(x_telegram_init_data)
+    return verify_user(x_telegram_init_data)
 
 
 def _system_diagnostic_info(request: Request) -> Dict[str, Any]:
@@ -6527,6 +6703,990 @@ def set_collective_quiz_status(
     status_text = "فعّل" if req.is_active else "أوقف"
     write_audit_log(actor, "toggle_collective_quiz", f"{status_text} الاختبار الجماعي «{row[0]}».")
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Online exams (الاختبارات الإلكترونية)
+#
+# Permission model: exam managers are the owner or admins holding
+# can_manage_collective_quizzes. Everyone else who is a signed Telegram
+# user (students, and admins without that permission) only ever sees
+# published exams and may sit them; management/results APIs return 403
+# with no exam data. Correct answers live only in the server-side
+# attempt snapshot and are stripped from every student-facing payload
+# unless the exam's explanation_mode explicitly reveals them.
+# ---------------------------------------------------------------------------
+
+_EXAM_EXPLANATION_MODES = ("after_question", "after_submit", "never")
+_EXAM_STATUSES = ("draft", "published", "closed")
+_EXAM_COLUMNS = (
+    "e.id, e.title, e.description, e.bank_ids, e.question_count, "
+    "e.duration_minutes, e.shuffle_questions, e.shuffle_options, "
+    "e.explanation_mode, e.show_result, e.pass_percent, e.max_attempts, "
+    "e.opens_at, e.closes_at, e.status, e.created_by, e.created_at, "
+    "e.updated_at"
+)
+_EXAM_COUNT_COLUMNS = (
+    "(SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id), "
+    "(SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id "
+    " AND a.user_id = %s AND (a.submitted_at IS NOT NULL "
+    " OR a.expires_at IS NULL OR a.expires_at > NOW())), "
+    "(SELECT a.id FROM online_exam_attempts a WHERE a.exam_id = e.id "
+    " AND a.user_id = %s AND a.submitted_at IS NULL "
+    " AND (a.expires_at IS NULL OR a.expires_at > NOW()) "
+    " ORDER BY a.id DESC LIMIT 1)"
+)
+
+
+def _exam_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware_dt(value) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _iso_dt(value) -> Optional[str]:
+    aware = _aware_dt(value)
+    return aware.isoformat() if aware else None
+
+
+def _json_list(value) -> List[Any]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return []
+        return parsed if isinstance(parsed, list) else []
+    return []
+
+
+def _json_dict(value) -> Dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _can_manage_exams(user: Dict[str, Any]) -> bool:
+    return bool(
+        user.get("role") == "owner"
+        or user.get("can_manage_collective_quizzes", False)
+    )
+
+
+def _require_exam_manager(user: Dict[str, Any]):
+    if not _can_manage_exams(user):
+        raise HTTPException(
+            status_code=403,
+            detail="لا تملك صلاحية إدارة الاختبارات الإلكترونية.",
+        )
+
+
+def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, Any]:
+    now = now or _exam_now()
+    opens_at = _aware_dt(row[12])
+    closes_at = _aware_dt(row[13])
+    status = row[14] or "draft"
+    max_attempts = int(row[11] or 0)
+    attempts_used = int(row[19] or 0) if len(row) > 19 and row[19] is not None else 0
+    active_attempt_id = row[20] if len(row) > 20 else None
+
+    can_start = True
+    reason = None
+    reason_code = None
+    if active_attempt_id:
+        can_start = True  # resuming the running attempt
+    elif status != "published":
+        can_start = False
+        if status == "closed":
+            reason, reason_code = "هذا الاختبار مغلق حالياً.", "closed"
+        else:
+            reason, reason_code = "هذا الاختبار غير منشور بعد.", "not_published"
+    elif opens_at and now < opens_at:
+        can_start = False
+        reason, reason_code = "لم يبدأ هذا الاختبار بعد.", "not_open_yet"
+    elif closes_at and now >= closes_at:
+        can_start = False
+        reason, reason_code = "انتهت فترة هذا الاختبار.", "closed"
+    elif max_attempts > 0 and attempts_used >= max_attempts:
+        can_start = False
+        reason = "لقد استنفدت عدد المحاولات المسموح به في هذا الاختبار."
+        reason_code = "attempts_exhausted"
+
+    exam = {
+        "id": row[0],
+        "title": row[1],
+        "description": row[2] or "",
+        "question_count": int(row[4] or 0),
+        "duration_minutes": int(row[5] or 0),
+        "shuffle_questions": bool(row[6]),
+        "shuffle_options": bool(row[7]),
+        "explanation_mode": row[8] or "after_submit",
+        "show_result": bool(row[9]),
+        "pass_percent": float(row[10]) if row[10] is not None else 50.0,
+        "max_attempts": max_attempts,
+        "opens_at": _iso_dt(opens_at),
+        "closes_at": _iso_dt(closes_at),
+        "status": status,
+        "created_at": _iso_dt(row[16]),
+        "updated_at": _iso_dt(row[17]),
+        "attempts_used": attempts_used,
+        "active_attempt_id": active_attempt_id,
+        "can_start": can_start,
+        "reason": reason,
+        "reason_code": reason_code,
+    }
+    if manager:
+        bank_ids = []
+        for value in _json_list(row[3]):
+            try:
+                bank_ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        exam["bank_ids"] = bank_ids
+        exam["created_by"] = row[15]
+        exam["attempts_count"] = (
+            int(row[18] or 0) if len(row) > 18 and row[18] is not None else 0
+        )
+    return exam
+
+
+def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
+    title = (req.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="يرجى إدخال عنوان الاختبار.")
+    if len(title) > 200:
+        raise HTTPException(status_code=400, detail="عنوان الاختبار طويل جداً (200 حرف كحد أقصى).")
+    description = (req.description or "").strip()
+    if len(description) > 2000:
+        raise HTTPException(status_code=400, detail="وصف الاختبار طويل جداً (2000 حرف كحد أقصى).")
+
+    bank_ids: List[int] = []
+    for value in req.bank_ids or []:
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise HTTPException(status_code=400, detail="قائمة البنوك غير صالحة.")
+        if value not in bank_ids:
+            bank_ids.append(value)
+    if len(bank_ids) > 100:
+        raise HTTPException(status_code=400, detail="عدد البنوك المختارة كبير جداً.")
+    if bank_ids:
+        cursor.execute("SELECT id FROM banks WHERE id = ANY(%s)", (bank_ids,))
+        found = {row[0] for row in cursor.fetchall()}
+        missing = [bank_id for bank_id in bank_ids if bank_id not in found]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail="بعض البنوك المختارة غير موجودة. حدّث القائمة ثم حاول مرة أخرى.",
+            )
+
+    def _bounded_int(value, label, maximum):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise HTTPException(status_code=400, detail=f"قيمة «{label}» غير صالحة.")
+        if value < 0 or value > maximum:
+            raise HTTPException(
+                status_code=400,
+                detail=f"قيمة «{label}» يجب أن تكون بين 0 و{maximum}.",
+            )
+        return value
+
+    question_count = _bounded_int(req.question_count, "عدد الأسئلة", 1000)
+    duration_minutes = _bounded_int(req.duration_minutes, "مدة الاختبار بالدقائق", 1440)
+    max_attempts = _bounded_int(req.max_attempts, "عدد المحاولات", 100)
+
+    pass_percent = req.pass_percent
+    if (
+        isinstance(pass_percent, bool)
+        or not isinstance(pass_percent, (int, float))
+        or not math.isfinite(float(pass_percent))
+        or float(pass_percent) < 0
+        or float(pass_percent) > 100
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="نسبة النجاح يجب أن تكون بين 0 و100.",
+        )
+
+    explanation_mode = (req.explanation_mode or "").strip().lower()
+    if explanation_mode not in _EXAM_EXPLANATION_MODES:
+        raise HTTPException(status_code=400, detail="طريقة عرض الشرح غير صالحة.")
+    status = (req.status or "").strip().lower()
+    if status not in _EXAM_STATUSES:
+        raise HTTPException(status_code=400, detail="حالة الاختبار غير صالحة.")
+
+    opens_at = _aware_dt(req.opens_at)
+    closes_at = _aware_dt(req.closes_at)
+    if req.opens_at is not None and opens_at is None:
+        raise HTTPException(status_code=400, detail="موعد فتح الاختبار غير صالح.")
+    if req.closes_at is not None and closes_at is None:
+        raise HTTPException(status_code=400, detail="موعد إغلاق الاختبار غير صالح.")
+    if opens_at and closes_at and opens_at >= closes_at:
+        raise HTTPException(
+            status_code=400,
+            detail="موعد إغلاق الاختبار يجب أن يكون بعد موعد فتحه.",
+        )
+
+    return {
+        "title": title,
+        "description": description,
+        "bank_ids": bank_ids,
+        "question_count": question_count,
+        "duration_minutes": duration_minutes,
+        "shuffle_questions": bool(req.shuffle_questions),
+        "shuffle_options": bool(req.shuffle_options),
+        "explanation_mode": explanation_mode,
+        "show_result": bool(req.show_result),
+        "pass_percent": float(pass_percent),
+        "max_attempts": max_attempts,
+        "opens_at": opens_at,
+        "closes_at": closes_at,
+        "status": status,
+    }
+
+
+def _fetch_exam_row(cursor, exam_id: int, user_id: int):
+    cursor.execute(
+        f"SELECT {_EXAM_COLUMNS}, {_EXAM_COUNT_COLUMNS} "
+        "FROM online_exams e WHERE e.id = %s",
+        (user_id, user_id, exam_id),
+    )
+    return cursor.fetchone()
+
+
+@app.get("/api/exams")
+@app.get("/exams")
+def list_online_exams(x_telegram_init_data: str = Header(default="")):
+    user = verify_user(x_telegram_init_data)
+    manager = _can_manage_exams(user)
+    now = _exam_now()
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            if manager:
+                c.execute(
+                    f"SELECT {_EXAM_COLUMNS}, {_EXAM_COUNT_COLUMNS} "
+                    "FROM online_exams e ORDER BY e.id DESC",
+                    (user["user_id"], user["user_id"]),
+                )
+            else:
+                c.execute(
+                    f"SELECT {_EXAM_COLUMNS}, {_EXAM_COUNT_COLUMNS} "
+                    "FROM online_exams e WHERE e.status = 'published' "
+                    "ORDER BY e.id DESC",
+                    (user["user_id"], user["user_id"]),
+                )
+            rows = c.fetchall()
+    return [_exam_dict(row, manager, now) for row in rows]
+
+
+@app.post("/api/exams")
+@app.post("/exams")
+def create_online_exam(
+    req: OnlineExamSaveReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            data = _validate_exam_payload(req, c)
+            c.execute(
+                """INSERT INTO online_exams
+                   (title, description, bank_ids, question_count, duration_minutes,
+                    shuffle_questions, shuffle_options, explanation_mode, show_result,
+                    pass_percent, max_attempts, opens_at, closes_at, status, created_by)
+                   VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   RETURNING id""",
+                (
+                    data["title"], data["description"],
+                    json.dumps(data["bank_ids"]), data["question_count"],
+                    data["duration_minutes"], data["shuffle_questions"],
+                    data["shuffle_options"], data["explanation_mode"],
+                    data["show_result"], data["pass_percent"],
+                    data["max_attempts"], data["opens_at"], data["closes_at"],
+                    data["status"], user["user_id"],
+                ),
+            )
+            exam_id = c.fetchone()[0]
+            row = _fetch_exam_row(c, exam_id, user["user_id"])
+        conn.commit()
+    exam = _exam_dict(row, manager=True)
+    write_audit_log(user, "create_online_exam", f"أنشأ اختباراً إلكترونياً «{exam['title']}».")
+    return {**exam, "exam": exam}
+
+
+@app.put("/api/exams/{exam_id}")
+@app.put("/exams/{exam_id}")
+def update_online_exam(
+    exam_id: int,
+    req: OnlineExamSaveReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            data = _validate_exam_payload(req, c)
+            c.execute(
+                """UPDATE online_exams SET title = %s, description = %s,
+                       bank_ids = %s::jsonb, question_count = %s,
+                       duration_minutes = %s, shuffle_questions = %s,
+                       shuffle_options = %s, explanation_mode = %s,
+                       show_result = %s, pass_percent = %s, max_attempts = %s,
+                       opens_at = %s, closes_at = %s, status = %s,
+                       updated_at = NOW()
+                   WHERE id = %s RETURNING id""",
+                (
+                    data["title"], data["description"],
+                    json.dumps(data["bank_ids"]), data["question_count"],
+                    data["duration_minutes"], data["shuffle_questions"],
+                    data["shuffle_options"], data["explanation_mode"],
+                    data["show_result"], data["pass_percent"],
+                    data["max_attempts"], data["opens_at"], data["closes_at"],
+                    data["status"], exam_id,
+                ),
+            )
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            row = _fetch_exam_row(c, exam_id, user["user_id"])
+        conn.commit()
+    exam = _exam_dict(row, manager=True)
+    write_audit_log(user, "update_online_exam", f"عدّل الاختبار الإلكتروني «{exam['title']}».")
+    return {**exam, "exam": exam}
+
+
+@app.delete("/api/exams/{exam_id}")
+@app.delete("/exams/{exam_id}")
+def delete_online_exam(
+    exam_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "DELETE FROM online_exams WHERE id = %s RETURNING title",
+                (exam_id,),
+            )
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+        conn.commit()
+    write_audit_log(user, "delete_online_exam", f"حذف الاختبار الإلكتروني «{row[0]}» وجميع محاولاته.")
+    return {"status": "ok", "id": exam_id, "deleted": True}
+
+
+@app.patch("/api/exams/{exam_id}/status")
+@app.patch("/exams/{exam_id}/status")
+def set_online_exam_status(
+    exam_id: int,
+    req: OnlineExamStatusReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    status = (req.status or "").strip().lower()
+    if status not in _EXAM_STATUSES:
+        raise HTTPException(status_code=400, detail="حالة الاختبار غير صالحة.")
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE online_exams SET status = %s, updated_at = NOW()
+                   WHERE id = %s RETURNING id""",
+                (status, exam_id),
+            )
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            row = _fetch_exam_row(c, exam_id, user["user_id"])
+        conn.commit()
+    exam = _exam_dict(row, manager=True)
+    write_audit_log(user, "set_online_exam_status", f"غيّر حالة الاختبار الإلكتروني «{exam['title']}» إلى {status}.")
+    return {**exam, "exam": exam}
+
+
+
+def _build_exam_snapshot(rows, shuffle_questions, shuffle_options, question_count):
+    """rows: questions columns (id, bank_id, question, opt1..4,
+    options_json, correct_idx, explanation, q_type, category,
+    written_answer). Invalid MCQs are skipped, titles never reach here."""
+    snapshot = []
+    for row in rows:
+        q_type = (row[10] or "mcq").strip().lower()
+        if q_type not in ("mcq", "written"):
+            continue
+        text = (row[2] or "").strip()
+        if not text:
+            continue
+        if q_type == "written":
+            snapshot.append({
+                "id": row[0],
+                "bank_id": row[1],
+                "type": "written",
+                "text": text,
+                "options": [],
+                "correct_index": None,
+                "explanation": (row[9] or "").strip(),
+                "category": (row[11] or "").strip(),
+                "written_answer": (row[12] or "").strip(),
+            })
+            continue
+        options = unpack_row_options((row[3], row[4], row[5], row[6], row[7]))
+        correct_idx = row[8]
+        if len(options) < 2 or not isinstance(correct_idx, int) \
+                or isinstance(correct_idx, bool) \
+                or not (0 <= correct_idx < len(options)):
+            continue
+        indexed = list(enumerate(options))
+        if shuffle_options:
+            random.shuffle(indexed)
+        shuffled_options = [option for _, option in indexed]
+        remapped_correct = next(
+            new_index for new_index, (old_index, _) in enumerate(indexed)
+            if old_index == correct_idx
+        )
+        snapshot.append({
+            "id": row[0],
+            "bank_id": row[1],
+            "type": "mcq",
+            "text": text,
+            "options": shuffled_options,
+            "correct_index": remapped_correct,
+            "explanation": (row[9] or "").strip(),
+            "category": (row[11] or "").strip(),
+            "written_answer": "",
+        })
+    if shuffle_questions:
+        random.shuffle(snapshot)
+    if question_count and question_count > 0:
+        snapshot = snapshot[:question_count]
+    return snapshot
+
+
+def _public_exam_questions(snapshot) -> List[Dict[str, Any]]:
+    return [{
+        "id": question.get("id"),
+        "type": question.get("type") or "mcq",
+        "text": question.get("text") or "",
+        "options": list(question.get("options") or []),
+        "category": question.get("category") or "",
+    } for question in snapshot]
+
+
+def _normalize_exam_answers(raw) -> Dict[str, Dict[str, Any]]:
+    answers: Dict[str, Dict[str, Any]] = {}
+    for key, value in _json_dict(raw).items():
+        if not isinstance(value, dict):
+            continue
+        selected = value.get("selected_index")
+        if isinstance(selected, bool) or not isinstance(selected, int):
+            selected = None
+        text = value.get("text")
+        answers[str(key)] = {
+            "selected_index": selected,
+            "text": text if isinstance(text, str) else None,
+        }
+    return answers
+
+
+def _exam_answers_list(snapshot, answers) -> List[Dict[str, Any]]:
+    result = []
+    for question in snapshot:
+        answer = answers.get(str(question.get("id")))
+        if answer is None:
+            continue
+        result.append({
+            "question_id": question.get("id"),
+            "selected_index": answer.get("selected_index"),
+            "text": answer.get("text"),
+        })
+    return result
+
+
+def _merge_exam_answers(snapshot, current, items) -> Dict[str, Dict[str, Any]]:
+    by_id = {question.get("id"): question for question in snapshot}
+    merged = dict(current)
+    for item in items or []:
+        question = by_id.get(item.question_id)
+        if question is None:
+            raise HTTPException(status_code=400, detail="أحد الأسئلة المرسلة لا ينتمي إلى هذه المحاولة.")
+        if (question.get("type") or "mcq") == "written":
+            text = item.text if isinstance(item.text, str) else ""
+            if len(text) > 10000:
+                raise HTTPException(status_code=400, detail="الإجابة المقالية طويلة جداً.")
+            merged[str(item.question_id)] = {
+                "selected_index": None,
+                "text": text,
+            }
+        else:
+            selected = item.selected_index
+            if selected is not None and (
+                isinstance(selected, bool)
+                or not isinstance(selected, int)
+                or not (0 <= selected < len(question.get("options") or []))
+            ):
+                raise HTTPException(status_code=400, detail="اختيار الإجابة غير صالح.")
+            merged[str(item.question_id)] = {
+                "selected_index": selected,
+                "text": None,
+            }
+    return merged
+
+
+def _score_exam_attempt(snapshot, answers, pass_percent):
+    total_mcq = 0
+    score = 0
+    for question in snapshot:
+        if (question.get("type") or "mcq") != "mcq":
+            continue
+        total_mcq += 1
+        answer = answers.get(str(question.get("id"))) or {}
+        if answer.get("selected_index") is not None \
+                and answer.get("selected_index") == question.get("correct_index"):
+            score += 1
+    percent = round(score * 100.0 / total_mcq, 2) if total_mcq else None
+    passed = (percent >= float(pass_percent)) if percent is not None else None
+    return score, total_mcq, percent, passed
+
+
+def _exam_review(snapshot, answers) -> List[Dict[str, Any]]:
+    review = []
+    for question in snapshot:
+        answer = answers.get(str(question.get("id"))) or {}
+        q_type = question.get("type") or "mcq"
+        if q_type == "written":
+            explanation = question.get("written_answer") or question.get("explanation") or ""
+            if question.get("written_answer") and question.get("explanation") \
+                    and question["explanation"] not in question["written_answer"]:
+                explanation = f"{question['written_answer']}\n{question['explanation']}"
+            review.append({
+                "question_id": question.get("id"),
+                "type": "written",
+                "text": question.get("text") or "",
+                "options": [],
+                "selected_index": None,
+                "answer_text": answer.get("text") or "",
+                "correct_index": None,
+                "correct": None,
+                "explanation": explanation,
+                "written_answer": question.get("written_answer") or "",
+            })
+        else:
+            selected = answer.get("selected_index")
+            review.append({
+                "question_id": question.get("id"),
+                "type": "mcq",
+                "text": question.get("text") or "",
+                "options": list(question.get("options") or []),
+                "selected_index": selected,
+                "answer_text": None,
+                "correct_index": question.get("correct_index"),
+                "correct": bool(
+                    selected is not None
+                    and selected == question.get("correct_index")
+                ),
+                "explanation": question.get("explanation") or "",
+            })
+    return review
+
+
+def _exam_result_response(attempt, snapshot, answers):
+    result = {
+        "submitted": True,
+        "attempt_id": attempt["id"],
+        "exam_id": attempt["exam_id"],
+        "submitted_at": _iso_dt(attempt.get("submitted_at")),
+    }
+    if not attempt.get("show_result"):
+        return result
+    result.update({
+        "score": attempt.get("score"),
+        "total_mcq": attempt.get("total_mcq"),
+        "percent": attempt.get("percent"),
+        "passed": attempt.get("passed"),
+    })
+    if attempt.get("explanation_mode") == "after_submit":
+        result["review"] = _exam_review(snapshot, answers)
+    return result
+
+
+def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
+                     answers, resumed=False):
+    return {
+        "id": attempt_id,
+        "exam_id": exam["id"],
+        "exam_title": exam["title"],
+        "duration_minutes": exam["duration_minutes"],
+        "explanation_mode": exam["explanation_mode"],
+        "show_result": exam["show_result"],
+        "started_at": _iso_dt(started_at),
+        "expires_at": _iso_dt(expires_at),
+        "submitted_at": None,
+        "resumed": bool(resumed),
+        "questions": _public_exam_questions(snapshot),
+        "answers": _exam_answers_list(snapshot, answers),
+    }
+
+
+@app.post("/api/exams/{exam_id}/attempts")
+@app.post("/exams/{exam_id}/attempts")
+def start_online_exam_attempt(
+    exam_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    manager = _can_manage_exams(user)
+    now = _exam_now()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                f"SELECT {_EXAM_COLUMNS}, 0, 0, NULL FROM online_exams e "
+                "WHERE e.id = %s FOR UPDATE OF e",
+                (exam_id,),
+            )
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            exam = _exam_dict(row, manager, now)
+
+            c.execute(
+                """SELECT id, started_at, expires_at, questions_snapshot, answers
+                   FROM online_exam_attempts
+                   WHERE exam_id = %s AND user_id = %s AND submitted_at IS NULL
+                     AND (expires_at IS NULL OR expires_at > NOW())
+                   ORDER BY id DESC LIMIT 1 FOR UPDATE""",
+                (exam_id, user["user_id"]),
+            )
+            active = c.fetchone()
+            if active:
+                snapshot = _json_list(active[3])
+                answers = _normalize_exam_answers(active[4])
+                attempt = _attempt_payload(
+                    active[0], exam, active[1], active[2], snapshot, answers,
+                    resumed=True,
+                )
+                return {**attempt, "attempt": attempt}
+
+            # A running attempt above resumes even if the exam was
+            # closed/unpublished meanwhile; new attempts need it open.
+            if exam["status"] != "published":
+                raise HTTPException(status_code=403, detail="هذا الاختبار غير متاح حالياً.")
+            opens_at = _aware_dt(row[12])
+            closes_at = _aware_dt(row[13])
+            if opens_at and now < opens_at:
+                raise HTTPException(status_code=403, detail="لم يبدأ هذا الاختبار بعد.")
+            if closes_at and now >= closes_at:
+                raise HTTPException(status_code=403, detail="انتهت فترة هذا الاختبار.")
+
+            c.execute(
+                """SELECT COUNT(*) FROM online_exam_attempts
+                   WHERE exam_id = %s AND user_id = %s
+                     AND (submitted_at IS NOT NULL OR expires_at IS NULL
+                          OR expires_at > NOW())""",
+                (exam_id, user["user_id"]),
+            )
+            attempts_used = int(c.fetchone()[0] or 0)
+            if exam["max_attempts"] > 0 and attempts_used >= exam["max_attempts"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="لقد استنفدت عدد المحاولات المسموح به في هذا الاختبار.",
+                )
+
+            bank_ids = [
+                int(value) for value in _json_list(row[3])
+                if isinstance(value, int) and not isinstance(value, bool)
+            ]
+            question_sql = (
+                "SELECT id, bank_id, question, opt1, opt2, opt3, opt4, "
+                "options_json, correct_idx, explanation, q_type, category, "
+                "written_answer FROM questions "
+                "WHERE COALESCE(q_type, 'mcq') IN ('mcq', 'written')"
+            )
+            if bank_ids:
+                c.execute(
+                    question_sql + " AND bank_id = ANY(%s) "
+                    "ORDER BY bank_id, position, id",
+                    (bank_ids,),
+                )
+            else:
+                c.execute(question_sql + " ORDER BY bank_id, position, id")
+            snapshot = _build_exam_snapshot(
+                c.fetchall(),
+                exam["shuffle_questions"],
+                exam["shuffle_options"],
+                exam["question_count"],
+            )
+            if not snapshot:
+                raise HTTPException(
+                    status_code=400,
+                    detail="لا توجد أسئلة متاحة في هذا الاختبار حالياً.",
+                )
+            expires_at = (
+                now + timedelta(minutes=exam["duration_minutes"])
+                if exam["duration_minutes"] > 0 else None
+            )
+            c.execute(
+                """INSERT INTO online_exam_attempts
+                   (exam_id, user_id, user_name, questions_snapshot, answers,
+                    started_at, expires_at)
+                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s)
+                   RETURNING id, started_at, expires_at""",
+                (
+                    exam_id, user["user_id"], user.get("name") or "مستخدم",
+                    json.dumps(snapshot, ensure_ascii=False), now, expires_at,
+                ),
+            )
+            inserted = c.fetchone()
+        conn.commit()
+    attempt = _attempt_payload(
+        inserted[0], exam, inserted[1], inserted[2], snapshot, {},
+    )
+    return {**attempt, "attempt": attempt}
+
+
+_ATTEMPT_SELECT = (
+    "SELECT a.id, a.exam_id, a.user_id, a.user_name, a.questions_snapshot, "
+    "a.answers, a.score, a.total_mcq, a.percent, a.passed, a.started_at, "
+    "a.submitted_at, a.expires_at, e.title, e.explanation_mode, "
+    "e.show_result, e.pass_percent, e.duration_minutes, e.status "
+    "FROM online_exam_attempts a JOIN online_exams e ON e.id = a.exam_id "
+    "WHERE a.id = %s"
+)
+
+
+def _attempt_row_dict(row) -> Dict[str, Any]:
+    return {
+        "id": row[0],
+        "exam_id": row[1],
+        "user_id": row[2],
+        "user_name": row[3] or "",
+        "score": row[6],
+        "total_mcq": row[7],
+        "percent": float(row[8]) if row[8] is not None else None,
+        "passed": row[9],
+        "started_at": row[10],
+        "submitted_at": row[11],
+        "expires_at": row[12],
+        "exam_title": row[13],
+        "explanation_mode": row[14] or "after_submit",
+        "show_result": bool(row[15]),
+        "pass_percent": float(row[16]) if row[16] is not None else 50.0,
+        "duration_minutes": int(row[17] or 0),
+        "exam_status": row[18],
+    }
+
+
+def _load_own_attempt(cursor, attempt_id: int, user: Dict[str, Any]):
+    cursor.execute(_ATTEMPT_SELECT + " FOR UPDATE OF a", (attempt_id,))
+    row = cursor.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="محاولة الاختبار غير موجودة.")
+    attempt = _attempt_row_dict(row)
+    if int(attempt["user_id"]) != int(user["user_id"]):
+        raise HTTPException(status_code=403, detail="هذه المحاولة لا تخصك.")
+    return attempt, _json_list(row[4]), _normalize_exam_answers(row[5])
+
+
+@app.post("/api/exam_attempts/{attempt_id}/answer")
+@app.post("/exam_attempts/{attempt_id}/answer")
+def answer_exam_attempt(
+    attempt_id: int,
+    req: ExamAnswerItem,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    now = _exam_now()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            attempt, snapshot, answers = _load_own_attempt(c, attempt_id, user)
+            if attempt["submitted_at"] is not None:
+                raise HTTPException(status_code=409, detail="تم تسليم هذه المحاولة بالفعل.")
+            expires_at = _aware_dt(attempt["expires_at"])
+            if expires_at and now >= expires_at:
+                raise HTTPException(status_code=409, detail="انتهت مدة هذا الاختبار.")
+            answers = _merge_exam_answers(snapshot, answers, [req])
+            c.execute(
+                "UPDATE online_exam_attempts SET answers = %s::jsonb WHERE id = %s",
+                (json.dumps(answers, ensure_ascii=False), attempt_id),
+            )
+        conn.commit()
+    if attempt["explanation_mode"] != "after_question":
+        return {"saved": True}
+    question = next(
+        q for q in snapshot if q.get("id") == req.question_id
+    )
+    # An empty answer must not become a peek at the correct answer.
+    if (question.get("type") or "mcq") == "written":
+        if not (req.text or "").strip():
+            return {"saved": True}
+    elif req.selected_index is None:
+        return {"saved": True}
+    if (question.get("type") or "mcq") == "written":
+        explanation = question.get("written_answer") or question.get("explanation") or ""
+        if question.get("written_answer") and question.get("explanation") \
+                and question["explanation"] not in question["written_answer"]:
+            explanation = f"{question['written_answer']}\n{question['explanation']}"
+        return {
+            "saved": True,
+            "correct": None,
+            "correct_index": None,
+            "explanation": explanation,
+            "written_answer": question.get("written_answer") or "",
+        }
+    return {
+        "saved": True,
+        "correct": bool(
+            req.selected_index is not None
+            and req.selected_index == question.get("correct_index")
+        ),
+        "correct_index": question.get("correct_index"),
+        "explanation": question.get("explanation") or "",
+    }
+
+
+@app.post("/api/exam_attempts/{attempt_id}/submit")
+@app.post("/exam_attempts/{attempt_id}/submit")
+def submit_exam_attempt(
+    attempt_id: int,
+    req: ExamSubmitReq = ExamSubmitReq(),
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    now = _exam_now()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            attempt, snapshot, answers = _load_own_attempt(c, attempt_id, user)
+            if attempt["submitted_at"] is not None:
+                # Idempotent: replay the stored result, never re-score.
+                if attempt["score"] is None and attempt["total_mcq"] is None:
+                    score, total, percent, passed = _score_exam_attempt(
+                        snapshot, answers, attempt["pass_percent"],
+                    )
+                    attempt.update({
+                        "score": score, "total_mcq": total,
+                        "percent": percent, "passed": passed,
+                    })
+                return _exam_result_response(attempt, snapshot, answers)
+            expires_at = _aware_dt(attempt["expires_at"])
+            expired = bool(expires_at and now >= expires_at)
+            if not expired:
+                answers = _merge_exam_answers(snapshot, answers, req.answers)
+            # Expired: submit exactly what was saved before the deadline;
+            # answers arriving with this request are ignored.
+            score, total_mcq, percent, passed = _score_exam_attempt(
+                snapshot, answers, attempt["pass_percent"],
+            )
+            c.execute(
+                """UPDATE online_exam_attempts
+                   SET answers = %s::jsonb, score = %s, total_mcq = %s,
+                       percent = %s, passed = %s, submitted_at = %s
+                   WHERE id = %s AND submitted_at IS NULL""",
+                (
+                    json.dumps(answers, ensure_ascii=False), score, total_mcq,
+                    percent, passed, now, attempt_id,
+                ),
+            )
+        conn.commit()
+    attempt.update({
+        "score": score,
+        "total_mcq": total_mcq,
+        "percent": percent,
+        "passed": passed,
+        "submitted_at": now,
+    })
+    return _exam_result_response(attempt, snapshot, answers)
+
+
+@app.get("/api/exams/{exam_id}/attempts")
+@app.get("/exams/{exam_id}/attempts")
+def list_online_exam_attempts(
+    exam_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT id FROM online_exams WHERE id = %s", (exam_id,))
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            c.execute(
+                """SELECT id, exam_id, user_id, user_name, score, total_mcq,
+                          percent, passed, started_at, submitted_at, expires_at
+                   FROM online_exam_attempts WHERE exam_id = %s
+                   ORDER BY id DESC LIMIT 1000""",
+                (exam_id,),
+            )
+            rows = c.fetchall()
+    return [{
+        "id": row[0],
+        "attempt_id": row[0],
+        "exam_id": row[1],
+        "user_id": row[2],
+        "user_name": row[3] or "",
+        "score": row[4],
+        "total_mcq": row[5],
+        "percent": float(row[6]) if row[6] is not None else None,
+        "passed": row[7],
+        "started_at": _iso_dt(row[8]),
+        "submitted_at": _iso_dt(row[9]),
+        "expires_at": _iso_dt(row[10]),
+    } for row in rows]
+
+
+@app.get("/api/exam_attempts/{attempt_id}")
+@app.get("/exam_attempts/{attempt_id}")
+def get_online_exam_attempt(
+    attempt_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _require_exam_manager(user)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(_ATTEMPT_SELECT, (attempt_id,))
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="محاولة الاختبار غير موجودة.")
+    attempt = _attempt_row_dict(row)
+    snapshot = _json_list(row[4])
+    answers = _normalize_exam_answers(row[5])
+    detail = {
+        "id": attempt["id"],
+        "attempt_id": attempt["id"],
+        "exam_id": attempt["exam_id"],
+        "exam_title": attempt["exam_title"],
+        "user_id": attempt["user_id"],
+        "user_name": attempt["user_name"],
+        "score": attempt["score"],
+        "total_mcq": attempt["total_mcq"],
+        "percent": attempt["percent"],
+        "passed": attempt["passed"],
+        "started_at": _iso_dt(attempt["started_at"]),
+        "submitted_at": _iso_dt(attempt["submitted_at"]),
+        "expires_at": _iso_dt(attempt["expires_at"]),
+        "answers": _exam_answers_list(snapshot, answers),
+        "questions": _exam_review(snapshot, answers),
+        "review": _exam_review(snapshot, answers),
+    }
+    return {**detail, "attempt": detail}
 
 
 @app.post("/api/questions")

@@ -899,7 +899,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
       Object.defineProperty(els.authMsg, "textContent", {
         get() { return msgVal; }, set(v) { msgVal = v; msgHistory.push(v); } });
       const calls = { api: [], header: 0, perms: 0, load: 0 };
-      const ctx = baseSandbox({ document: doc,
+      const ctx = baseSandbox({ document: doc, tg: null,
         api: (url, o) => { calls.api.push([url, o]); return apiImpl(calls.api.length); },
         renderUserHeader: () => { calls.header++; },
         applyPermissionsToUI: () => { calls.perms++; },
@@ -910,7 +910,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
         matchMedia: () => ({ matches: true }), // reduced motion: no 420ms wait
       });
       ctx.document.querySelector = () => new El("div");
-      run(ctx, "let currentActor = null;" + SNIP.auth +
+      run(ctx, "let currentActor = null;" + SNIP.perms + SNIP.auth +
         ";globalThis.__x={initApp,retryAuth,getActor:()=>currentActor}");
       return { ctx, els, calls, msgHistory };
     };
@@ -960,7 +960,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
   await scenario("switch_tab", () => {
     const doc = makeDocument();
     const tabs = ["banks", "upload", "communities", "broadcast", "publish",
-      "collective-quizzes", "diagnostics", "admins", "logs", "questions"];
+      "collective-quizzes", "exams", "diagnostics", "admins", "logs", "questions"];
     tabs.forEach(t => {
       const el = doc.register("tab-" + t, new El("div"));
       el.className = "tab" + (t === "banks" ? " active" : "");
@@ -973,15 +973,16 @@ process.stdin.on("data", c => input += c).on("end", async () => {
     const loader = name => () => loaded.push(name);
     const ctx = baseSandbox({ document: doc,
       showToast: (msg, ms, kind) => toasts.push([msg, kind]),
+      skeletonCardsHtml: () => "<div></div>", escHtml: v => String(v),
       updateNavLens: () => {},
       loadAdmins: loader("admins"), loadLogs: loader("logs"),
       loadPublishJobs: loader("publish"), loadTemplates: loader("templates"),
       renderBroadcastPreview: loader("bcPreview"),
       loadSystemDiagnostics: loader("diagnostics"),
       loadCollectiveQuizzes: loader("cq"), loadCollectiveQuizSettings: loader("cqSettings"),
-      syncCollectiveQuizBankData: loader("cqBank"),
+      syncCollectiveQuizBankData: loader("cqBank"), loadExams: async () => loaded.push("exams"),
     });
-    run(ctx, "let currentActor = null;" + SNIP.switchTab +
+    run(ctx, "let currentActor = null;" + SNIP.perms + SNIP.switchTab +
       ";globalThis.__x={switchTab,setActor:a=>{currentActor=a}}");
     const x = ctx.__x;
     const activeTab = () => tabs.find(t => doc.getElementById("tab-" + t).classList.contains("active"));
@@ -1035,6 +1036,7 @@ def node_results():
         "errorHead": SCRIPTS[1],
         "auth": segment("function setAuthStep", "function updateNavLens"),
         "switchTab": segment("function switchTab", "function openModal"),
+        "perms": segment("function isStudentActor", "function examStatusLabel"),
     }
     proc = subprocess.run(
         [node, "-e", NODE_HARNESS],
@@ -1066,19 +1068,20 @@ class NodeBehaviourCase(unittest.TestCase):
 
 TAB_SECTIONS = [
     "banks", "questions", "upload", "communities", "broadcast", "publish",
-    "collective-quizzes", "admins", "diagnostics", "logs",
+    "collective-quizzes", "exams", "admins", "diagnostics", "logs",
 ]
 # "questions" is reached from a bank, not from the dock.
 NAV_TABS = ["banks", "upload", "communities", "broadcast", "publish",
-            "collective-quizzes", "diagnostics", "admins", "logs"]
+            "collective-quizzes", "exams", "diagnostics", "admins", "logs"]
 NAV_LABELS = {
     "banks": "البنوك", "upload": "استيراد", "communities": "الوجهات",
     "broadcast": "النشر", "publish": "نشر الاختبارات",
     "collective-quizzes": "اختبار جماعي", "diagnostics": "التشخيص",
     "admins": "المشرفون", "logs": "السجل",
+    "exams": "الاختبارات الإلكترونية",
 }
 # Permission-gated dock entries start hidden; applyPermissionsToUI reveals.
-HIDDEN_NAV = {"collective-quizzes", "diagnostics", "admins"}
+HIDDEN_NAV = {"collective-quizzes", "diagnostics", "admins"}  # revealed to admins; blur guards
 
 TAB_KEY_IDS = {
     "banks": ["btnNewBank", "btnGoUpload", "banksList"],
@@ -1103,6 +1106,8 @@ TAB_KEY_IDS = {
                     "diagnosticSystemInfo", "diagnosticLatestRun",
                     "diagnosticHistory"],
     "logs": ["btnClearLogs", "logsList"],
+    "exams": ["examTitle", "examBankMode", "examAdminList",
+              "examStudentList"],
 }
 
 
@@ -1295,8 +1300,11 @@ class SwitchTabStaticTests(unittest.TestCase):
 
     def test_switch_tab_permission_guards(self):
         body = segment("function switchTab", "function openModal")
-        self.assertIn("can_view_diagnostics", body)
-        self.assertIn("can_manage_collective_quizzes", body)
+        self.assertIn("applyTabPermission", body)
+        self.assertIn("isStudentActor", body)
+        perms = segment("function isStudentActor", "function examStatusLabel")
+        self.assertIn("can_view_diagnostics", perms)
+        self.assertIn("can_manage_collective_quizzes", perms)
         self.assertIn('document.getElementById("tab-" + tabName)', body)
 
 
@@ -1308,7 +1316,7 @@ class SwitchTabBehaviourTests(NodeBehaviourCase):
             "broadcast": ["templates", "bcPreview"],
             "publish": ["publish"], "collective-quizzes": ["cq", "cqSettings", "cqBank"],
             "diagnostics": ["diagnostics"], "admins": ["admins"],
-            "logs": ["logs"], "questions": [],
+            "logs": ["logs"], "questions": [], "exams": ["exams"],
         }
         for tab, loads in expected_loads.items():
             with self.subTest(tab=tab):
@@ -1317,13 +1325,12 @@ class SwitchTabBehaviourTests(NodeBehaviourCase):
 
     def test_permission_guards_block_and_allow(self):
         r = self.R["switch_tab"]
-        self.assertEqual(r["diagBlocked"], "banks")
-        self.assertEqual(r["cqBlocked"], "banks")
-        self.assertEqual(r["nullActorBlocked"], "banks")
+        # Limited admin: tab opens blurred (active) but no loader runs.
+        self.assertEqual(r["diagBlocked"], "diagnostics")
+        self.assertEqual(r["cqBlocked"], "collective-quizzes")
+        self.assertEqual(r["nullActorBlocked"], "diagnostics")
         self.assertEqual(r["diagAllowed"], "diagnostics")
         self.assertEqual(r["activeNavs"], ["diagnostics"])
-        self.assertTrue(all(kind == "warning" for _, kind in r["toasts"]))
-        self.assertEqual(len(r["toasts"]), 3)
 
 
 # --------------------------------------------------------------------------
@@ -1536,6 +1543,7 @@ STATIC_SELECTS = [
     "bcTargetType", "bcCommSelect", "pubBankSelect", "pubTargetType",
     "pubSavedCommSelect", "pubDelay", "cqBankSelect",
     "cqParticipantSelectsTopics", "cqDelay", "cqTimer",
+    "examBankMode", "examExplanationMode", "examStatus",
     "questionInsertAfter", "qTypeInput", "qCorrect", "transferTargetBank",
     "appendCsvStructure", "pdfCoverAlign", "pdfQuestionTypeFilter",
     "pdfThemePreset", "pdfFontStyle", "pdfOptStyle",
@@ -1554,6 +1562,8 @@ SELECT_HOME = {  # tab or modal each select lives in
     "cqBankSelect": "tab-collective-quizzes",
     "cqParticipantSelectsTopics": "tab-collective-quizzes",
     "cqDelay": "tab-collective-quizzes", "cqTimer": "tab-collective-quizzes",
+    "examBankMode": "tab-exams", "examExplanationMode": "tab-exams",
+    "examStatus": "tab-exams",
     "questionInsertAfter": "qModal", "qTypeInput": "qModal",
     "qCorrect": "qModal", "transferTargetBank": "transferModal",
     "appendCsvStructure": "appendCsvModal", "pdfCoverAlign": "pdfStudioModal",
@@ -1564,10 +1574,10 @@ SELECT_HOME = {  # tab or modal each select lives in
 
 
 class ChooserStaticTests(unittest.TestCase):
-    def test_exactly_24_static_selects_with_ids(self):
+    def test_exactly_27_static_selects_with_ids(self):
         selects = [n for n in ALL_NODES if n.tag == "select"]
         self.assertEqual([n.id for n in selects], STATIC_SELECTS)
-        self.assertEqual(len(selects), 24)
+        self.assertEqual(len(selects), 27)
 
     def test_every_select_lives_in_expected_home(self):
         for select_id, home in SELECT_HOME.items():
@@ -2035,7 +2045,7 @@ class AuthStaticTests(unittest.TestCase):
             with self.subTest(id=element_id):
                 self.assertIsNotNone(by_id(element_id))
         self.assertIn("التحقق من هوية تيليجرام", by_id("authStepIdentity").text())
-        self.assertIn("التأكد من صلاحية الإدارة", by_id("authStepAdmin").text())
+        self.assertIn("صلاحيات الحساب", by_id("authStepAdmin").text())
         self.assertIn("is-active", by_id("authStepIdentity").classes)
         self.assertEqual(by_id("authRetryBtn").attrs.get("onclick"), "retryAuth()")
 
