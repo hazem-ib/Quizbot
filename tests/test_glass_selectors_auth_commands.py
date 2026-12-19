@@ -157,7 +157,7 @@ if __name__ == "__main__":
 
 class ExamFlowFixTests(unittest.TestCase):
     def test_instant_feedback_reveal_always(self):
-        self.assertIn("reveal=True", pathlib.Path("api/index.py").read_text(encoding="utf-8"))
+        self.assertIn('reveal=(exam.get("explanation_mode") == "after_question")', pathlib.Path("api/index.py").read_text(encoding="utf-8"))
         self.assertIn("celebrateCorrectAnswer()", HTML)
         self.assertIn("feedback: { correct, correct_index: question.correct_index", HTML)
 

@@ -676,7 +676,7 @@ class StartAttemptTests(Base):
     def test_start_instant_feedback_payload_and_snapshot(self):
         # Self-test model: correct answers ride along so feedback is
         # instant on tap with no server round-trip (Hazem, 2026-12-19).
-        state = self.start_state()
+        state = self.start_state(row=exam_row(explanation_mode="after_question"))
         result = self.run_as(STUDENT, state, start_online_exam_attempt, 7, "init")
         attempt = result["attempt"]
         self.assertEqual(attempt["id"], 99)
@@ -920,16 +920,34 @@ class AnswerSubmitTests(Base):
             STUDENT, row, ExamAnswerItem(question_id=13, text="  "))
         self.assertEqual(result, {"saved": True})
 
-    def test_answer_feedback_is_immediate_in_every_mode(self):
-        # Quiz model: correct/wrong + explanation right after answering.
-        for mode in ("after_question", "after_submit", "never"):
+    def test_explanation_modes_respected_literally(self):
+        # Instant only when chosen; after_submit/never reveal nothing.
+        result, _ = self.answer(
+            STUDENT, attempt_row(explanation_mode="after_question"),
+            ExamAnswerItem(question_id=11, selected_index=0))
+        self.assertFalse(result["correct"])
+        self.assertEqual(result["explanation"], "because B")
+        for mode in ("after_submit", "never"):
             with self.subTest(mode=mode):
                 result, _ = self.answer(
                     STUDENT, attempt_row(explanation_mode=mode),
                     ExamAnswerItem(question_id=11, selected_index=0))
-                self.assertFalse(result["correct"])
-                self.assertEqual(result["correct_index"], 1)
-                self.assertEqual(result["explanation"], "because B")
+                self.assertEqual(result, {"saved": True})
+        # Start payload reveals answers only in instant mode.
+        for mode, revealed in (("after_question", True),
+                               ("after_submit", False), ("never", False)):
+            payload = index._attempt_payload(
+                99, {"id": 7, "title": "t", "duration_minutes": 0,
+                     "question_seconds": 0, "explanation_mode": mode,
+                     "show_result": True},
+                BASE_DT, None, snapshot_questions(), {})
+            self.assertEqual(payload["explanation_mode"], mode)
+            self.assertEqual("correct_index" in payload["questions"][0], revealed)
+        # Never: no review even when requested.
+        result, _ = self.submit(
+            attempt_row(explanation_mode="never"),
+            [ExamAnswerItem(question_id=11, selected_index=1)])
+        self.assertNotIn("review", result)
 
     def test_answer_guards(self):
         item = ExamAnswerItem(question_id=11, selected_index=1)
@@ -983,8 +1001,7 @@ class AnswerSubmitTests(Base):
             ])
         self.assertEqual(result["percent"], 50.0)
         self.assertFalse(result["passed"])
-        self.assertIn("review", result)
-        self.assertIn("because", json.dumps(result))
+        self.assertNotIn("review", result)
 
     def test_submit_hidden_result(self):
         result, _ = self.submit(attempt_row(show_result=False), [
