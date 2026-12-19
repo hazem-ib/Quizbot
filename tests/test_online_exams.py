@@ -32,6 +32,10 @@ from api.index import (
     OnlineExamSaveReq,
     OnlineExamStatusReq,
     _build_exam_snapshot,
+    _exam_categories,
+    _exam_sections,
+    _filter_exam_rows_by_category,
+    list_online_exam_sections,
     _online_exams_webapp_url,
     answer_exam_attempt,
     app,
@@ -144,14 +148,17 @@ def exam_row(**over):
     row = [
         7, "امتحان تجريبي", "وصف", [4], 0, 30, False, False,
         "after_submit", True, 50.0, 0, None, None, "published",
-        OWNER_ID, BASE_DT, BASE_DT, 3, 0, None,
+        OWNER_ID, BASE_DT, BASE_DT, True, [], 3, 0, None, 3,
     ]
     keys = [
         "id", "title", "description", "bank_ids", "question_count",
         "duration_minutes", "shuffle_questions", "shuffle_options",
         "explanation_mode", "show_result", "pass_percent", "max_attempts",
         "opens_at", "closes_at", "status", "created_by", "created_at",
-        "updated_at", "attempts_count", "attempts_used", "active_attempt_id",
+        "updated_at", "allow_section_selection", "excluded_categories",
+        "attempts_count",
+        "attempts_used", "active_attempt_id",
+        "available_question_count",
     ]
     for key, value in over.items():
         row[keys.index(key)] = value
@@ -463,6 +470,43 @@ class ExamCrudTests(Base):
             MANAGER, FakeState(fetchone=[None]), set_online_exam_status, 7,
             OnlineExamStatusReq(status="draft"), "init"))
 
+    def test_empty_or_nonpositive_question_count_means_all(self):
+        for value in ("", "  ", None, 0, -1, -50):
+            with self.subTest(value=value):
+                req = OnlineExamSaveReq(title="x", question_count=value)
+                self.assertEqual(req.question_count, 0)
+        # A whole large bank may exceed the old 1000 cap.
+        self.assertEqual(
+            OnlineExamSaveReq(title="x", question_count=2160).question_count,
+            2160)
+
+    def test_exam_sections_group_by_title(self):
+        rows = [
+            (1, 4, "Lecture 1", "-", "-", "-", "-", None, 0, "", "title", "", "", "PMS"),
+            (11, 4, "Q1?", "A", "B", "-", "-", None, 1, "", "mcq", "", "", "PMS"),
+            (12, 4, "Q2?", "X", "Y", "-", "-", None, 0, "", "mcq", "", "", "PMS"),
+            (2, 4, "Lecture 2", "-", "-", "-", "-", None, 0, "", "title", "", "", "PMS"),
+            (13, 4, "Essay?", "-", "-", "-", "-", None, 0, "", "written", "", "ans", "PMS"),
+        ]
+        sections, by_key = _exam_sections(rows)
+        self.assertEqual(
+            [(sec["title"], sec["question_count"]) for sec in sections],
+            [("Lecture 1", 2), ("Lecture 2", 1)])
+        self.assertEqual([r[0] for r in by_key["4:1"]], [11, 12])
+
+    def test_category_filter_excludes_named_category(self):
+        rows = [
+            (11, 4, "Q1?", "A", "B", "-", "-", None, 1, "", "mcq", "Final 2026", "", "PMS"),
+            (12, 4, "Q2?", "X", "Y", "-", "-", None, 0, "", "mcq", "Quizzes", "", "PMS"),
+            (13, 4, "Q3?", "X", "Y", "-", "-", None, 0, "", "mcq", "final 2026", "", "PMS"),
+        ]
+        kept = _filter_exam_rows_by_category(rows, ["Final 2026"])
+        self.assertEqual([r[0] for r in kept], [12])
+        categories = _exam_categories(rows, ["Final 2026"])
+        self.assertEqual(
+            [(c["name"], c["question_count"], c["excluded"]) for c in categories],
+            [("Final 2026", 2, True), ("Quizzes", 1, False)])
+
     def test_empty_form_dates_and_bank_ids_accepted(self):
         req = OnlineExamSaveReq(title="x", bank_ids=None,
                                 opens_at="", closes_at="  ")
@@ -475,8 +519,7 @@ class ExamCrudTests(Base):
             {"title": "  "},
             {"title": "x" * 201},
             {"description": "x" * 2001},
-            {"question_count": -1},
-            {"question_count": 1001},
+            {"question_count": 100001},
             {"duration_minutes": -5},
             {"duration_minutes": 1441},
             {"pass_percent": -1},

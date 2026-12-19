@@ -1858,10 +1858,15 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <label>اختر البنوك:</label>
             <div id="examBankList" class="select-list"></div>
           </div>
+          <label>تصنيفات الأسئلة:</label>
+          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">ألغِ تحديد أي تصنيف لاستبعاده من الاختبار، فلا يظهر منه أي سؤال.</div>
+          <div id="examCategoryList" class="select-list"></div>
+          <button class="btn btn-sm btn-outline" type="button" onclick="loadExamCategories()" style="margin:6px 0 10px;">تحديث التصنيفات</button>
           <div class="exam-form-grid">
             <div>
-              <label for="examQuestionCount">عدد الأسئلة:</label>
-              <input type="number" id="examQuestionCount" min="1" max="500" value="20" />
+              <label for="examQuestionCount">عدد الأسئلة (اختياري):</label>
+              <input type="number" id="examQuestionCount" min="0" placeholder="اتركه فارغاً لاستخدام جميع الأسئلة" />
+              <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">اتركه فارغاً أو اكتب 0 لاستخدام جميع أسئلة البنك المختار.</div>
             </div>
             <div>
               <label for="examDuration">المدة الافتراضية بالدقائق (0 = بدون مؤقّت، ويمكن للمستخدم تعديلها):</label>
@@ -1887,6 +1892,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           <div class="switch-row"><span>خلط ترتيب الأسئلة لكل مستخدم</span><input type="checkbox" id="examShuffleQuestions" checked /></div>
           <div class="switch-row"><span>خلط خيارات الإجابة لكل مستخدم</span><input type="checkbox" id="examShuffleOptions" checked /></div>
           <div class="switch-row"><span>إظهار النتيجة للمستخدم بعد التسليم</span><input type="checkbox" id="examShowResult" checked /></div>
+          <div class="switch-row"><span>اختيار المحاضرة أو العنوان قبل البدء</span><input type="checkbox" id="examAllowSections" checked /></div>
           <div style="display:flex; gap:8px; margin-top:10px;">
             <button class="btn btn-primary-glass" id="examSaveBtn" onclick="saveExam()">إنشاء الاختبار</button>
             <button class="btn btn-outline" id="examCancelEditBtn" style="display:none;" onclick="resetExamForm()">إلغاء التعديل</button>
@@ -1912,6 +1918,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <svg class="ico ico-sm"><use href="#i-refresh"/></svg> تحديث قائمة الاختبارات
           </button>
         </div>
+        <div id="examSectionChooser"></div>
         <div id="examStudentList"></div>
       </div>
 
@@ -3964,7 +3971,13 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     }
     function examMetaChipsHtml(exam, { forAdmin = false } = {}) {
       const chips = [];
-      if (exam.question_count != null) chips.push(`${escHtml(exam.question_count)} سؤال`);
+      if (exam.question_count) {
+        chips.push(`${escHtml(exam.effective_question_count != null ? exam.effective_question_count : exam.question_count)} سؤال`);
+      } else if (exam.effective_question_count != null) {
+        chips.push(`جميع الأسئلة (${escHtml(exam.effective_question_count)} سؤال)`);
+      } else {
+        chips.push("جميع الأسئلة");
+      }
       chips.push(exam.duration_minutes
         ? `المدة ${escHtml(exam.duration_minutes)} دقيقة` : "بدون مدة محددة");
       if (exam.pass_percent != null) chips.push(`النجاح من ${escHtml(exam.pass_percent)}٪`);
@@ -3998,6 +4011,34 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const mode = document.getElementById("examBankMode").value;
       document.getElementById("examBankPicker").style.display = mode === "selected" ? "block" : "none";
       if (mode === "selected") renderExamBankChoices();
+      if (canManageExams()) loadExamCategories();
+    }
+
+    async function loadExamCategories(excluded = null) {
+      const list = document.getElementById("examCategoryList");
+      if (!list) return;
+      const previous = excluded != null ? excluded
+        : Array.from(list.querySelectorAll("input[type=checkbox]:not(:checked)"))
+            .map(el => el.value);
+      const mode = document.getElementById("examBankMode").value;
+      const bankIds = mode === "selected"
+        ? Array.from(document.querySelectorAll("#examBankList input[type=checkbox]:checked"))
+            .map(el => el.value)
+        : [];
+      try {
+        const data = await api(`/api/exam-categories?bank_ids=${bankIds.join(",")}`, { fresh: true });
+        const categories = (data && data.categories) || [];
+        list.dataset.loaded = "1";
+        list.innerHTML = categories.length ? categories.map(category => `
+          <label class="select-q-item" style="cursor:pointer;">
+            <input type="checkbox" value="${escHtml(category.name)}"
+              ${previous.some(name => String(name).toLowerCase() === String(category.name).toLowerCase()) ? "" : "checked"} />
+            <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال)</small></span>
+          </label>`).join("")
+          : `<div style="padding:12px 2px; color:var(--hint); font-size:.85rem;">لا توجد تصنيفات في مصدر الأسئلة المختار.</div>`;
+      } catch (e) {
+        list.innerHTML = `<div style="padding:12px 2px; color:var(--hint); font-size:.85rem;">تعذر تحميل التصنيفات: ${escHtml(e.message)}</div>`;
+      }
     }
 
     function renderExams() {
@@ -4119,7 +4160,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examTitle").value = "";
       document.getElementById("examDescription").value = "";
       document.getElementById("examBankMode").value = "all";
-      document.getElementById("examQuestionCount").value = 20;
+      document.getElementById("examQuestionCount").value = "";
       document.getElementById("examDuration").value = 30;
       document.getElementById("examPassPercent").value = 60;
       document.getElementById("examExplanationMode").value = "after_submit";
@@ -4127,6 +4168,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examShuffleQuestions").checked = true;
       document.getElementById("examShuffleOptions").checked = true;
       document.getElementById("examShowResult").checked = true;
+      document.getElementById("examAllowSections").checked = true;
       document.getElementById("examSaveBtn").textContent = "إنشاء الاختبار";
       document.getElementById("examCancelEditBtn").style.display = "none";
       toggleExamBankMode();
@@ -4148,7 +4190,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         el.checked = bankIds.some(bankId => String(bankId) === String(el.value));
       });
       toggleExamBankMode();
-      document.getElementById("examQuestionCount").value = exam.question_count != null ? exam.question_count : 20;
+      document.getElementById("examQuestionCount").value = exam.question_count ? exam.question_count : "";
       document.getElementById("examDuration").value = exam.duration_minutes != null ? exam.duration_minutes : 0;
       document.getElementById("examPassPercent").value = exam.pass_percent != null ? exam.pass_percent : 60;
       document.getElementById("examExplanationMode").value = exam.explanation_mode || "after_submit";
@@ -4156,6 +4198,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examShuffleQuestions").checked = exam.shuffle_questions !== false;
       document.getElementById("examShuffleOptions").checked = exam.shuffle_options !== false;
       document.getElementById("examShowResult").checked = exam.show_result !== false;
+      document.getElementById("examAllowSections").checked = exam.allow_section_selection !== false;
+      loadExamCategories(exam.excluded_categories || []);
       document.getElementById("examSaveBtn").textContent = "حفظ التعديلات";
       document.getElementById("examCancelEditBtn").style.display = "";
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
@@ -4165,9 +4209,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (!canManageExams()) return showToast("لا تملك صلاحية إدارة الاختبارات الإلكترونية.", 3200, "warning");
       const title = document.getElementById("examTitle").value.trim();
       if (!title) return showToast("يرجى إدخال عنوان الاختبار.", 3200, "warning");
-      const questionCount = Number(document.getElementById("examQuestionCount").value);
-      if (!Number.isFinite(questionCount) || questionCount < 1) {
-        return showToast("يرجى إدخال عدد أسئلة صحيح.", 3200, "warning");
+      const questionCountRaw = document.getElementById("examQuestionCount").value.trim();
+      const questionCount = questionCountRaw === "" ? 0 : Number(questionCountRaw);
+      if (!Number.isFinite(questionCount)) {
+        return showToast("يرجى إدخال عدد أسئلة صحيح، أو تركه فارغاً لاستخدام جميع الأسئلة.", 3200, "warning");
       }
       const bankMode = document.getElementById("examBankMode").value;
       const bankIds = bankMode === "selected"
@@ -4184,12 +4229,16 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         title,
         description: document.getElementById("examDescription").value.trim(),
         bank_ids: bankIds,
-        question_count: Math.round(questionCount),
+        question_count: questionCount > 0 ? Math.round(questionCount) : 0,
         duration_minutes: Math.max(0, Math.round(Number(document.getElementById("examDuration").value) || 0)),
         shuffle_questions: document.getElementById("examShuffleQuestions").checked,
         shuffle_options: document.getElementById("examShuffleOptions").checked,
         explanation_mode: document.getElementById("examExplanationMode").value,
         show_result: document.getElementById("examShowResult").checked,
+        allow_section_selection: document.getElementById("examAllowSections").checked,
+        excluded_categories: document.getElementById("examCategoryList").dataset.loaded
+          ? Array.from(document.querySelectorAll("#examCategoryList input[type=checkbox]:not(:checked)")).map(el => el.value)
+          : ((examsCache.find(item => String(item.id) === String(editingExamId)) || {}).excluded_categories || []),
         pass_percent: Math.min(100, Math.max(0, Number(document.getElementById("examPassPercent").value) || 0)),
         max_attempts: 0,
         opens_at: null,
@@ -4370,7 +4419,53 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       return String(question.type || question.q_type || "mcq").toLowerCase() === "written";
     }
 
-    async function startExam(examId) {
+    function renderExamSectionChooser(examId, sections, categories = []) {
+      const box = document.getElementById("examSectionChooser");
+      if (!box) return startExam(examId, null);
+      const total = sections.reduce((sum, section) => sum + (section.question_count || 0), 0);
+      const multiBank = new Set(sections.map(section => section.bank_id)).size > 1;
+      box.innerHTML = `
+        <div class="card">
+          <h3><svg class="ico"><use href="#i-exam"/></svg> اختر المحاضرة أو العنوان</h3>
+          <div class="hint-box">اختر المحاضرة أو العنوان الذي تريد الاختبار عليه، أو ابدأ بجميع الأسئلة. ويمكنك إلغاء تحديد أي تصنيف لاستبعاده من محاولتك.</div>
+          ${categories.length ? `<div class="select-list" id="examChooserCategories" style="margin-bottom:10px;">
+            ${categories.map(category => `
+              <label class="select-q-item" style="cursor:pointer;">
+                <input type="checkbox" value="${escHtml(category.name)}"
+                  ${category.excluded ? "disabled" : "checked"} />
+                <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال${category.excluded ? " · مستبعد من الإدارة" : ""})</small></span>
+              </label>`).join("")}
+          </div>` : ""}
+          <div class="row-actions" style="flex-direction:column; align-items:stretch;">
+            <button class="btn btn-primary-glass" onclick="startExam(${safeIdArg(examId)}, null)">
+              جميع الأسئلة (${escHtml(total)} سؤال)
+            </button>
+            ${sections.map(section => `
+              <button class="btn btn-outline" style="justify-content:space-between;"
+                onclick="startExam(${safeIdArg(examId)}, ${safeIdArg(section.key)})">
+                <span>${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""}</span>
+                <span class="badge">${escHtml(section.question_count)} سؤال</span>
+              </button>`).join("")}
+            <button class="btn btn-outline" onclick="document.getElementById('examSectionChooser').innerHTML=''">إلغاء</button>
+          </div>
+        </div>`;
+      box.scrollIntoView({ block: "start" });
+    }
+
+    async function startExam(examId, sectionKey) {
+      const examMeta = examsCache.find(item => String(item.id) === String(examId));
+      if (sectionKey === undefined && examMeta
+          && examMeta.allow_section_selection !== false
+          && !examMeta.active_attempt_id) {
+        try {
+          const data = await api(`/api/exams/${examId}/sections`, { fresh: true });
+          const sections = (data && data.sections) || [];
+          const categories = (data && data.categories) || [];
+          if (sections.length || categories.length) {
+            return renderExamSectionChooser(examId, sections, categories);
+          }
+        } catch (e) { /* عند تعذر تحميل العناوين يبدأ الاختبار مباشرة */ }
+      }
       const release = beginSubmit(`startExam:${examId}`, null);
       if (!release) return;
       try {
@@ -4378,9 +4473,18 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         const chosenDuration = durationInput
           ? Math.max(0, Math.min(1440, Math.round(Number(durationInput.value) || 0)))
           : null;
+        const payload = {};
+        if (chosenDuration != null) payload.duration_minutes = chosenDuration;
+        if (sectionKey) payload.section_key = sectionKey;
+        const chooserCategories = document.getElementById("examChooserCategories");
+        if (chooserCategories) {
+          payload.excluded_categories = Array.from(
+            chooserCategories.querySelectorAll("input[type=checkbox]:not(:checked):not(:disabled)"))
+            .map(el => el.value);
+        }
         const data = await api(`/api/exams/${examId}/attempts`, {
           method: "POST",
-          body: JSON.stringify(chosenDuration == null ? {} : { duration_minutes: chosenDuration }),
+          body: JSON.stringify(payload),
         });
         const attempt = data.attempt || data;
         const questions = attempt.questions || data.questions || [];

@@ -567,6 +567,8 @@ _ONLINE_EXAMS_DDL = (
                         opens_at TIMESTAMP WITH TIME ZONE,
                         closes_at TIMESTAMP WITH TIME ZONE,
                         status TEXT NOT NULL DEFAULT 'draft',
+                        allow_section_selection BOOLEAN NOT NULL DEFAULT TRUE,
+                        excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb,
                         created_by BIGINT,
                         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
                         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
@@ -589,6 +591,8 @@ _ONLINE_EXAMS_DDL = (
                         expires_at TIMESTAMP WITH TIME ZONE
                     )
                 """,
+    "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS allow_section_selection BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb",
     "CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)",
@@ -1977,7 +1981,7 @@ class OnlineExamSaveReq(BaseModel):
     title: str
     description: Optional[str] = ""
     bank_ids: List[int] = Field(default_factory=list)
-    question_count: int = 0
+    question_count: Optional[int] = 0
     duration_minutes: int = 0
     shuffle_questions: bool = False
     shuffle_options: bool = False
@@ -1988,6 +1992,8 @@ class OnlineExamSaveReq(BaseModel):
     opens_at: Optional[datetime] = None
     closes_at: Optional[datetime] = None
     status: str = "draft"
+    allow_section_selection: bool = True
+    excluded_categories: List[str] = Field(default_factory=list)
 
     @field_validator(
         "bank_ids", "question_count", "duration_minutes",
@@ -2006,6 +2012,18 @@ class OnlineExamSaveReq(BaseModel):
     def _empty_bank_ids(cls, value):
         return [] if value is None else value
 
+    @field_validator("question_count", mode="before")
+    @classmethod
+    def _empty_question_count_means_all(cls, value):
+        # Empty / zero / non-positive means: use every question in
+        # the selected bank(s).
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return 0
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and value <= 0:
+            return 0
+        return value
+
     @field_validator("opens_at", "closes_at", mode="before")
     @classmethod
     def _empty_datetime(cls, value):
@@ -2019,6 +2037,9 @@ class ExamStartReq(BaseModel):
     # Student-chosen duration for this attempt; None = exam default,
     # 0 = no timer.
     duration_minutes: Optional[int] = None
+    # "bank_id:title_id" chosen by the user, or None for all sections.
+    section_key: Optional[str] = None
+    excluded_categories: List[str] = Field(default_factory=list)
 
 
 class OnlineExamStatusReq(BaseModel):
@@ -6803,7 +6824,7 @@ _EXAM_COLUMNS = (
     "e.duration_minutes, e.shuffle_questions, e.shuffle_options, "
     "e.explanation_mode, e.show_result, e.pass_percent, e.max_attempts, "
     "e.opens_at, e.closes_at, e.status, e.created_by, e.created_at, "
-    "e.updated_at"
+    "e.updated_at, e.allow_section_selection, e.excluded_categories"
 )
 _EXAM_COUNT_COLUMNS = (
     "(SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id), "
@@ -6813,7 +6834,16 @@ _EXAM_COUNT_COLUMNS = (
     "(SELECT a.id FROM online_exam_attempts a WHERE a.exam_id = e.id "
     " AND a.user_id = %s AND a.submitted_at IS NULL "
     " AND (a.expires_at IS NULL OR a.expires_at > NOW()) "
-    " ORDER BY a.id DESC LIMIT 1)"
+    " ORDER BY a.id DESC LIMIT 1), "
+    "(SELECT COUNT(*) FROM questions q "
+    " WHERE COALESCE(q.q_type, 'mcq') IN ('mcq', 'written') "
+    " AND COALESCE(BTRIM(q.question), '') <> '' "
+    " AND LOWER(BTRIM(COALESCE(q.category, ''))) NOT IN "
+    "     (SELECT LOWER(value) FROM jsonb_array_elements_text("
+    "        COALESCE(e.excluded_categories, '[]'::jsonb))) "
+    " AND (COALESCE(jsonb_array_length(e.bank_ids), 0) = 0 "
+    "      OR q.bank_id IN (SELECT (value)::int "
+    "                       FROM jsonb_array_elements_text(e.bank_ids))))"
 )
 
 
@@ -6886,8 +6916,8 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
     closes_at = _aware_dt(row[13])
     status = row[14] or "draft"
     max_attempts = int(row[11] or 0)
-    attempts_used = int(row[19] or 0) if len(row) > 19 and row[19] is not None else 0
-    active_attempt_id = row[20] if len(row) > 20 else None
+    attempts_used = int(row[21] or 0) if len(row) > 21 and row[21] is not None else 0
+    active_attempt_id = row[22] if len(row) > 22 else None
 
     can_start = True
     reason = None
@@ -6903,11 +6933,25 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
     # Published exams are always available: no opening/closing
     # schedule and no attempt limit (Hazem's model for practice).
 
+    requested_count = int(row[4] or 0)
+    if requested_count < 0:
+        requested_count = 0
+    available_count = (
+        int(row[23] or 0) if len(row) > 23 and row[23] is not None else None
+    )
+    effective_count = (
+        min(requested_count, available_count)
+        if requested_count > 0 and available_count is not None
+        else (requested_count if requested_count > 0 else available_count)
+    )
     exam = {
         "id": row[0],
         "title": row[1],
         "description": row[2] or "",
-        "question_count": int(row[4] or 0),
+        # 0 means every question in the selected bank(s).
+        "question_count": requested_count,
+        "available_question_count": available_count,
+        "effective_question_count": effective_count,
         "duration_minutes": int(row[5] or 0),
         "shuffle_questions": bool(row[6]),
         "shuffle_options": bool(row[7]),
@@ -6918,6 +6962,8 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
         "opens_at": None,
         "closes_at": None,
         "status": status,
+        "allow_section_selection": bool(row[18]) if len(row) > 18 and row[18] is not None else True,
+        "excluded_categories": [str(v) for v in _json_list(row[19])] if len(row) > 19 else [],
         "created_at": _iso_dt(row[16]),
         "updated_at": _iso_dt(row[17]),
         "attempts_used": attempts_used,
@@ -6936,9 +6982,24 @@ def _exam_dict(row, manager: bool, now: Optional[datetime] = None) -> Dict[str, 
         exam["bank_ids"] = bank_ids
         exam["created_by"] = row[15]
         exam["attempts_count"] = (
-            int(row[18] or 0) if len(row) > 18 and row[18] is not None else 0
+            int(row[20] or 0) if len(row) > 20 and row[20] is not None else 0
         )
     return exam
+
+
+def _clean_category_names(values) -> List[str]:
+    cleaned = []
+    for value in values or []:
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail="قائمة التصنيفات غير صالحة.")
+        name = value.strip()
+        if len(name) > 200:
+            raise HTTPException(status_code=400, detail="اسم التصنيف طويل جداً.")
+        if name and name.casefold() not in {c.casefold() for c in cleaned}:
+            cleaned.append(name)
+    if len(cleaned) > 200:
+        raise HTTPException(status_code=400, detail="عدد التصنيفات المستبعدة كبير جداً.")
+    return cleaned
 
 
 def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
@@ -6979,7 +7040,13 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
             )
         return value
 
-    question_count = _bounded_int(req.question_count, "عدد الأسئلة", 1000)
+    raw_count = req.question_count
+    question_count = (
+        0 if raw_count is None or (isinstance(raw_count, int)
+                                   and not isinstance(raw_count, bool)
+                                   and raw_count <= 0)
+        else _bounded_int(raw_count, "عدد الأسئلة", 100000)
+    )
     duration_minutes = _bounded_int(req.duration_minutes, "مدة الاختبار بالدقائق", 1440)
     max_attempts = 0  # attempts are always unlimited
 
@@ -7020,6 +7087,8 @@ def _validate_exam_payload(req: OnlineExamSaveReq, cursor) -> Dict[str, Any]:
         "opens_at": opens_at,
         "closes_at": closes_at,
         "status": status,
+        "allow_section_selection": bool(req.allow_section_selection),
+        "excluded_categories": _clean_category_names(req.excluded_categories),
     }
 
 
@@ -7074,8 +7143,9 @@ def create_online_exam(
                 """INSERT INTO online_exams
                    (title, description, bank_ids, question_count, duration_minutes,
                     shuffle_questions, shuffle_options, explanation_mode, show_result,
-                    pass_percent, max_attempts, opens_at, closes_at, status, created_by)
-                   VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    pass_percent, max_attempts, opens_at, closes_at, status,
+                    allow_section_selection, excluded_categories, created_by)
+                   VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
                    RETURNING id""",
                 (
                     data["title"], data["description"],
@@ -7084,7 +7154,9 @@ def create_online_exam(
                     data["shuffle_options"], data["explanation_mode"],
                     data["show_result"], data["pass_percent"],
                     data["max_attempts"], data["opens_at"], data["closes_at"],
-                    data["status"], user["user_id"],
+                    data["status"], data["allow_section_selection"],
+                    json.dumps(data["excluded_categories"], ensure_ascii=False),
+                    user["user_id"],
                 ),
             )
             exam_id = c.fetchone()[0]
@@ -7115,6 +7187,7 @@ def update_online_exam(
                        shuffle_options = %s, explanation_mode = %s,
                        show_result = %s, pass_percent = %s, max_attempts = %s,
                        opens_at = %s, closes_at = %s, status = %s,
+                       allow_section_selection = %s, excluded_categories = %s::jsonb,
                        updated_at = NOW()
                    WHERE id = %s RETURNING id""",
                 (
@@ -7124,7 +7197,9 @@ def update_online_exam(
                     data["shuffle_options"], data["explanation_mode"],
                     data["show_result"], data["pass_percent"],
                     data["max_attempts"], data["opens_at"], data["closes_at"],
-                    data["status"], exam_id,
+                    data["status"], data["allow_section_selection"],
+                    json.dumps(data["excluded_categories"], ensure_ascii=False),
+                    exam_id,
                 ),
             )
             if not c.fetchone():
@@ -7186,6 +7261,163 @@ def set_online_exam_status(
     exam = _exam_dict(row, manager=True)
     write_audit_log(user, "set_online_exam_status", f"غيّر حالة الاختبار الإلكتروني «{exam['title']}» إلى {status}.")
     return {**exam, "exam": exam}
+
+
+
+def _exam_bank_ids(row):
+    return [
+        int(value) for value in _json_list(row[3])
+        if isinstance(value, int) and not isinstance(value, bool)
+    ]
+
+
+def _fetch_exam_question_rows(cursor, bank_ids):
+    """All rows (titles included) in bank order, for section building."""
+    sql = (
+        "SELECT q.id, q.bank_id, q.question, q.opt1, q.opt2, q.opt3, "
+        "q.opt4, q.options_json, q.correct_idx, q.explanation, q.q_type, "
+        "q.category, q.written_answer, b.name FROM questions q "
+        "LEFT JOIN banks b ON b.id = q.bank_id "
+        "WHERE COALESCE(q.q_type, 'mcq') IN ('mcq', 'written', 'title')"
+    )
+    if bank_ids:
+        cursor.execute(
+            sql + " AND q.bank_id = ANY(%s) ORDER BY q.bank_id, q.position, q.id",
+            (bank_ids,),
+        )
+    else:
+        cursor.execute(sql + " ORDER BY q.bank_id, q.position, q.id")
+    return cursor.fetchall()
+
+
+def _exam_sections(rows):
+    """Group question rows under their preceding title row, per bank.
+
+    Returns (sections, rows_by_key). A section key is
+    "bank_id:title_id" ("bank_id:0" for questions before any title).
+    Only sections holding at least one usable question are listed.
+    """
+    sections = []
+    by_key = {}
+    current_key = {}
+    current_title = {}
+    bank_names = {}
+    for row in rows:
+        bank_id = row[1]
+        bank_names[bank_id] = row[13] or ""
+        q_type = (row[10] or "mcq").strip().lower()
+        if q_type == "title":
+            title = (row[2] or "").strip()
+            if title:
+                current_key[bank_id] = f"{bank_id}:{row[0]}"
+                current_title[bank_id] = title
+            continue
+        if q_type not in ("mcq", "written") or not (row[2] or "").strip():
+            continue
+        key = current_key.get(bank_id) or f"{bank_id}:0"
+        if key not in by_key:
+            by_key[key] = []
+            sections.append({
+                "key": key,
+                "bank_id": bank_id,
+                "bank_name": bank_names.get(bank_id) or "",
+                "title": current_title.get(bank_id) or "أسئلة بدون عنوان",
+                "question_count": 0,
+            })
+        by_key[key].append(row)
+        sections[-1]["question_count"] = len(by_key[key]) if sections[-1]["key"] == key else sections[-1]["question_count"]
+    for section in sections:
+        section["question_count"] = len(by_key[section["key"]])
+    return sections, by_key
+
+
+
+def _exam_categories(rows, excluded):
+    excluded_folded = {str(v).strip().casefold() for v in excluded or []}
+    counts = {}
+    order = []
+    for row in rows:
+        q_type = (row[10] or "mcq").strip().lower()
+        if q_type not in ("mcq", "written") or not (row[2] or "").strip():
+            continue
+        name = (row[11] or "").strip()
+        existing = next(
+            (known for known in order if known.casefold() == name.casefold()),
+            None,
+        )
+        if existing is None:
+            counts[name] = 0
+            order.append(name)
+            existing = name
+        counts[existing] += 1
+    return [{
+        "name": name,
+        "label": name or "بدون تصنيف",
+        "question_count": counts[name],
+        "excluded": name.casefold() in excluded_folded,
+    } for name in order]
+
+
+def _filter_exam_rows_by_category(rows, excluded):
+    excluded_folded = {str(v).strip().casefold() for v in excluded or []}
+    if not excluded_folded:
+        return rows
+    return [
+        row for row in rows
+        if (row[10] or "mcq").strip().lower() == "title"
+        or (row[11] or "").strip().casefold() not in excluded_folded
+    ]
+
+
+@app.get("/api/exam-categories")
+@app.get("/exam-categories")
+def list_exam_categories(
+    bank_ids: str = "",
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Categories with counts for the admin form (managers only)."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    _require_exam_manager(user)
+    parsed = []
+    for part in (bank_ids or "").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) > 0 and int(part) not in parsed:
+            parsed.append(int(part))
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            rows = _fetch_exam_question_rows(c, parsed)
+    return {"categories": _exam_categories(rows, [])}
+
+
+
+@app.get("/api/exams/{exam_id}/sections")
+@app.get("/exams/{exam_id}/sections")
+def list_online_exam_sections(
+    exam_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    manager = _can_manage_exams(user)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            row = _fetch_exam_row(c, exam_id, user["user_id"])
+            if not row:
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            exam = _exam_dict(row, manager)
+            if not manager and exam["status"] != "published":
+                raise HTTPException(status_code=403, detail="هذا الاختبار غير متاح حالياً.")
+            rows = _fetch_exam_question_rows(c, _exam_bank_ids(row))
+    categories = _exam_categories(rows, exam["excluded_categories"])
+    if not exam["allow_section_selection"]:
+        return {"allow_section_selection": False, "sections": [],
+                "categories": categories}
+    visible_rows = _filter_exam_rows_by_category(
+        rows, exam["excluded_categories"])
+    sections, _ = _exam_sections(visible_rows)
+    return {"allow_section_selection": True, "sections": sections,
+            "categories": categories}
 
 
 
@@ -7425,7 +7657,7 @@ def start_online_exam_attempt(
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
-                f"SELECT {_EXAM_COLUMNS}, 0, 0, NULL FROM online_exams e "
+                f"SELECT {_EXAM_COLUMNS}, 0, 0, NULL, 0 FROM online_exams e "
                 "WHERE e.id = %s FOR UPDATE OF e",
                 (exam_id,),
             )
@@ -7456,26 +7688,30 @@ def start_online_exam_attempt(
             # closed/unpublished meanwhile; new attempts need it open.
             if exam["status"] != "published":
                 raise HTTPException(status_code=403, detail="هذا الاختبار غير متاح حالياً.")
-            bank_ids = [
-                int(value) for value in _json_list(row[3])
-                if isinstance(value, int) and not isinstance(value, bool)
-            ]
-            question_sql = (
-                "SELECT id, bank_id, question, opt1, opt2, opt3, opt4, "
-                "options_json, correct_idx, explanation, q_type, category, "
-                "written_answer FROM questions "
-                "WHERE COALESCE(q_type, 'mcq') IN ('mcq', 'written')"
+            bank_ids = _exam_bank_ids(row)
+            question_rows = _fetch_exam_question_rows(c, bank_ids)
+            user_excluded = _clean_category_names(
+                req.excluded_categories if req else [])
+            question_rows = _filter_exam_rows_by_category(
+                question_rows,
+                list(exam["excluded_categories"]) + user_excluded,
             )
-            if bank_ids:
-                c.execute(
-                    question_sql + " AND bank_id = ANY(%s) "
-                    "ORDER BY bank_id, position, id",
-                    (bank_ids,),
-                )
-            else:
-                c.execute(question_sql + " ORDER BY bank_id, position, id")
+            section_key = (req.section_key or "").strip() if req else ""
+            if section_key:
+                if not exam["allow_section_selection"]:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="اختيار المحاضرة أو العنوان غير مفعّل في هذا الاختبار.",
+                    )
+                _, rows_by_key = _exam_sections(question_rows)
+                if section_key not in rows_by_key:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="المحاضرة أو العنوان المختار غير موجود. حدّث القائمة ثم حاول مرة أخرى.",
+                    )
+                question_rows = rows_by_key[section_key]
             snapshot = _build_exam_snapshot(
-                c.fetchall(),
+                question_rows,
                 exam["shuffle_questions"],
                 exam["shuffle_options"],
                 exam["question_count"],
