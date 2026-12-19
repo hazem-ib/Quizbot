@@ -57,6 +57,167 @@ from telegram.ext import (
 )
 
 
+
+# --- Bilingual UI (English default, Arabic preserved) -------------------
+# Arabic remains the source text everywhere; when a user's language is
+# English (the default), outgoing bot text/buttons are translated through
+# api/i18n_en.json. Switching back to Arabic simply stops translating, so
+# no Arabic copy is ever deleted. The Mini App uses the same dictionary.
+def _load_i18n_en():
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "i18n_en.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return {str(k): str(v) for k, v in data.items() if k and v}
+    except Exception:
+        return {}
+
+_I18N_EN = _load_i18n_en()
+_I18N_LONG = sorted((k for k in _I18N_EN if len(k) >= 12), key=len, reverse=True)
+_USER_LANG_CACHE: Dict[Any, str] = {}
+_I18N_PATTERNS = [
+    (re.compile(r"(\d+) سؤال"), r"\1 questions"),
+    (re.compile(r"(\d+) أسئلة"), r"\1 questions"),
+    (re.compile(r"(\d+) مشارك"), r"\1 participants"),
+    (re.compile(r"(\d+) إجابة"), r"\1 answers"),
+    (re.compile(r"(\d+) دقيقة و(\d+) ثانية"), r"\1 min \2 sec"),
+    (re.compile(r"(\d+) دقيقة"), r"\1 min"),
+    (re.compile(r"(\d+) ثانية"), r"\1 sec"),
+    (re.compile(r"(\d+) ثوانٍ"), r"\1 sec"),
+    (re.compile(r"سؤال (\d+) من (\d+)"), r"Question \1 of \2"),
+    (re.compile(r"(\d+(?:\.\d+)?)٪"), r"\1%"),
+]
+
+def _tr_en(text):
+    """Translate Arabic UI text to English; leave user content untouched.
+
+    Exact matches first, then long known UI phrases inside composed
+    strings, then numeric patterns. Short words are never replaced inside
+    longer text, so bank names and question text stay as written.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    if not re.search(r"[\u0600-\u06FF]", text):
+        return text
+    stripped = text.strip()
+    if stripped in _I18N_EN:
+        return text.replace(stripped, _I18N_EN[stripped], 1)
+    out = text
+    for phrase in _I18N_LONG:
+        if phrase in out:
+            out = out.replace(phrase, _I18N_EN[phrase])
+    for pattern, repl in _I18N_PATTERNS:
+        out = pattern.sub(repl, out)
+    out = out.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    return out
+
+def _get_user_lang(chat_id) -> str:
+    """Stored language for a chat/user; English is the default."""
+    try:
+        key = int(chat_id)
+    except (TypeError, ValueError):
+        return "en"
+    if key in _USER_LANG_CACHE:
+        return _USER_LANG_CACHE[key]
+    lang = "en"
+    try:
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                c.execute("SELECT value FROM config WHERE key = %s", (f"lang:{key}",))
+                row = c.fetchone()
+                if row and row[0] in ("en", "ar"):
+                    lang = row[0]
+    except Exception:
+        lang = "en"
+    _USER_LANG_CACHE[key] = lang
+    return lang
+
+def _set_user_lang(chat_id, lang: str) -> str:
+    lang = "ar" if lang == "ar" else "en"
+    try:
+        key = int(chat_id)
+    except (TypeError, ValueError):
+        return lang
+    _USER_LANG_CACHE[key] = lang
+    try:
+        with PooledConn() as conn:
+            with conn.cursor() as c:
+                c.execute(
+                    """INSERT INTO config (key, value) VALUES (%s, %s)
+                       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+                    (f"lang:{key}", lang),
+                )
+            conn.commit()
+    except Exception:
+        logger.warning("Could not persist language for %s", key)
+    return lang
+
+def _translate_markup(markup):
+    try:
+        rows = getattr(markup, "inline_keyboard", None)
+        if not rows:
+            return markup
+        new_rows = []
+        for row in rows:
+            new_row = []
+            for btn in row:
+                new_row.append(InlineKeyboardButton(
+                    _tr_en(btn.text),
+                    url=getattr(btn, "url", None),
+                    callback_data=getattr(btn, "callback_data", None),
+                    web_app=getattr(btn, "web_app", None),
+                    switch_inline_query=getattr(btn, "switch_inline_query", None),
+                    switch_inline_query_current_chat=getattr(
+                        btn, "switch_inline_query_current_chat", None),
+                ))
+            new_rows.append(new_row)
+        return InlineKeyboardMarkup(new_rows)
+    except Exception:
+        return markup
+
+def _install_bot_translation():
+    """Translate outgoing bot text/buttons per chat language (default en)."""
+    if getattr(Bot, "_quizbot_i18n_installed", False):
+        return
+    Bot._quizbot_i18n_installed = True
+    orig_send_message = Bot.send_message
+    orig_edit_text = Bot.edit_message_text
+    orig_send_document = Bot.send_document
+    orig_answer_cb = Bot.answer_callback_query
+
+    async def send_message(self, chat_id, text, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            text = _tr_en(text)
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_message(self, chat_id, text, *args, **kwargs)
+
+    async def edit_message_text(self, text, *args, **kwargs):
+        chat_id = kwargs.get("chat_id")
+        if chat_id is None or _get_user_lang(chat_id) == "en":
+            text = _tr_en(text)
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_edit_text(self, text, *args, **kwargs)
+
+    async def send_document(self, chat_id, document, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            if kwargs.get("caption"):
+                kwargs["caption"] = _tr_en(kwargs["caption"])
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_document(self, chat_id, document, *args, **kwargs)
+
+    async def answer_callback_query(self, callback_query_id, *args, **kwargs):
+        if kwargs.get("text"):
+            kwargs["text"] = _tr_en(kwargs["text"])
+        return await orig_answer_cb(self, callback_query_id, *args, **kwargs)
+
+    Bot.send_message = send_message
+    Bot.edit_message_text = edit_message_text
+    Bot.send_document = send_document
+    Bot.answer_callback_query = answer_callback_query
+
 def extract_pdf_mcq_rows(pdf_bytes: bytes) -> Dict[str, Any]:
     """Load the PDF parser only when a PDF import is requested."""
     try:
@@ -155,6 +316,7 @@ TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
 TELEGRAM_INIT_DATA_FUTURE_TOLERANCE_SECONDS = 30
 PDF_WEB_IMPORT_ENABLED = False
 logger = logging.getLogger(__name__)
+_install_bot_translation()
 _collective_quiz_timeout_worker_task: Optional[asyncio.Task] = None
 _WORKER_ID = uuid.uuid4().hex
 _active_publish_jobs = set()
@@ -182,13 +344,21 @@ _TERMINAL_PUBLISH_STATUSES = (
 )
 
 
-def _bot_commands():
+def _bot_commands(lang="en"):
+    if lang == "ar":
+        return [
+            BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
+            BotCommand("app", "فتح الاختبارات الإلكترونية"),
+            BotCommand("stop", "إيقاف الاختبار الجاري"),
+            BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
+            BotCommand("id", "عرض معرّف المحادثة"),
+        ]
     return [
-        BotCommand("start", "فتح لوحة الإدارة أو بدء اختبار"),
-        BotCommand("app", "فتح الاختبارات الإلكترونية"),
-        BotCommand("stop", "إيقاف الاختبار الجاري"),
-        BotCommand("skip", "تخطي السؤال الجماعي الحالي"),
-        BotCommand("id", "عرض معرّف المحادثة"),
+        BotCommand("start", "Open the admin panel or start a quiz"),
+        BotCommand("app", "Open the online exams"),
+        BotCommand("stop", "Stop the current quiz"),
+        BotCommand("skip", "Skip the current group question"),
+        BotCommand("id", "Show the chat ID"),
     ]
 
 
@@ -207,7 +377,6 @@ async def _publish_bot_commands(bot=None):
     if bot is None and not BOT_TOKEN:
         logger.warning("Bot commands not published: BOT_TOKEN is not configured")
         return []
-    commands = _bot_commands()
     scopes = [
         BotCommandScopeDefault(),
         BotCommandScopeAllPrivateChats(),
@@ -220,7 +389,8 @@ async def _publish_bot_commands(bot=None):
         for scope in scopes:
             for language in languages:
                 await active_bot.set_my_commands(
-                    commands, scope=scope, language_code=language)
+                    _bot_commands(language or "en"), scope=scope,
+                    language_code=language)
         stored = await active_bot.get_my_commands(
             scope=BotCommandScopeAllPrivateChats(), language_code="ar")
         names = [command.command for command in stored]
@@ -2091,6 +2261,7 @@ class ExportPdfReq(BaseModel):
     shuffle_questions: bool = False
     include_unsolved_copy: bool = True
     settings: Optional[Dict[str, Any]] = None
+    lang: str = "en"
 
 
 class CommunityCreateReq(BaseModel):
@@ -4018,6 +4189,20 @@ def build_bot_app(webapp_url: str = ""):
             text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
         )
 
+    async def language_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        msg = update.effective_message
+        user = update.effective_user
+        if not msg or not user:
+            return
+        current = _get_user_lang(user.id)
+        new_lang = "ar" if current == "en" else "en"
+        _set_user_lang(user.id, new_lang)
+        _set_user_lang(msg.chat_id, new_lang)
+        if new_lang == "ar":
+            await msg.reply_text("تم التبديل إلى العربية. أرسل /language للعودة إلى الإنجليزية.")
+        else:
+            await msg.reply_text("Switched to English. Send /language to switch back to Arabic.")
+
     async def app_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _send_online_exams_invite(update)
 
@@ -4859,6 +5044,7 @@ def build_bot_app(webapp_url: str = ""):
     application.add_error_handler(_bot_error_handler)
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("app", app_cmd))
+    application.add_handler(CommandHandler("language", language_cmd))
     application.add_handler(CommandHandler("stop", stop_collective_quiz_cmd))
     application.add_handler(CommandHandler("skip", skip_collective_quiz_question_cmd))
     application.add_handler(CommandHandler("id", id_cmd))
@@ -5590,7 +5776,8 @@ async def _execute_pdf_export_job(
                 seen.add(qid)
                 final_ids.append(qid)
 
-        cfg = req.settings or {}
+        cfg = dict(req.settings or {})
+        cfg.setdefault("lang", getattr(req, "lang", "en") or "en")
         type_filter = str(cfg.get("question_type_filter") or "all").strip().lower()
         selected_categories = cfg.get("selected_categories")
         cat_filter_set = (
@@ -8702,10 +8889,27 @@ def _saved_export_items(snapshots, bank_rows):
     return items
 
 
+@app.post("/api/language")
+@app.post("/language")
+async def set_language_preference(
+    request: Request,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Persist the Mini App language so bot messages follow it too."""
+    user = verify_user(x_telegram_init_data)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    lang = _set_user_lang(user["user_id"], (body or {}).get("lang", "en"))
+    return {"lang": lang}
+
+
 @app.post("/api/saved-questions/export-pdf")
 @app.post("/saved-questions/export-pdf")
 async def export_saved_questions_pdf(
     x_telegram_init_data: str = Header(default=""),
+    x_quizbot_lang: str = Header(default="en"),
 ):
     """Standard-settings solved + unsolved PDFs of saved questions."""
     user = verify_user(x_telegram_init_data)
@@ -8730,13 +8934,15 @@ async def export_saved_questions_pdf(
     items = _saved_export_items(snapshots, bank_rows)
     question_total = sum(1 for item in items
                          if item.get("q_type") != "title")
+    pdf_lang = "ar" if x_quizbot_lang == "ar" else "en"
+    saved_title = "الأسئلة المحفوظة" if pdf_lang == "ar" else "Saved Questions"
     solved_bytes = await run_in_threadpool(
         _build_pdf_guarded, user["user_id"],
-        "الأسئلة المحفوظة", items, True, None,
+        saved_title, items, True, {"lang": pdf_lang},
     )
     unsolved_bytes = await run_in_threadpool(
         _build_pdf_guarded, user["user_id"],
-        "الأسئلة المحفوظة", items, False, None,
+        saved_title, items, False, {"lang": pdf_lang},
     )
     bot_app = build_bot_app()
     async with bot_app:
@@ -8745,13 +8951,13 @@ async def export_saved_questions_pdf(
                 chat_id=user["user_id"],
                 document=io.BytesIO(solved_bytes),
                 filename="saved_questions_solved.pdf",
-                caption=f"الأسئلة المحفوظة، النسخة المحلولة ({question_total} سؤال) بالإعدادات القياسية.",
+                caption=(f"الأسئلة المحفوظة، النسخة المحلولة ({question_total} سؤال) بالإعدادات القياسية." if pdf_lang == "ar" else f"Saved Questions, solved version ({question_total} questions), standard settings."),
             )
             await bot_app.bot.send_document(
                 chat_id=user["user_id"],
                 document=io.BytesIO(unsolved_bytes),
                 filename="saved_questions_unsolved.pdf",
-                caption=f"الأسئلة المحفوظة، النسخة غير المحلولة ({question_total} سؤال) بالإعدادات القياسية.",
+                caption=(f"الأسئلة المحفوظة، النسخة غير المحلولة ({question_total} سؤال) بالإعدادات القياسية." if pdf_lang == "ar" else f"Saved Questions, unsolved version ({question_total} questions), standard settings."),
             )
         except Exception as exc:
             raise HTTPException(

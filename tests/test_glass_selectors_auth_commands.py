@@ -120,7 +120,7 @@ class BotCommandsTests(unittest.TestCase):
                      for call in bot.set_my_commands.await_args_list}
         self.assertEqual(languages, {None, "ar", "en"})
         app_cmd = next(c for c in index._bot_commands() if c.command == "app")
-        self.assertEqual(app_cmd.description, "فتح الاختبارات الإلكترونية")
+        self.assertEqual(app_cmd.description, "Open the online exams")
 
     def test_publish_failure_propagates_not_swallowed(self):
         bot = AsyncMock()

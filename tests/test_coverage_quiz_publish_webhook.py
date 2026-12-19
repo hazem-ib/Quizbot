@@ -2919,6 +2919,7 @@ class BotRegistrationTests(StateIsolation, unittest.TestCase):
             "skip_collective_quiz_question_cmd": frozenset({"skip"}),
             "id_cmd": frozenset({"id"}),
             "app_cmd": frozenset({"app"}),
+            "language_cmd": frozenset({"language"}),
         })
         for name in ("written_answer_callback", "job_callback",
                      "collective_quiz_start_callback",
