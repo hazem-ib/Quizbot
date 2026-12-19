@@ -1543,17 +1543,31 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08);
 }
 .nav-bar.lg-tabs .nav-liquid-lens{display:none}
-#examPaneSlider{overflow:visible}
-/* Admin dock: many tabs in a horizontally scrolling bar. Items keep
-   their natural width (never squeezed into the visible width, so
-   icons and full labels never overlap or clip), and the drop is the
-   same dark translucent pill with a bright rim as the project. */
-#navBar .nav-item{flex:0 0 auto;min-width:64px;max-width:96px}
+#examPaneSlider,#navBar{overflow:visible}
+/* Admin slider: exactly the visitor slider (same library control,
+   drop and motion), with four tabs sharing the bar equally so full
+   labels fit without overlap or clipping. */
+#navBar .nav-item{flex:1 1 0;min-width:0;max-width:none;padding:8px 4px;font-size:clamp(.62rem,3vw,.74rem)}
+#navBar .nav-item .ico{width:21px;height:21px}
 #navBar .nav-liquid-lens{
   background:linear-gradient(180deg,rgba(170,190,225,.30),rgba(120,140,180,.18));
   border:1px solid rgba(255,255,255,.35);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(255,255,255,.10),0 4px 14px rgba(0,0,0,.35);
 }
+/* Side drawer for the remaining admin sections. */
+.admin-drawer-backdrop{position:fixed;inset:0;z-index:240;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .22s}
+.admin-drawer-backdrop.is-open{opacity:1;pointer-events:auto}
+.admin-drawer{position:fixed;top:0;bottom:0;inset-inline-start:0;z-index:241;width:min(300px,86vw);padding:max(18px,env(safe-area-inset-top)) 14px max(18px,env(safe-area-inset-bottom));background:rgba(20,24,36,.94);backdrop-filter:blur(24px) saturate(150%);-webkit-backdrop-filter:blur(24px) saturate(150%);border-inline-end:1px solid rgba(255,255,255,.12);box-shadow:18px 0 44px rgba(0,0,0,.5);transform:translateX(-105%);transition:transform .26s cubic-bezier(.32,.72,.24,1);overflow-y:auto}
+html[dir="rtl"] .admin-drawer{transform:translateX(105%);box-shadow:-18px 0 44px rgba(0,0,0,.5)}
+.admin-drawer.is-open,html[dir="rtl"] .admin-drawer.is-open{transform:translateX(0)}
+.admin-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.admin-drawer-head h3{margin:0;font-size:1.05rem}
+.admin-drawer-close{width:38px;height:38px;min-height:38px;padding:0;border-radius:50%;display:grid;place-items:center}
+.admin-drawer-item{width:100%;min-height:54px;display:flex;align-items:center;justify-content:flex-start;gap:12px;padding:12px 14px;margin-bottom:8px;border-radius:16px;text-align:start;font-size:.95rem}
+.admin-drawer-item .ico{width:22px;height:22px}
+.admin-drawer-item.active{color:#3b9dff;border-color:rgba(59,157,255,.55)}
+html.perf-mode .admin-drawer{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,28,42,.98)}
+@media (prefers-reduced-motion:reduce){.admin-drawer,.admin-drawer-backdrop{transition:none}}
 .nav-bar.is-scrollable{touch-action:pan-x!important}
 .nav-item.active,.exam-pane-item.active{color:#3b9dff}
 .switch-row>label.glass-switch{
@@ -1571,7 +1585,7 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   --glass-blur:8;
   --glass-saturate:1.4;
   --glass-shade:.18;
-  background:rgba(36,42,60,.78);
+  background:rgba(28,33,48,.84);
   /* Same dark frosted card as the project picture: a soft even
      border all round, no white highlight line on the top edge. */
   border:1px solid rgba(255,255,255,.12);
@@ -1579,7 +1593,7 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 }
 .modal-content,.exam-card,.history-card,.saved-card,.bank-card,
 .question-card,.history-item,.grid-row-card,.title-divider-card{
-  background:linear-gradient(160deg,rgba(52,60,82,.55),rgba(28,33,48,.72));
+  background:linear-gradient(160deg,rgba(42,48,66,.55),rgba(22,26,38,.78));
   border:1px solid rgba(255,255,255,.10);
   box-shadow:0 6px 18px rgba(0,0,0,.32);
   backdrop-filter:blur(14px) saturate(140%);
@@ -1630,6 +1644,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M21 10.3H9.9V6.2c0-.9-1.1-1.4-1.8-.8l-5.2 5.2c-.6.6-.6 1.5 0 2.1l5.2 5.2c.7.6 1.8.1 1.8-.8v-4.1H21c.4 0 .7-.3.7-.7v-1.3c0-.4-.3-.7-.7-.7z"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2.6 21.4 7 12 11.4 2.6 7 12 2.6z"/><path opacity=".72" d="M3.4 11.2 12 15.2l8.6-4 1.8 1-10.4 4.9L1.6 12.2l1.8-1z" transform="translate(0 .6)"/><path opacity=".45" d="M3.4 15.4 12 19.4l8.6-4 1.8 1L12 21.3 1.6 16.4l1.8-1z"/></symbol>
       <symbol id="i-exam" viewBox="0 0 24 24"><rect x="4.4" y="3.1" width="15.2" height="18.6" rx="3.1"/><rect x="8.9" y="1.6" width="6.2" height="3.7" rx="1.85"/><circle cx="12" cy="3.45" r="1.05" fill="rgba(0,0,0,.4)"/><path d="m7.1 10.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="9.2" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><circle cx="8.6" cy="14.6" r="1.65" fill="none" stroke="rgba(0,0,0,.42)" stroke-width="1.7"/><rect x="12.7" y="13.7" width="4.6" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/><path d="m7.1 19.1 1.5 1.5 2.5-2.7" stroke="rgba(0,0,0,.42)" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.7" y="18.2" width="3.4" height="1.9" rx=".95" fill="rgba(0,0,0,.35)"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6.5h16a1.5 1.5 0 0 1 0 3H4a1.5 1.5 0 0 1 0-3zm0 5.5h16a1.5 1.5 0 0 1 0 3H4a1.5 1.5 0 0 1 0-3zm0 5.5h16a1.5 1.5 0 0 1 0 3H4a1.5 1.5 0 0 1 0-3z" transform="translate(0 -3)"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5a1.6 1.6 0 0 1 2.3 2.3L14.3 12l5.6 5.6a1.6 1.6 0 0 1-2.3 2.3L12 14.3l-5.6 5.6a1.6 1.6 0 0 1-2.3-2.3L9.7 12 4.1 6.4A1.6 1.6 0 0 1 6.4 5z" transform="scale(.92) translate(1 1)"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.9c5.1 0 9.4 3.2 11.1 7.1-1.7 3.9-6 7.1-11.1 7.1S2.6 15.9.9 12C2.6 8.1 6.9 4.9 12 4.9z"/><circle cx="12" cy="12" r="3.3" fill="rgba(0,0,0,.45)"/><circle cx="13.1" cy="10.9" r="1" fill="rgba(255,255,255,.85)"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a4.6 4.6 0 0 0 6.5.6l3-3a4.6 4.6 0 0 0-6.5-6.5l-1.7 1.7M13.8 10.2a4.6 4.6 0 0 0-6.5-.6l-3 3a4.6 4.6 0 0 0 6.5 6.5l1.7-1.7" stroke="currentColor" stroke-width="2.7" fill="none" stroke-linecap="round"/></symbol>
       <symbol id="i-save" viewBox="0 0 24 24"><path d="M5.2 3h10.6L21 8.2v10.6a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 18.8V5.2A2.4 2.4 0 0 1 5.2 3z"/><rect x="7.4" y="3.2" width="8.6" height="5.6" rx="1" fill="rgba(0,0,0,.35)"/><rect x="6.8" y="13.4" width="10.4" height="7.4" rx="1.2" fill="rgba(0,0,0,.35)"/></symbol>
@@ -1680,6 +1696,9 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       </div>
       <div class="header-meta" style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
         <span id="tagBadge" class="badge-tag">...</span>
+        <button type="button" class="btn btn-sm btn-outline" id="adminMenuBtn" style="display:none; white-space:nowrap;" onclick="openAdminDrawer()" aria-haspopup="true" aria-controls="adminDrawer">
+          <svg class="ico ico-sm"><use href="#i-menu"/></svg> باقي الأقسام
+        </button>
         <button type="button" class="btn btn-sm btn-outline" id="visitorModeBtn" style="display:none; white-space:nowrap;" onclick="toggleVisitorMode()">
           <svg class="ico ico-sm"><use href="#i-eye"/></svg> الدخول كزائر
         </button>
@@ -2237,37 +2256,47 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
   </div>
 
   <div class="nav-dock-wrap" id="navDockWrap" style="display:none;">
-    <nav class="nav-bar" id="navBar">
+    <nav class="nav-bar" id="navBar" data-glass="tabs" aria-label="أقسام الإدارة">
       <div class="nav-liquid-lens" id="navLiquidLens"></div>
       <div class="nav-item active" data-glass-item data-tab="banks" onclick="switchTab('banks', this)">
         <svg class="ico"><use href="#i-folder"/></svg><span>البنوك</span>
       </div>
-      <div class="nav-item" data-glass-item data-tab="upload" onclick="switchTab('upload', this)">
-        <svg class="ico"><use href="#i-upload"/></svg><span>استيراد</span>
-      </div>
-      <div class="nav-item" data-glass-item data-tab="communities" onclick="switchTab('communities', this)">
-        <svg class="ico"><use href="#i-globe"/></svg><span>الوجهات</span>
-      </div>
       <div class="nav-item" data-glass-item data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
       </div>
-      <div class="nav-item" data-glass-item data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
-        <svg class="ico"><use href="#i-layers"/></svg><span>اختبار جماعي</span>
+      <div class="nav-item" data-glass-item data-tab="collective-quizzes" id="navCollectiveQuizzes" onclick="switchTab('collective-quizzes', this)">
+        <svg class="ico"><use href="#i-layers"/></svg><span>الاختبارات الجماعية</span>
       </div>
-      <div class="nav-item" data-glass-item data-tab="exams" id="navExams" style="flex:1.35 0 auto;" onclick="switchTab('exams', this)">
+      <div class="nav-item" data-glass-item data-tab="exams" id="navExams" onclick="switchTab('exams', this)">
         <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات الإلكترونية</span>
-      </div>
-      <div class="nav-item" data-glass-item data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
-        <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
-      </div>
-      <div class="nav-item" data-glass-item data-tab="admins" id="navAdmins" style="display:none;" onclick="switchTab('admins', this)">
-        <svg class="ico"><use href="#i-shield"/></svg><span>المشرفون</span>
-      </div>
-      <div class="nav-item" data-glass-item data-tab="logs" onclick="switchTab('logs', this)">
-        <svg class="ico"><use href="#i-log"/></svg><span>السجل</span>
       </div>
     </nav>
   </div>
+
+  <div class="admin-drawer-backdrop" id="adminDrawerBackdrop" onclick="closeAdminDrawer()"></div>
+  <aside class="admin-drawer" id="adminDrawer" aria-label="باقي الأقسام" aria-hidden="true">
+    <div class="admin-drawer-head">
+      <h3>باقي الأقسام</h3>
+      <button type="button" class="btn btn-outline admin-drawer-close" onclick="closeAdminDrawer()" aria-label="إغلاق">
+        <svg class="ico"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="upload" onclick="openDrawerTab('upload')">
+      <svg class="ico"><use href="#i-upload"/></svg><span>استيراد</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="communities" onclick="openDrawerTab('communities')">
+      <svg class="ico"><use href="#i-globe"/></svg><span>الوجهات</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="diagnostics" id="navDiagnostics" onclick="openDrawerTab('diagnostics')">
+      <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="admins" id="navAdmins" onclick="openDrawerTab('admins')">
+      <svg class="ico"><use href="#i-shield"/></svg><span>المشرفون</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="logs" onclick="openDrawerTab('logs')">
+      <svg class="ico"><use href="#i-log"/></svg><span>السجل</span>
+    </button>
+  </aside>
 
   <!-- Modal: Add / Edit Question / Written / Title -->
   <div id="qModal" class="modal">
@@ -3699,6 +3728,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       const eyebrow = document.getElementById("profileEyebrow");
       if (eyebrow) eyebrow.textContent = student ? "الاختبارات الإلكترونية" : "لوحة إدارة الاختبارات";
       document.title = student ? "الاختبارات الإلكترونية" : "منظومة إدارة الاختبارات والنشر";
+      const menuBtn = document.getElementById("adminMenuBtn");
+      if (menuBtn) menuBtn.style.display = (student || visitorMode) ? "none" : "";
       const visitorBtn = document.getElementById("visitorModeBtn");
       if (visitorBtn) {
         visitorBtn.style.display = actor.role === "student" ? "none" : "";
@@ -4298,17 +4329,41 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       });
     }
 
+    function openAdminDrawer() {
+      const drawer = document.getElementById("adminDrawer");
+      const backdrop = document.getElementById("adminDrawerBackdrop");
+      if (!drawer || !backdrop) return;
+      drawer.classList.add("is-open");
+      backdrop.classList.add("is-open");
+      drawer.setAttribute("aria-hidden", "false");
+      const closeBtn = drawer.querySelector(".admin-drawer-close");
+      if (closeBtn) closeBtn.focus({ preventScroll: true });
+    }
+    function closeAdminDrawer() {
+      const drawer = document.getElementById("adminDrawer");
+      const backdrop = document.getElementById("adminDrawerBackdrop");
+      if (!drawer || !backdrop) return;
+      drawer.classList.remove("is-open");
+      backdrop.classList.remove("is-open");
+      drawer.setAttribute("aria-hidden", "true");
+    }
+    function openDrawerTab(tabName) {
+      closeAdminDrawer();
+      switchTab(tabName);
+    }
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") closeAdminDrawer();
+    });
+
     function navLensController() {
-      // The admin dock has many tabs and scrolls horizontally. The
-      // vendored library's tabs assume a non-scrolling bar: its drop
-      // and magnified-label layer ignore scrollLeft, so on this bar
-      // they land in the wrong place and overlap the labels. The
-      // in-house lens is scroll-aware and painted as the same dark
-      // drop, so the admin slider uses it; the visitor slider (three
-      // tabs, no scrolling) keeps the library control itself.
+      // The admin slider is exactly the visitor slider: the same
+      // library tabs control with four tabs and no scrolling. The
+      // in-house lens remains only as a fallback if the library
+      // ever fails to load.
       const bar = document.getElementById("navBar");
       const onSelect = item => { if (item.dataset.tab) switchTab(item.dataset.tab, item); };
-      return createLiquidLens(bar, document.getElementById("navLiquidLens"), ".nav-item", onSelect);
+      return glassTabAdapter(bar, ".nav-item", onSelect) ||
+        createLiquidLens(bar, document.getElementById("navLiquidLens"), ".nav-item", onSelect);
     }
     function examLensController() {
       const bar = document.getElementById("examPaneSlider");
@@ -6166,6 +6221,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
       tabEl.classList.add("active");
       document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
+      document.querySelectorAll(".admin-drawer-item").forEach(el =>
+        el.classList.toggle("active", el.dataset.tab === tabName));
       const targetNav = (!isStudentActor() && navEl && navEl.dataset && navEl.dataset.tab === tabName)
         ? navEl
         : document.querySelector(`.nav-item[data-tab="${CSS.escape(String(tabName))}"]`);

@@ -20,15 +20,22 @@ class SliderSwitchGlassTests(unittest.TestCase):
         self.assertIn('@app.get("/liquid-glass-1.4.1.min.js")', API)
 
     def test_visitor_slider_is_library_tabs_dark(self):
-        # Only the visitor slider (three tabs, no scrolling) is the
-        # library control. The admin dock scrolls horizontally with
-        # many tabs, which the library's drop/label geometry does not
-        # support (it ignores scrollLeft and overlaps labels), so it
-        # uses the scroll-aware in-house lens in the same dark style.
-        self.assertEqual(H.count('data-glass="tabs"'), 1)
+        # Both sliders are the same library control: the visitor
+        # slider (three tabs) and the admin slider (four tabs:
+        # Banks, Publish quizzes, Collective quizzes, Online
+        # quizzes), neither scrolling. The remaining admin sections
+        # live in the side drawer.
+        self.assertEqual(H.count('data-glass="tabs"'), 2)
         self.assertIn('id="examPaneSlider" data-glass="tabs"', H)
-        self.assertIn('<nav class="nav-bar" id="navBar">', H)
-        self.assertIn("#navBar .nav-item{flex:0 0 auto;min-width:64px;max-width:96px}", H)
+        self.assertIn('<nav class="nav-bar" id="navBar" data-glass="tabs"', H)
+        self.assertIn("#navBar .nav-item{flex:1 1 0;min-width:0;max-width:none", H)
+        for tab in ("banks", "publish", "collective-quizzes", "exams"):
+            self.assertIn(f'class="nav-item', H)
+            self.assertIn(f'data-tab="{tab}"', H)
+        self.assertIn('id="adminDrawer"', H)
+        self.assertIn('id="adminMenuBtn"', H)
+        for tab in ("upload", "communities", "diagnostics", "admins", "logs"):
+            self.assertIn('admin-drawer-item" data-tab="' + tab + '"', H)
         self.assertIn("#navBar .nav-liquid-lens{", H)
         self.assertIn("Project slider + switch only", H)
         self.assertIn("--glass-tone:dark", H)
@@ -50,7 +57,7 @@ class SliderSwitchGlassTests(unittest.TestCase):
         self.assertIn('el.setAttribute("data-glass", "panel")', H)
         self.assertIn(".card,.profile-header,.auth-card{", H)
         self.assertIn("--glass-blur:8", H)
-        self.assertIn("background:rgba(36,42,60,.78)", H)
+        self.assertIn("background:rgba(28,33,48,.84)", H)
         self.assertNotIn('data-glass="button"', H)
         # Same card as the project picture: no white highlight line
         # on the top edge of cards or inner cards.
