@@ -218,6 +218,8 @@ def _install_bot_translation():
     orig_edit_text = Bot.edit_message_text
     orig_send_document = Bot.send_document
     orig_answer_cb = Bot.answer_callback_query
+    orig_send_poll = Bot.send_poll
+    orig_send_photo = Bot.send_photo
 
     async def send_message(self, chat_id, text, *args, **kwargs):
         if _get_user_lang(chat_id) == "en":
@@ -247,7 +249,27 @@ def _install_bot_translation():
             kwargs["text"] = _tr_en(kwargs["text"])
         return await orig_answer_cb(self, callback_query_id, *args, **kwargs)
 
+    async def send_poll(self, chat_id, question, options, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            question = _tr_en(question)
+            options = [_tr_en(o) if isinstance(o, str) else o for o in options]
+            if kwargs.get("explanation"):
+                kwargs["explanation"] = _tr_en(kwargs["explanation"])
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_poll(self, chat_id, question, options, *args, **kwargs)
+
+    async def send_photo(self, chat_id, photo, *args, **kwargs):
+        if _get_user_lang(chat_id) == "en":
+            if kwargs.get("caption"):
+                kwargs["caption"] = _tr_en(kwargs["caption"])
+            if kwargs.get("reply_markup") is not None:
+                kwargs["reply_markup"] = _translate_markup(kwargs["reply_markup"])
+        return await orig_send_photo(self, chat_id, photo, *args, **kwargs)
+
     Bot.send_message = send_message
+    Bot.send_poll = send_poll
+    Bot.send_photo = send_photo
     Bot.edit_message_text = edit_message_text
     Bot.send_document = send_document
     Bot.answer_callback_query = answer_callback_query

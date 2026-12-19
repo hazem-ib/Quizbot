@@ -4,7 +4,7 @@
  "failed": 0,
  "errors": 0,
  "failed_tests": [],
- "ran_at": "2026-12-19T17:44:46.976628+00:00",
- "duration_seconds": 14.4,
+ "ran_at": "2026-12-19T17:50:15.061140+00:00",
+ "duration_seconds": 15.0,
  "source": "embedded"
 }
