@@ -34,8 +34,26 @@ class SliderSwitchGlassTests(unittest.TestCase):
             self.assertIn(f'data-tab="{tab}"', H)
         self.assertIn('id="adminDrawer"', H)
         self.assertIn('id="adminMenuBtn"', H)
-        for tab in ("upload", "communities", "diagnostics", "admins", "logs"):
+        # Every admin section is in the drawer, including the four
+        # slider tabs.
+        for tab in ("banks", "publish", "collective-quizzes", "exams",
+                    "upload", "communities", "diagnostics", "admins", "logs"):
             self.assertIn('admin-drawer-item" data-tab="' + tab + '"', H)
+        # The drawer button is a round glass icon button beside the
+        # slider inside the pinned dock, not in the header.
+        dock = H[H.index('id="navDockWrap"'):H.index('id="adminDrawerBackdrop"')]
+        self.assertIn('class="admin-menu-btn" id="adminMenuBtn"', dock)
+        header = H[H.index('class="profile-header"'):H.index('id="startupLoadError"')]
+        self.assertNotIn('adminMenuBtn', header)
+        self.assertIn('#navDockWrap{display:flex;align-items:center;gap:10px}', H)
+        self.assertIn('.admin-menu-btn{flex:0 0 auto;width:52px;height:52px', H)
+        # Visitor / back-to-admin button is icon-only, label kept
+        # for screen readers.
+        self.assertIn('id="visitorModeBtn" style="display:none;"', H)
+        self.assertIn('aria-label="الدخول كزائر"', H)
+        self.assertIn('visitorBtn.setAttribute("aria-label"', H)
+        self.assertNotIn('</svg> الدخول كزائر', H)
+        self.assertNotIn('</svg> العودة إلى صفحة الإدارة', H)
         self.assertIn("#navBar .nav-liquid-lens{", H)
         self.assertIn("Project slider + switch only", H)
         self.assertIn("--glass-tone:dark", H)
