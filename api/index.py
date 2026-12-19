@@ -2089,7 +2089,7 @@ class ExportPdfReq(BaseModel):
     question_ids: Optional[List[int]] = None
     ordered_question_ids: Optional[List[int]] = None
     shuffle_questions: bool = False
-    include_unsolved_copy: bool = False
+    include_unsolved_copy: bool = True
     settings: Optional[Dict[str, Any]] = None
 
 
@@ -5641,7 +5641,7 @@ async def _execute_pdf_export_job(
             random.shuffle(shuffled_questions)
             cleaned_items = shuffled_questions
 
-        include_unsolved = bool(getattr(req, "include_unsolved_copy", False))
+        include_unsolved = bool(getattr(req, "include_unsolved_copy", True))
         unsolved_bytes = None
         if include_unsolved and not unsolved_sent:
             progress = 18
@@ -8501,7 +8501,7 @@ def delete_saved_question(
 async def export_saved_questions_pdf(
     x_telegram_init_data: str = Header(default=""),
 ):
-    """Standard-settings PDF of saved questions, sent to the user chat."""
+    """Standard-settings solved + unsolved PDFs of saved questions."""
     user = verify_user(x_telegram_init_data)
     _ensure_online_exams_schema()
     with PooledConn(readonly=True) as conn:
@@ -8530,25 +8530,35 @@ async def export_saved_questions_pdf(
             "category": snap.get("category") or "",
             "written_answer": snap.get("written_answer") or "",
         })
-    pdf_bytes = await run_in_threadpool(
+    solved_bytes = await run_in_threadpool(
         _build_pdf_guarded, user["user_id"],
         "الأسئلة المحفوظة", items, True, None,
+    )
+    unsolved_bytes = await run_in_threadpool(
+        _build_pdf_guarded, user["user_id"],
+        "الأسئلة المحفوظة", items, False, None,
     )
     bot_app = build_bot_app()
     async with bot_app:
         try:
             await bot_app.bot.send_document(
                 chat_id=user["user_id"],
-                document=io.BytesIO(pdf_bytes),
-                filename="saved_questions.pdf",
-                caption=f"الأسئلة المحفوظة ({len(items)} سؤال) بالإعدادات القياسية.",
+                document=io.BytesIO(solved_bytes),
+                filename="saved_questions_solved.pdf",
+                caption=f"الأسئلة المحفوظة، النسخة المحلولة ({len(items)} سؤال) بالإعدادات القياسية.",
+            )
+            await bot_app.bot.send_document(
+                chat_id=user["user_id"],
+                document=io.BytesIO(unsolved_bytes),
+                filename="saved_questions_unsolved.pdf",
+                caption=f"الأسئلة المحفوظة، النسخة غير المحلولة ({len(items)} سؤال) بالإعدادات القياسية.",
             )
         except Exception as exc:
             raise HTTPException(
                 status_code=400,
-                detail="تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً.",
+                detail="تعذر إرسال ملفي PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً.",
             ) from exc
-    return {"sent": True, "count": len(items)}
+    return {"sent": True, "count": len(items), "files": 2}
 
 
 @app.get("/api/exams/{exam_id}/attempts")

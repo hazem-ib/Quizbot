@@ -2306,8 +2306,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           <input type="checkbox" id="pdfShuffleQuestions" />
         </div>
         <div class="switch-row">
-          <span>إرسال نسخة إضافية غير محلولة أيضاً</span>
-          <input type="checkbox" id="pdfIncludeUnsolved" />
+          <span>إرسال نسختين: محلولة وغير محلولة</span>
+          <input type="checkbox" id="pdfIncludeUnsolved" checked />
         </div>
       </div>
 
@@ -4627,7 +4627,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <input type="search" placeholder="ابحث في الأسئلة المحفوظة…" value="${escHtml(filterText)}"
               oninput="loadSavedQuestions(this.value)" style="margin-bottom:10px;" />
             <button class="btn btn-primary-glass" onclick="exportSavedQuestionsPdf(this)">
-              تصدير الأسئلة المحفوظة PDF بالإعدادات القياسية
+              تصدير الأسئلة المحفوظة PDF (محلولة وغير محلولة)
             </button>
             ${visible.map(item => `
             <div class="exam-review-item">
@@ -4655,16 +4655,16 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) { /* المحفوظة إضافية */ }
     }
     async function exportSavedQuestionsPdf(btn) {
-      if (btn) { btn.disabled = true; btn.textContent = "جارٍ إنشاء ملف PDF وإرساله…"; }
+      if (btn) { btn.disabled = true; btn.textContent = "جارٍ إنشاء ملفي PDF وإرسالهما…"; }
       try {
         const data = await api("/api/saved-questions/export-pdf", {
           method: "POST", body: "{}", timeoutMs: 180000,
         });
-        showToast(`أُرسل ملف PDF (${data.count} سؤال) إلى محادثتك مع البوت.`, 4200, "success");
+        showToast(`أُرسل ملفا PDF، محلول وغير محلول (${data.count} سؤال)، إلى محادثتك مع البوت.`, 4200, "success");
       } catch (e) {
         showToast(e.message, 4600, "error");
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "تصدير الأسئلة المحفوظة PDF بالإعدادات القياسية"; }
+        if (btn) { btn.disabled = false; btn.textContent = "تصدير الأسئلة المحفوظة PDF (محلولة وغير محلولة)"; }
       }
     }
     async function discardPendingAttempt(attemptId, examId) {
@@ -4787,8 +4787,14 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           attemptId: attempt.id,
           examId,
           exam,
-          explanationMode: attempt.explanation_mode || data.explanation_mode ||
-            exam.explanation_mode || "after_submit",
+          // Server only sends correct_index/written_answer in the
+          // immediate mode, so revealed data is authoritative if a
+          // stale cached exam row disagrees about the mode.
+          explanationMode: questions.some(q => q.correct_index != null ||
+              q.written_answer)
+            ? "after_question"
+            : (attempt.explanation_mode || data.explanation_mode ||
+               exam.explanation_mode || "after_submit"),
           questions,
           answers: new Map((attempt.answers || []).map(entry => {
             const q = questions.find(item => String(item.id) === String(entry.question_id));
@@ -5057,29 +5063,89 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     }
 
     let examAudioCtx = null;
-    function playExamAnswerSound(correct) {
+    // Layered glass/marimba-like voicing: every note has a fundamental,
+    // a soft octave and a faint upper partial, so neither cue is a bare beep.
+    function examAnswerSoundSpec(correct) {
+      return correct ? [
+        { frequency: 659.25, delay: 0, duration: 0.52, gain: 0.16, pan: -0.14 },
+        { frequency: 987.77, delay: 0.07, duration: 0.58, gain: 0.15, pan: 0 },
+        { frequency: 1318.51, delay: 0.145, duration: 0.72, gain: 0.14, pan: 0.14 },
+      ] : [
+        { frequency: 329.63, delay: 0, duration: 0.42, gain: 0.19, pan: -0.08 },
+        { frequency: 261.63, delay: 0.13, duration: 0.58, gain: 0.2, pan: 0.08 },
+      ];
+    }
+    function primeExamAudio() {
       try {
         const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
+        if (!Ctx) return null;
         examAudioCtx = examAudioCtx || new Ctx();
         if (examAudioCtx.state === "suspended") examAudioCtx.resume();
-        const t = examAudioCtx.currentTime;
-        const notes = correct ? [[1318.5, 0], [1760, 0.09]] : [[392, 0], [311.1, 0.11]];
-        for (const [freq, delay] of notes) {
-          const osc = examAudioCtx.createOscillator();
-          const gain = examAudioCtx.createGain();
-          osc.type = "sine"; osc.frequency.value = freq;
-          gain.gain.setValueAtTime(0.0001, t + delay);
-          gain.gain.exponentialRampToValueAtTime(0.12, t + delay + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.28);
-          osc.connect(gain); gain.connect(examAudioCtx.destination);
-          osc.start(t + delay); osc.stop(t + delay + 0.3);
-        }
+        return examAudioCtx;
+      } catch (e) { return null; }
+    }
+    function playExamAnswerSound(correct) {
+      try {
+        const ctx = primeExamAudio();
+        if (!ctx) return;
+        const schedule = () => {
+          const startAt = ctx.currentTime + 0.01;
+          const master = ctx.createGain();
+          master.gain.value = 0.9;
+          const compressor = ctx.createDynamicsCompressor();
+          compressor.threshold.value = -18;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 5;
+          compressor.attack.value = 0.003;
+          compressor.release.value = 0.18;
+          master.connect(compressor);
+          compressor.connect(ctx.destination);
+          const partials = correct
+            ? [[1, 1, "sine"], [2.01, 0.32, "sine"], [3.02, 0.1, "triangle"]]
+            : [[1, 1, "triangle"], [0.5, 0.42, "sine"], [2.0, 0.14, "sine"]];
+          for (const note of examAnswerSoundSpec(correct)) {
+            const noteGain = ctx.createGain();
+            const filter = ctx.createBiquadFilter();
+            filter.type = "lowpass";
+            filter.frequency.value = correct ? 5200 : 1250;
+            filter.Q.value = 0.7;
+            let output = filter;
+            if (ctx.createStereoPanner) {
+              const panner = ctx.createStereoPanner();
+              panner.pan.value = note.pan;
+              filter.connect(panner);
+              output = panner;
+            }
+            noteGain.connect(filter);
+            output.connect(master);
+            const t = startAt + note.delay;
+            noteGain.gain.setValueAtTime(0.0001, t);
+            noteGain.gain.exponentialRampToValueAtTime(note.gain, t + 0.012);
+            noteGain.gain.exponentialRampToValueAtTime(
+              Math.max(0.0001, note.gain * 0.28), t + note.duration * 0.42);
+            noteGain.gain.exponentialRampToValueAtTime(0.0001, t + note.duration);
+            for (const [ratio, level, type] of partials) {
+              const osc = ctx.createOscillator();
+              const partialGain = ctx.createGain();
+              osc.type = type;
+              osc.frequency.value = note.frequency * ratio;
+              osc.detune.value = ratio > 1 ? 2 : 0;
+              partialGain.gain.value = level;
+              osc.connect(partialGain);
+              partialGain.connect(noteGain);
+              osc.start(t);
+              osc.stop(t + note.duration + 0.03);
+            }
+          }
+        };
+        if (ctx.state === "suspended") ctx.resume().then(schedule).catch(() => {});
+        else schedule();
       } catch (e) { /* الصوت تجميلي فقط */ }
     }
     document.addEventListener("click", event => {
       const btn = event.target.closest && event.target.closest("[data-exam-option]");
       if (!btn || btn.disabled) return;
+      primeExamAudio();
       chooseExamOption(Number(btn.dataset.examOption));
     });
 
@@ -5100,26 +5166,18 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         return;
       }
       if (question.correct_index != null) {
-        // أولًا يتحدد الاختيار بلون واضح، ثم تظهر صح/غلط والشرح
-        // في نفس السؤال من دون انتظار الخادم؛ الحفظ في الخلفية.
+        // التحديد وصح/غلط والشرح في نفس الضغطة ومن دون أي مؤقّت:
+        // التأخير السابق كان يترك نافذة يبدو فيها الاختيار بلا حل
+        // إذا أعيد رسم الصفحة أو انتقل المستخدم قبل انقضائه.
         const correct = optionIndex === Number(question.correct_index);
         state.answers.set(String(question.id), {
-          ...current, selected_index: optionIndex, locked: false, feedback: null,
+          ...current, selected_index: optionIndex, locked: true,
+          feedback: { correct, correct_index: question.correct_index,
+            explanation: question.explanation || "" },
         });
         renderExamQuestion();
-        setTimeout(() => {
-          if (examAttemptState !== state) return;
-          const latest = examAnswerFor(question);
-          if (latest.selected_index !== optionIndex || latest.feedback) return;
-          state.answers.set(String(question.id), {
-            ...latest, locked: true,
-            feedback: { correct, correct_index: question.correct_index,
-              explanation: question.explanation || "" },
-          });
-          renderExamQuestion();
-          playExamAnswerSound(correct);
-          if (correct) celebrateCorrectAnswer();
-        }, 320);
+        playExamAnswerSound(correct);
+        if (correct) celebrateCorrectAnswer();
         saveExamAnswerInBackground(question, { selected_index: optionIndex });
         return;
       }
@@ -5137,7 +5195,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) {
         const answer = examAnswerFor(question);
         answer.saving = false;
-        delete answer.selected_index;
         state.answers.set(String(question.id), answer);
         showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
       }
