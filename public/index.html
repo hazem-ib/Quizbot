@@ -115,6 +115,7 @@
       });
     })();
   </script>
+  <link rel="stylesheet" href="/site-bg.css">
   <style>:root {
   --bg: #000000;
   --surface: #1c1c1e;
@@ -1633,6 +1634,72 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
 .switch-row input[type="checkbox"]::before{width:34px;height:27px;border-radius:999px;background:linear-gradient(180deg,#fff,#e8ecf4);box-shadow:0 2px 7px rgba(0,0,0,.38),inset 0 1px 0 #fff}
 .switch-row input[type="checkbox"]:checked{background:linear-gradient(180deg,#3ddc68,#1fbf4d);border-color:rgba(255,255,255,.35)}
 .switch-row input[type="checkbox"]:checked::before{transform:translateX(13px);width:34px;height:27px}
+
+/* ===== Site background: spotlight artwork Hazem chose =====
+   The picture sits fixed behind everything; only the hanging
+   figure sways gently, with light particles drifting down
+   inside the cone. Transform/background-position only; particles
+   and sway stop in perf-mode and for reduced motion. */
+body{background:transparent}
+#authScreen{background:transparent}
+body::before{
+  content:"";position:fixed;inset:0;z-index:-3;pointer-events:none;
+  background:
+    linear-gradient(180deg,rgba(0,0,0,.38),rgba(0,0,0,.52) 55%,rgba(0,0,0,.62)),
+    var(--site-bg-img) center 18%/cover no-repeat #000;
+}
+/* Only the hanging figure sways; background and light cone stay still.
+   The figure was isolated into a transparent layer aligned with the
+   base picture (which has the figure painted out). */
+html::after{
+  content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;
+  background:var(--site-bg-figure) center 18%/cover no-repeat;
+  opacity:.82;
+  transform-origin:50% 4%;
+  animation:site-bg-sway 11s ease-in-out infinite alternate;
+  will-change:transform;
+}
+@keyframes site-bg-sway{
+  from{transform:rotate(-.7deg)}
+  to{transform:rotate(.7deg)}
+}
+body::after{
+  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.75;
+  background-image:
+    radial-gradient(circle,rgba(255,255,255,.85) 0 1px,transparent 1.8px),
+    radial-gradient(circle,rgba(255,255,255,.6) 0 1.2px,transparent 2px),
+    radial-gradient(circle,rgba(255,255,255,.45) 0 .8px,transparent 1.5px),
+    radial-gradient(circle,rgba(255,255,255,.7) 0 1px,transparent 1.8px);
+  background-size:110px 210px,150px 260px,90px 180px,130px 230px;
+  background-position:44% -40px,52% -120px,48% -70px,56% -160px;
+  background-repeat:repeat-y;
+  -webkit-mask-image:linear-gradient(180deg,transparent 2%,#000 14%,#000 72%,transparent 96%);
+  mask-image:linear-gradient(180deg,transparent 2%,#000 14%,#000 72%,transparent 96%);
+  animation:site-bg-particles 9s linear infinite;
+}
+@keyframes site-bg-particles{
+  to{background-position:44% 170px,52% 140px,48% 110px,56% 70px}
+}
+html.perf-mode body{background:transparent}
+html.perf-mode::after{animation:none;will-change:auto}
+html.perf-mode body::after{display:none;animation:none}
+@media (prefers-reduced-motion:reduce){
+  html::after{animation:none}
+  body::after{display:none;animation:none}
+}
+
+/* ===== A32 smoothness pass: identical look and animation =====
+   Same shapes, colours, motion and timing; only repaint cost drops.
+   Card refraction panes are the expensive part on the Galaxy A32 and
+   the cards already carry the identical frosted material in CSS, so
+   in perf-mode the panes stop painting. The slider and switches keep
+   the library control untouched, so their animation is byte-for-byte
+   the same; the dock/drop just get compositor promotion. */
+html.perf-mode .card .lg-pane,html.perf-mode .profile-header .lg-pane,
+html.perf-mode .auth-card .lg-pane{display:none!important}
+html.perf-mode .nav-dock-wrap{transform:translateZ(0)}
+html.perf-mode .nav-bar .lg-drop{will-change:transform}
+html.perf-mode body::before,html.perf-mode::after{contain:strict}
 </style>
 </head>
 <body>

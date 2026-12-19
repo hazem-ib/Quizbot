@@ -1924,6 +1924,7 @@ class RequestModelValidationTests(Base):
 EXPECTED_ROUTES = {
     '/': ['GET'],
     '/liquid-glass-1.4.1.min.js': ['GET'],
+    '/site-bg.css': ['GET'],
     '/admins': ['GET', 'POST'],
     '/admins/{admin_id}': ['DELETE'],
     '/api/admins': ['GET', 'POST'],
