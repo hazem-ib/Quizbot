@@ -440,18 +440,54 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   -webkit-backdrop-filter: var(--glass-blur);
   border: var(--glass-border);
   box-shadow: var(--glass-shadow);
-  touch-action: pan-x;
+  touch-action: pan-y;
 }
+.nav-bar.is-scrollable { touch-action: pan-x; }
 .nav-bar::-webkit-scrollbar { display: none; }
 .nav-liquid-lens {
   position: absolute; top: 5px; bottom: 5px; left: 5px; width: 64px;
-  border-radius: 999px; pointer-events: none;
+  border-radius: 999px; pointer-events: none; overflow: hidden;
   background: var(--glass-lens);
   border: none; box-shadow: var(--glass-lens-highlight);
-  transition: transform 380ms cubic-bezier(.22, 1.3, .36, 1), width 300ms cubic-bezier(.22, 1.3, .36, 1);
+  /* Motion is integrated frame-by-frame in JS (Apple-style spring +
+     jelly oscillator); CSS only paints the glass. Transform/opacity
+     only, so the A32 fake-glass path stays compositor-cheap. */
+  transform-origin: 50% 50%;
+  will-change: transform;
   z-index: 1;
 }
-.nav-liquid-lens.is-dragging { transition: none; background: rgba(140, 150, 170, 0.42); }
+/* Specular crown + refractive rim: the bright top edge and the
+   darker compressed band at the long sides are what read as a lens
+   rather than a flat pill. Pure gradients, no backdrop repaint. */
+.nav-liquid-lens::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.05) 42%, rgba(255,255,255,0) 62%),
+    radial-gradient(120% 90% at var(--lens-shine-x, 50%) -20%, rgba(255,255,255,.28), rgba(255,255,255,0) 55%);
+}
+.nav-liquid-lens::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.42),
+    inset 0 -1px 0 rgba(255,255,255,.10),
+    inset 10px 0 14px -10px rgba(255,255,255,.35),
+    inset -10px 0 14px -10px rgba(255,255,255,.35),
+    inset 0 8px 12px -8px rgba(0,0,0,.28),
+    inset 0 -8px 12px -8px rgba(0,0,0,.22);
+}
+.nav-liquid-lens.is-dragging, .nav-liquid-lens.is-lifted {
+  background: rgba(150, 162, 184, 0.44);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 8px 22px rgba(0,0,0,.30);
+}
+.nav-item .ico, .nav-item span, .exam-pane-item .ico, .exam-pane-item span {
+  transform-origin: 50% 50%;
+}
+.nav-item:focus-visible, .exam-pane-item:focus-visible {
+  outline: 2px solid rgba(10,132,255,.85); outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-liquid-lens { will-change: auto; }
+}
 .nav-item {
   position: relative; z-index: 2; flex: 1 0 auto; min-width: 64px; max-width: 86px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -841,7 +877,7 @@ input:focus, select:focus, textarea:focus {
   border: .5px solid rgba(255, 255, 255, .14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 3px 12px rgba(0, 0, 0, .12);
 }
-.nav-liquid-lens.is-dragging { background: rgba(140, 150, 170, .46); }
+.nav-liquid-lens.is-dragging, .nav-liquid-lens.is-lifted { background: linear-gradient(145deg, rgba(160,172,196,.48), rgba(128,140,162,.34)); }
 .nav-item.active { color: #0a84ff; }
 
 .question-order-item, .question-picker-row, .diagnostic-check, .grid-row-card {
@@ -3792,31 +3828,339 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
       await initialLoad;
     }
 
-    function updateNavLens(targetEl, animate = true) {
-      const bar = document.getElementById("navBar");
-      const lens = document.getElementById("navLiquidLens");
-      if (!bar || !lens || !targetEl) return;
-      const barRect = bar.getBoundingClientRect();
-      const itemRect = targetEl.getBoundingClientRect();
-      const offsetX = itemRect.left - barRect.left + bar.scrollLeft - 5;
-      if (!animate) lens.classList.add("is-dragging");
-      lens.style.width = `${Math.max(46, itemRect.width)}px`;
-      lens.style.transform = `translate3d(${offsetX}px, 0, 0)`;
-      if (!animate) {
-        void lens.offsetWidth;
-        lens.classList.remove("is-dragging");
+    // =====================================================================
+    // Apple Liquid Glass lens physics (shared by the admin dock and the
+    // exams pane slider). Modelled on iOS 26/27 UITabBar's liquid lens:
+    //  - drag: the lens trails the finger on a spring, stretches along
+    //    the direction of travel as it accelerates, thins vertically,
+    //    relaxes at steady speed, and bulges vertically when it
+    //    decelerates or reverses;
+    //  - tap on a far tab: the leading edge is pulled ahead while the
+    //    lens thins in flight, then it squishes from the trailing side
+    //    on landing and settles in ~0.75s with no big rebound;
+    //  - release: spring-settles onto the nearest tab (velocity-aware);
+    //  - press/drag lifts the lens (slight magnification + brighter
+    //    glass + specular shift). Transform-only, so the Galaxy A32
+    //    fake-glass path never repaints backdrop blur.
+    // =====================================================================
+    const liquidLensControllers = new WeakMap();
+    const liquidLensReducedMotion = () =>
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function createLiquidLens(bar, lens, itemSelector, onSelect) {
+      if (!bar || !lens) return null;
+      if (liquidLensControllers.has(bar)) return liquidLensControllers.get(bar);
+
+      const state = {
+        x: null, w: 64, vx: 0, vw: 0,          // centre, width, velocities
+        stretch: 1, stretchV: 0,               // jelly oscillator (scaleX)
+        lift: 0, liftV: 0,                     // pressed/dragging lift 0..1
+        targetX: null, targetW: 64, targetItem: null,
+        mode: "idle",                          // idle | drag | settle
+        pointerId: null, startX: 0, dragged: false, suppressClick: false,
+        lastT: 0, raf: 0, prevVx: 0, accel: 0, hoverItem: null, geoCache: new Map(),
+      };
+
+      const items = () => Array.from(bar.querySelectorAll(itemSelector))
+        .filter(el => el.style.display !== "none" && el.getClientRects().length);
+      const geometry = (item) => {
+        const barRect = bar.getBoundingClientRect();
+        const r = item.getBoundingClientRect();
+        return {
+          center: r.left - barRect.left + bar.scrollLeft + r.width / 2,
+          width: Math.max(46, r.width),
+        };
+      };
+      const activeItem = () => items().find(el => el.classList.contains("active")) || items()[0];
+      // Geometry is cached for the duration of a gesture/animation:
+      // measuring every item every frame would thrash layout on the A32.
+      const cachedGeometry = (item) => state.geoCache.get(item) || geometry(item);
+      const refreshGeometry = () => {
+        state.geoCache.clear();
+        for (const item of items()) state.geoCache.set(item, geometry(item));
+      };
+
+      function render() {
+        if (state.x == null) return;
+        const liftScale = 1 + state.lift * 0.055;
+        const sx = state.stretch * liftScale;
+        // Volume-ish conservation: stretching thins the lens, squashing
+        // bulges it; lift adds the Apple overhang magnification.
+        const sy = (1 + (1 - state.stretch) * 0.55) * (1 + state.lift * 0.13);
+        // Pull the leading edge ahead of the centre while travelling.
+        const lead = Math.sign(state.vx) * Math.max(0, state.stretch - 1) * state.w * 0.30;
+        const left = state.x + lead - state.w / 2 - 4;
+        lens.style.width = `${state.w}px`;
+        lens.style.transform =
+          `translate3d(${left}px, ${-state.lift * 1.5}px, 0) scale(${sx}, ${sy})`;
+        lens.style.setProperty("--lens-shine-x",
+          `${Math.max(18, Math.min(82, 50 + state.vx * 0.018))}%`);
+        lens.classList.toggle("is-lifted", state.lift > 0.35);
+        // Magnify the tab under the lifted lens, like the native lens
+        // bending the selected item; neighbours ease off with distance.
+        if (state.lift > 0.02 || state.mode === "drag") {
+          for (const item of items()) {
+            const g = cachedGeometry(item);
+            const d = Math.abs(g.center - state.x) / Math.max(1, g.width);
+            const m = Math.max(0, 1 - d) * state.lift;
+            const ico = item.querySelector(".ico");
+            const label = item.querySelector("span");
+            if (ico) ico.style.transform = m > 0.01 ? `scale(${1 + m * 0.16})` : "";
+            if (label) label.style.transform = m > 0.01 ? `scale(${1 + m * 0.07})` : "";
+          }
+        }
       }
+      function clearMagnify() {
+        for (const item of items()) {
+          const ico = item.querySelector(".ico");
+          const label = item.querySelector("span");
+          if (ico) ico.style.transform = "";
+          if (label) label.style.transform = "";
+        }
+      }
+
+      function step(now) {
+        state.raf = 0;
+        if (!state.lastT) state.lastT = now;
+        let dt = Math.min(0.032, Math.max(0.001, (now - state.lastT) / 1000));
+        state.lastT = now;
+        const sub = 2, h = dt / sub;
+        for (let i = 0; i < sub; i++) {
+          // Centre spring: drag trails the finger (stiffer, still laggy);
+          // settle is near-critically damped for the ~0.75s Apple landing.
+          const k = state.mode === "drag" ? 300 : 105;
+          const c = state.mode === "drag" ? 34 : 20.5;
+          const ax = k * (state.targetX - state.x) - c * state.vx;
+          state.vx += ax * h;
+          state.x += state.vx * h;
+          const aw = 160 * (state.targetW - state.w) - 25 * state.vw;
+          state.vw += aw * h;
+          state.w += state.vw * h;
+          // Jelly oscillator driven by speed + acceleration.
+          const accel = (state.vx - state.prevVx) / Math.max(h, 0.001);
+          state.accel += (accel - state.accel) * 0.18;
+          state.prevVx = state.vx;
+          const speed = Math.abs(state.vx);
+          const speedingUp = Math.sign(state.accel) === Math.sign(state.vx) && speed > 40;
+          const slowing = Math.sign(state.accel) !== Math.sign(state.vx) && speed > 40;
+          let desired = 1;
+          if (state.mode === "drag" || state.mode === "settle") {
+            desired = 1 + Math.min(0.30, speed * 0.00042);
+            if (speedingUp) desired += Math.min(0.10, Math.abs(state.accel) * 0.000012);
+            if (slowing) desired = Math.min(desired, 0.94); // bulge on decel/reverse
+          }
+          const as = 210 * (desired - state.stretch) - 21 * state.stretchV;
+          state.stretchV += as * h;
+          state.stretch += state.stretchV * h;
+          state.stretch = Math.max(0.82, Math.min(1.42, state.stretch));
+          const liftTarget = (state.mode === "drag" || state.pointerId != null ||
+            (state.mode === "settle" && Math.abs(state.targetX - state.x) > 10)) ? 1 : 0;
+          const al = 320 * (liftTarget - state.lift) - 34 * state.liftV;
+          state.liftV += al * h;
+          state.lift = Math.max(0, Math.min(1.15, state.lift + state.liftV * h));
+        }
+        render();
+        const settled = state.mode !== "drag" &&
+          Math.abs(state.targetX - state.x) < 0.35 && Math.abs(state.vx) < 6 &&
+          Math.abs(state.stretch - 1) < 0.006 && Math.abs(state.stretchV) < 0.05 &&
+          state.lift < 0.02;
+        if (settled) {
+          state.x = state.targetX; state.w = state.targetW;
+          state.vx = 0; state.vw = 0; state.stretch = 1; state.stretchV = 0;
+          state.lift = 0; state.liftV = 0; state.mode = "idle"; state.lastT = 0;
+          lens.classList.remove("is-dragging", "is-lifted");
+          clearMagnify();
+          render();
+          return;
+        }
+        state.raf = requestAnimationFrame(step);
+      }
+      function kick() {
+        if (!state.raf) { state.lastT = 0; state.raf = requestAnimationFrame(step); }
+      }
+
+      function snapTo(item) {
+        if (!item) return;
+        refreshGeometry();
+        const g = geometry(item);
+        state.x = state.targetX = g.center;
+        state.w = state.targetW = g.width;
+        state.targetItem = item;
+        state.vx = state.vw = state.stretchV = state.liftV = 0;
+        state.stretch = 1; state.lift = 0; state.mode = "idle";
+        if (state.raf) cancelAnimationFrame(state.raf);
+        state.raf = 0; state.lastT = 0;
+        lens.classList.remove("is-dragging", "is-lifted");
+        lens.classList.add("is-positioned");
+        clearMagnify();
+        render();
+      }
+
+      function moveTo(item, animate = true) {
+        if (!item) return;
+        if (!animate || state.x == null || liquidLensReducedMotion()) { snapTo(item); return; }
+        refreshGeometry();
+        const g = cachedGeometry(item);
+        state.targetX = g.center;
+        state.targetW = g.width;
+        state.targetItem = item;
+        if (state.mode !== "drag") state.mode = "settle";
+        kick();
+      }
+
+      function nearestItem(clientX, projectVelocity = 0) {
+        const barRect = bar.getBoundingClientRect();
+        const local = clientX - barRect.left + bar.scrollLeft + projectVelocity;
+        let best = null, bestDist = Infinity;
+        for (const item of items()) {
+          const d = Math.abs(cachedGeometry(item).center - local);
+          if (d < bestDist) { bestDist = d; best = item; }
+        }
+        return best;
+      }
+
+      function setHover(item) {
+        if (item === state.hoverItem) return;
+        state.hoverItem = item;
+        for (const el of items()) el.classList.toggle("active", el === item);
+        syncAria();
+        if (tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged) {
+          try { tg.HapticFeedback.selectionChanged(); } catch (_) {}
+        }
+      }
+
+      function syncAria() {
+        for (const el of items()) {
+          el.setAttribute("role", "tab");
+          const selected = el.classList.contains("active");
+          el.setAttribute("aria-selected", selected ? "true" : "false");
+          el.tabIndex = selected ? 0 : -1;
+        }
+        bar.setAttribute("role", "tablist");
+      }
+
+      const scrollable = () => bar.scrollWidth > bar.clientWidth + 1;
+      function refreshScrollable() { bar.classList.toggle("is-scrollable", scrollable()); }
+
+      bar.addEventListener("pointerdown", (e) => {
+        if (e.button && e.button !== 0) return;
+        if (scrollable()) return; // many admin tabs: keep native scroll
+        const item = e.target.closest ? e.target.closest(itemSelector) : null;
+        if (!item) return;
+        refreshGeometry();
+        state.pointerId = e.pointerId;
+        state.startX = e.clientX;
+        state.dragged = false;
+        if (state.x == null) snapTo(activeItem());
+        kick(); // lift begins on press, like the native lens
+      });
+      bar.addEventListener("pointermove", (e) => {
+        if (state.pointerId !== e.pointerId) return;
+        if (!state.dragged && Math.abs(e.clientX - state.startX) > 5) {
+          state.dragged = true;
+          state.mode = "drag";
+          lens.classList.add("is-dragging");
+          try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        if (!state.dragged) return;
+        const list = items();
+        if (!list.length) return;
+        const first = cachedGeometry(list[0]), last = cachedGeometry(list[list.length - 1]);
+        const barRect = bar.getBoundingClientRect();
+        const local = e.clientX - barRect.left + bar.scrollLeft;
+        // Rubber-band past the ends instead of a hard stop.
+        const lo = Math.min(first.center, last.center), hi = Math.max(first.center, last.center);
+        state.targetX = local < lo ? lo - (lo - local) * 0.32
+          : local > hi ? hi + (local - hi) * 0.32 : local;
+        const near = nearestItem(e.clientX);
+        if (near) { state.targetW = cachedGeometry(near).width; setHover(near); }
+        kick();
+      });
+      const finish = (e) => {
+        if (state.pointerId !== e.pointerId) return;
+        const wasDrag = state.dragged;
+        state.pointerId = null;
+        state.dragged = false;
+        lens.classList.remove("is-dragging");
+        if (wasDrag) {
+          state.suppressClick = true;
+          const target = nearestItem(e.clientX, state.vx * 0.09);
+          state.mode = "settle";
+          if (target) {
+            moveTo(target, true);
+            if (onSelect) onSelect(target);
+          }
+        }
+        kick();
+      };
+      bar.addEventListener("pointerup", finish);
+      bar.addEventListener("pointercancel", finish);
+      bar.addEventListener("click", (e) => {
+        if (state.suppressClick) {
+          state.suppressClick = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+      bar.addEventListener("keydown", (e) => {
+        const list = items();
+        const current = list.findIndex(el => el.classList.contains("active"));
+        let next = null;
+        const rtl = document.documentElement.dir === "rtl";
+        if (e.key === "ArrowRight") next = list[current + (rtl ? -1 : 1)];
+        else if (e.key === "ArrowLeft") next = list[current + (rtl ? 1 : -1)];
+        else if (e.key === "Home") next = list[0];
+        else if (e.key === "End") next = list[list.length - 1];
+        else if ((e.key === "Enter" || e.key === " ") && e.target.closest(itemSelector)) {
+          e.preventDefault();
+          if (onSelect) onSelect(e.target.closest(itemSelector));
+          return;
+        } else return;
+        if (!next) return;
+        e.preventDefault();
+        if (onSelect) onSelect(next);
+        next.focus({ preventScroll: true });
+      });
+      bar.addEventListener("scroll", () => {
+        if (state.mode === "idle") snapTo(activeItem());
+      }, { passive: true });
+
+      const controller = { moveTo, snapTo, syncAria, refreshScrollable, state };
+      liquidLensControllers.set(bar, controller);
+      refreshScrollable();
+      syncAria();
+      return controller;
+    }
+
+    function navLensController() {
+      return createLiquidLens(
+        document.getElementById("navBar"),
+        document.getElementById("navLiquidLens"),
+        ".nav-item",
+        item => { if (item.dataset.tab) switchTab(item.dataset.tab, item); });
+    }
+    function examLensController() {
+      return createLiquidLens(
+        document.getElementById("examPaneSlider"),
+        document.getElementById("examPaneLens"),
+        ".exam-pane-item",
+        item => { if (item.dataset.examPane) switchExamPane(item.dataset.examPane, item); });
+    }
+
+    function updateNavLens(targetEl, animate = true) {
+      const controller = navLensController();
+      if (!controller || !targetEl) return;
+      controller.refreshScrollable();
+      controller.moveTo(targetEl, animate);
+      controller.syncAria();
     }
 
     function updateNavLayoutSpace() {
       const dock = document.getElementById("navDockWrap");
       if (!dock || dock.style.display === "none") return;
       const bounds = dock.getBoundingClientRect();
-      // Fixed clearance only: the dock's distance from the layout
-      // viewport bottom grows when zoomed out (it is lifted into the
-      // visible area), and counting that gap here would add a huge
-      // empty area below the content.
-      document.body.style.paddingBottom = `${Math.ceil(bounds.height + 36)}px`;
+      const boundsHeight = bounds.height;
+      document.body.style.paddingBottom = `${Math.ceil(boundsHeight + 36)}px`;
     }
 
     function getVisibleNavItems() {
@@ -3824,85 +4168,17 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
     }
 
     function initLiquidDockSwipe() {
-      const bar = document.getElementById("navBar");
-      const lens = document.getElementById("navLiquidLens");
-      if (!bar || !lens || bar.dataset.swipeBound === "1") return;
-      bar.dataset.swipeBound = "1";
-
-      let isPointerDown = false;
-      let hasDragged = false;
-      let startX = 0;
-
-      const getClosestItem = (clientX) => {
-        const items = getVisibleNavItems();
-        let best = items[0];
-        let bestDist = Infinity;
-        for (const item of items) {
-          const r = item.getBoundingClientRect();
-          const cx = r.left + r.width / 2;
-          const d = Math.abs(clientX - cx);
-          if (d < bestDist) { bestDist = d; best = item; }
-        }
-        return best;
-      };
-
-      const moveLensToPointer = (clientX) => {
-        const barRect = bar.getBoundingClientRect();
-        const items = getVisibleNavItems();
-        const sampleW = items[0] ? items[0].getBoundingClientRect().width : 64;
-        const maxOffset = Math.max(0, barRect.width - sampleW - 10);
-        const rawOffset = clientX - barRect.left - sampleW / 2 - 5;
-        const clamped = Math.max(0, Math.min(maxOffset, rawOffset));
-        lens.style.width = `${sampleW}px`;
-        lens.style.transform = `translate3d(${clamped}px, 0, 0)`;
-
-        const hovered = getClosestItem(clientX);
-        items.forEach(el => el.classList.toggle("active", el === hovered));
-      };
-
-      bar.addEventListener("pointerdown", (e) => {
-        if (e.button && e.button !== 0) return;
-        if (window.matchMedia("(max-width: 540px)").matches || bar.scrollWidth > bar.clientWidth + 1) return;
-        isPointerDown = true;
-        hasDragged = false;
-        startX = e.clientX;
-      });
-
-      bar.addEventListener("pointermove", (e) => {
-        if (!isPointerDown) return;
-        if (!hasDragged && Math.abs(e.clientX - startX) > 6) {
-          hasDragged = true;
-          lens.classList.add("is-dragging");
-          try { bar.setPointerCapture(e.pointerId); } catch (_) {}
-        }
-        if (hasDragged) moveLensToPointer(e.clientX);
-      });
-
-      const finishGesture = (e) => {
-        if (!isPointerDown) return;
-        isPointerDown = false;
-        lens.classList.remove("is-dragging");
-        if (hasDragged) {
-          const targetItem = getClosestItem(e.clientX);
-          if (targetItem && targetItem.dataset.tab) {
-            switchTab(targetItem.dataset.tab, targetItem);
-          }
-          if (tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged) {
-            try { tg.HapticFeedback.selectionChanged(); } catch (_) {}
-          }
-        }
-      };
-
-      bar.addEventListener("pointerup", finishGesture);
-      bar.addEventListener("pointercancel", finishGesture);
-      bar.addEventListener("scroll", () => {
-        updateNavLens(document.querySelector(".nav-item.active"), false);
-      }, { passive: true });
+      navLensController();
+      examLensController();
       window.addEventListener("resize", () => {
         updateNavLayoutSpace();
-        updateNavLens(document.querySelector(".nav-item.active"), false);
+        const nav = navLensController();
+        if (nav) { nav.refreshScrollable(); nav.snapTo(document.querySelector(".nav-item.active")); }
+        const exam = examLensController();
+        if (exam) exam.snapTo(document.querySelector(".exam-pane-item.active"));
       });
-      if ("ResizeObserver" in window) {
+      const bar = document.getElementById("navBar");
+      if (bar && "ResizeObserver" in window) {
         new ResizeObserver(updateNavLayoutSpace).observe(bar);
       }
     }
@@ -4531,21 +4807,12 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
     let examSetupState = null;
     function positionExamPaneLens(animate = true) {
       const slider = document.getElementById("examPaneSlider");
-      const lens = document.getElementById("examPaneLens");
       const active = slider && slider.querySelector(".exam-pane-item.active");
-      if (!slider || !lens || !active || !slider.clientWidth) return;
-      const sliderRect = slider.getBoundingClientRect();
-      const activeRect = active.getBoundingClientRect();
-      if (!activeRect.width) return;
-      if (!animate) lens.classList.add("is-dragging");
-      lens.style.width = `${activeRect.width}px`;
-      lens.style.transform =
-        `translate3d(${activeRect.left - sliderRect.left + slider.scrollLeft - 5}px, 0, 0)`;
-      lens.classList.add("is-positioned");
-      if (!animate) {
-        void lens.offsetWidth;
-        lens.classList.remove("is-dragging");
-      }
+      if (!slider || !active || !slider.clientWidth) return;
+      const controller = examLensController();
+      if (!controller) return;
+      controller.moveTo(active, animate);
+      controller.syncAria();
     }
     function switchExamPane(name, el, animate = true) {
       const panes = { exams: "examPaneExams", history: "examPaneHistory", saved: "examPaneSaved" };
