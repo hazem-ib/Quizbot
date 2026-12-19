@@ -34,6 +34,7 @@ def _sanitize_glyphs(text: str) -> str:
     return s
 
 
+@functools.lru_cache(maxsize=4096)
 def _shape_single_line(line: str) -> str:
     s = _sanitize_glyphs(line)
     if not s:
@@ -166,6 +167,20 @@ def _clean_question_text(raw: str) -> str:
     return txt
 
 
+_word_width_cache: Dict[Tuple[int, float, str], float] = {}
+
+
+def _word_width(font: fitz.Font, word: str, fontsize: float) -> float:
+    key = (id(font), fontsize, word)
+    width = _word_width_cache.get(key)
+    if width is None:
+        if len(_word_width_cache) > 20000:
+            _word_width_cache.clear()
+        width = font.text_length(word, fontsize=fontsize)
+        _word_width_cache[key] = width
+    return width
+
+
 def _wrap_text(text: str, font: fitz.Font, fontsize: float, max_width: float) -> List[str]:
     fontsize = _safe_float(fontsize, 12.0, lo=1.0, hi=200.0)
     max_width = _safe_float(max_width, 100.0, lo=10.0)
@@ -173,6 +188,7 @@ def _wrap_text(text: str, font: fitz.Font, fontsize: float, max_width: float) ->
     if not cleaned:
         return []
     paragraphs = cleaned.splitlines() or [cleaned]
+    space_w = _word_width(font, " ", fontsize)
     lines: List[str] = []
     for para in paragraphs:
         para_clean = para.strip()
@@ -180,27 +196,36 @@ def _wrap_text(text: str, font: fitz.Font, fontsize: float, max_width: float) ->
             continue
         words = para_clean.split(" ")
         current = ""
+        current_w = 0.0
         for w in words:
             if not w:
                 continue
-            candidate = f"{current} {w}".strip() if current else w
-            if font.text_length(candidate, fontsize=fontsize) <= max_width:
-                current = candidate
+            word_w = _word_width(font, w, fontsize)
+            candidate_w = word_w if not current else current_w + space_w + word_w
+            if candidate_w <= max_width:
+                current = f"{current} {w}" if current else w
+                current_w = candidate_w
             else:
                 if current:
                     lines.append(current)
-                if font.text_length(w, fontsize=fontsize) <= max_width:
+                if word_w <= max_width:
                     current = w
+                    current_w = word_w
                 else:
                     chunk = ""
+                    chunk_w = 0.0
                     for ch in w:
-                        if font.text_length(chunk + ch, fontsize=fontsize) <= max_width:
+                        ch_w = _word_width(font, ch, fontsize)
+                        if chunk_w + ch_w <= max_width:
                             chunk += ch
+                            chunk_w += ch_w
                         else:
                             if chunk:
                                 lines.append(chunk)
                             chunk = ch
+                            chunk_w = ch_w
                     current = chunk
+                    current_w = chunk_w
         if current:
             lines.append(current)
     return lines
