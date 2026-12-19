@@ -570,7 +570,7 @@ class ExamCrudTests(Base):
         # Tap via delegation, selected colour first, then feedback.
         self.assertIn('data-exam-option="${optionIndex}"', html)
         self.assertIn('closest("[data-exam-option]")', html)
-        self.assertIn("selected_index: optionIndex, locked: false, feedback: null", html)
+        self.assertIn("feedback: { correct, correct_index: question.correct_index", html)
         self.assertIn('onclick="chooseExamOption(${optionIndex})"', html)
         # Progress shows only question X of Y during the run.
         self.assertIn("سؤال ${escHtml(state.index + 1)} من ${escHtml(total)}", html)
@@ -666,9 +666,9 @@ freshState("after_question", mcq); tap(1);
 const immediate = { ...examAttemptState.answers.get("5"), renders, sounds, celebrations };
 freshState("after_question", mcq); tap(0);
 const wrong = { ...examAttemptState.answers.get("5"), sounds, celebrations };
-freshState("after_submit", { id: 5 }); tap(1);
+freshState("after_submit", { ...mcq, explanation: "" }); tap(1);
 const deferred = { ...examAttemptState.answers.get("5"), sounds, celebrations };
-freshState("never", { id: 5 }); tap(1);
+freshState("never", { ...mcq, explanation: "" }); tap(0);
 const never = { ...examAttemptState.answers.get("5"), sounds, celebrations };
 console.log(JSON.stringify({ immediate, wrong, deferred, never }));
 """
@@ -684,14 +684,16 @@ console.log(JSON.stringify({ immediate, wrong, deferred, never }));
         self.assertFalse(out["wrong"]["feedback"]["correct"])
         self.assertEqual(out["wrong"]["sounds"], [False])
         self.assertEqual(out["wrong"]["celebrations"], 0)
-        # Deferred/never: selection is visibly registered, but nothing
-        # about correctness or the explanation is revealed early.
-        for mode in ("deferred", "never"):
-            self.assertEqual(out[mode]["selected_index"], 1)
-            self.assertTrue(out[mode]["confirmed"])
-            self.assertIsNone(out[mode]["feedback"])
-            self.assertEqual(out[mode]["sounds"], [])
-            self.assertEqual(out[mode]["celebrations"], 0)
+        # Deferred/never: correct/wrong still shows instantly with
+        # sound/celebration; only the explanation is withheld.
+        self.assertTrue(out["deferred"]["feedback"]["correct"])
+        self.assertEqual(out["deferred"]["feedback"]["explanation"], "")
+        self.assertEqual(out["deferred"]["sounds"], [True])
+        self.assertEqual(out["deferred"]["celebrations"], 1)
+        self.assertFalse(out["never"]["feedback"]["correct"])
+        self.assertEqual(out["never"]["feedback"]["correct_index"], 1)
+        self.assertEqual(out["never"]["feedback"]["explanation"], "")
+        self.assertEqual(out["never"]["sounds"], [False])
         self.assertNotIn("}, 320);", html)
 
     def test_badge_centering_and_registered_answer_confirmation(self):
@@ -706,11 +708,10 @@ console.log(JSON.stringify({ immediate, wrong, deferred, never }));
         self.assertIn(
             'style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;"',
             html)
-        # Deferred/no-explanation modes give an unmistakable registered
-        # state without revealing correctness or the explanation.
+        # Correct/wrong shows instantly in every mode; only the
+        # explanation text follows the mode setting.
         self.assertIn("exam-answer-confirmation", html)
         self.assertIn("تم تسجيل إجابتك.", html)
-        self.assertIn("يمكنك تغيير اختيارك قبل التسليم", html)
         self.assertIn('aria-pressed="${optionIndex === answer.selected_index', html)
         self.assertIn("exam-option-check", html)
 
@@ -1072,7 +1073,7 @@ class AnswerSubmitTests(Base):
             STUDENT, row, ExamAnswerItem(question_id=13, text="my essay"))
         self.assertIsNone(result["correct"])
         self.assertIsNone(result["correct_index"])
-        self.assertIn("model answer", result["explanation"])
+        self.assertIn("model answer", result["written_answer"])
 
     def test_answer_empty_does_not_peek_at_explanation(self):
         row = attempt_row(explanation_mode="after_question")
@@ -1084,7 +1085,8 @@ class AnswerSubmitTests(Base):
         self.assertEqual(result, {"saved": True})
 
     def test_explanation_modes_respected_literally(self):
-        # Instant only when chosen; after_submit/never reveal nothing.
+        # Correct answer reveals instantly in every mode; only the
+        # explanation text follows the setting.
         result, _ = self.answer(
             STUDENT, attempt_row(explanation_mode="after_question"),
             ExamAnswerItem(question_id=11, selected_index=0))
@@ -1095,22 +1097,29 @@ class AnswerSubmitTests(Base):
                 result, _ = self.answer(
                     STUDENT, attempt_row(explanation_mode=mode),
                     ExamAnswerItem(question_id=11, selected_index=0))
-                self.assertEqual(result, {"saved": True})
-        # Start payload reveals answers only in instant mode.
-        for mode, revealed in (("after_question", True),
-                               ("after_submit", False), ("never", False)):
+                self.assertFalse(result["correct"])
+                self.assertEqual(result["correct_index"], 1)
+                self.assertEqual(result["explanation"], "")
+        # Start payload always carries the answer key; explanation
+        # text only in instant mode.
+        for mode in ("after_question", "after_submit", "never"):
             payload = index._attempt_payload(
                 99, {"id": 7, "title": "t", "duration_minutes": 0,
                      "question_seconds": 0, "explanation_mode": mode,
                      "show_result": True},
                 BASE_DT, None, snapshot_questions(), {})
             self.assertEqual(payload["explanation_mode"], mode)
-            self.assertEqual("correct_index" in payload["questions"][0], revealed)
-        # Never: no review even when requested.
+            self.assertIn("correct_index", payload["questions"][0])
+            self.assertEqual(
+                bool(payload["questions"][0]["explanation"]),
+                mode == "after_question")
+        # Never: review shows the correct answer, never the explanation.
         result, _ = self.submit(
             attempt_row(explanation_mode="never"),
             [ExamAnswerItem(question_id=11, selected_index=1)])
-        self.assertNotIn("review", result)
+        self.assertIn("review", result)
+        self.assertTrue(all(not item["explanation"]
+                            for item in result["review"]))
 
     def test_answer_guards(self):
         item = ExamAnswerItem(question_id=11, selected_index=1)
@@ -1154,9 +1163,9 @@ class AnswerSubmitTests(Base):
         self.assertFalse(review[12]["correct"])
         self.assertEqual(review[12]["correct_index"], 0)
         self.assertIsNone(review[13]["correct"])
-        self.assertIn("model answer", review[13]["explanation"])
+        self.assertIn("model answer", review[13]["written_answer"])
 
-    def test_submit_fail_and_never_mode_has_no_review(self):
+    def test_submit_fail_and_never_mode_review_without_explanation(self):
         result, _ = self.submit(
             attempt_row(explanation_mode="never", pass_percent=60), [
                 ExamAnswerItem(question_id=11, selected_index=1),
@@ -1164,7 +1173,8 @@ class AnswerSubmitTests(Base):
             ])
         self.assertEqual(result["percent"], 50.0)
         self.assertFalse(result["passed"])
-        self.assertNotIn("review", result)
+        self.assertIn("review", result)
+        self.assertTrue(all(not item["explanation"] for item in result["review"]))
 
     def test_submit_hidden_result(self):
         result, _ = self.submit(attempt_row(show_result=False), [
@@ -1240,7 +1250,7 @@ class ManagerResultsTests(Base):
         self.assertEqual(questions[11]["correct_index"], 1)
         self.assertTrue(questions[11]["correct"])
         self.assertEqual(questions[13]["answer_text"], "essay")
-        self.assertIn("model answer", questions[13]["explanation"])
+        self.assertIn("model answer", questions[13]["written_answer"])
 
     def test_results_404_for_manager(self):
         self.assert_http(404, lambda: self.run_as(
@@ -1408,15 +1418,15 @@ class RunnerUiTests(unittest.TestCase):
         self.assertIn("saveExamAnswerInBackground", html)
         self.assertIn("question.correct_index != null", html)
 
-    def test_reveal_only_in_after_question_mode(self):
+    def test_answer_key_always_revealed_explanation_by_mode(self):
         snap = [{"id": 1, "type": "mcq", "text": "q", "options": ["a", "b"],
                  "category": "", "correct_index": 1, "explanation": "why",
                  "written_answer": ""}]
-        hidden = index._public_exam_questions(snap)
-        self.assertNotIn("correct_index", hidden[0])
-        shown = index._public_exam_questions(snap, reveal=True)
-        self.assertEqual(shown[0]["correct_index"], 1)
-        self.assertEqual(shown[0]["explanation"], "why")
+        for mode in ("after_question", "after_submit", "never"):
+            shown = index._public_exam_questions(snap, mode)
+            self.assertEqual(shown[0]["correct_index"], 1)
+            self.assertEqual(shown[0]["explanation"],
+                             "why" if mode == "after_question" else "")
 
 
 if __name__ == "__main__":

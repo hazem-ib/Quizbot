@@ -4663,6 +4663,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
               <span>${escHtml(typeof option === "string" ? option : (option.text || option.label || ""))}</span>
             </div>`).join("")}</div>` : ""}
           ${writtenText ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">إجابة المستخدم: ${escHtml(writtenText)}</div>` : ""}
+          ${item.written_answer ? `<div class="opt-item" style="margin-top:10px; white-space:pre-wrap;">الإجابة النموذجية: ${escHtml(item.written_answer)}</div>` : ""}
           ${item.explanation ? `<div class="hint-box" style="margin:10px 0 0;">الشرح: ${escHtml(item.explanation)}</div>` : ""}
         </div>`;
       }).join("");
@@ -5156,14 +5157,10 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         attemptId: attempt.id,
         examId,
         exam,
-        // Server only sends correct_index/written_answer in the
-        // immediate mode, so revealed data is authoritative if a
-        // stale cached exam row disagrees about the mode.
-        explanationMode: questions.some(q => q.correct_index != null ||
-            q.written_answer)
-          ? "after_question"
-          : (attempt.explanation_mode || data.explanation_mode ||
-             exam.explanation_mode || "after_submit"),
+        // The answer key always arrives (correct shows instantly in
+        // every mode); explanationMode only gates the explanation text.
+        explanationMode: attempt.explanation_mode || data.explanation_mode ||
+          exam.explanation_mode || "after_submit",
         questions,
         answers: new Map((attempt.answers || []).map(entry => {
           const q = questions.find(item => String(item.id) === String(entry.question_id));
@@ -5175,7 +5172,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             restored.feedback = { correct: entry.text === "__revealed_correct__" ? true
                 : entry.text === "__revealed_wrong__" ? false : null,
               correct_index: null,
-              explanation: [q.written_answer, q.explanation].filter(Boolean).join("\n") };
+              written_answer: q.written_answer || "",
+              explanation: q.explanation || "" };
           } else if (q && q.correct_index != null && entry.selected_index != null) {
             restored.feedback = {
               correct: entry.selected_index === Number(q.correct_index),
@@ -5312,9 +5310,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           <div class="exam-question-text">${escHtml(examQuestionText(question))}</div>
           ${written ? `
             ${!locked
-              ? (state.explanationMode === "after_question"
-                ? `<button class="btn btn-primary-glass" onclick="revealWrittenAnswer()">عرض الإجابة</button>`
-                : `<button class="btn btn-outline" onclick="markWrittenAnswered()">تحديد هذا السؤال كمُجاب</button>`) : ""}
+              ? `<button class="btn btn-primary-glass" onclick="revealWrittenAnswer()">عرض الإجابة</button>` : ""}
           ` : options.map((option, optionIndex) => {
             let cls = "";
             if (feedback && feedback.correct_index != null && optionIndex === Number(feedback.correct_index)) cls = "is-correct";
@@ -5343,6 +5339,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           ${feedback ? `
             <div class="exam-feedback ${feedback.correct === false ? "is-wrong" : "is-correct"}">
               <strong>${written && feedback.correct == null ? "الإجابة النموذجية" : feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
+              ${feedback.written_answer ? `<div style="margin-top:4px; white-space:pre-wrap;">${escHtml(feedback.written_answer)}</div>` : ""}
               ${feedback.explanation ? `<div style="margin-top:4px; white-space:pre-wrap;">${escHtml(feedback.explanation)}</div>` : ""}
             </div>
             ${written && !locked ? `
@@ -5391,6 +5388,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           correct: data.correct,
           correct_index: data.correct_index,
           explanation: data.explanation,
+          written_answer: data.written_answer || "",
         };
         answer.locked = true;
       }
@@ -5585,19 +5583,8 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
       if (current.locked && current.feedback) return;
-      if (state.explanationMode !== "after_question") {
-        // «بعد التسليم» / «لا يظهر الشرح»: تحديد فقط، بلا صح/غلط
-        // ولا شرح ولا احتفال أو صوت يكشف النتيجة قبل وقتها.
-        state.answers.set(String(question.id), {
-          ...current, selected_index: optionIndex, locked: false, feedback: null,
-          confirmed: true,
-        });
-        renderExamQuestion();
-        saveExamAnswerInBackground(question, { selected_index: optionIndex });
-        return;
-      }
       if (question.correct_index != null) {
-        // التحديد وصح/غلط والشرح في نفس الضغطة ومن دون أي مؤقّت:
+        // التحديد وصح/غلط في نفس الضغطة في كل الأوضاع، والشرح حسب الإعداد:
         // التأخير السابق كان يترك نافذة يبدو فيها الاختيار بلا حل
         // إذا أعيد رسم الصفحة أو انتقل المستخدم قبل انقضائه.
         const correct = optionIndex === Number(question.correct_index);
@@ -5649,11 +5636,12 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       const question = state.questions[state.index];
       const answer = examAnswerFor(question);
       if (answer.locked) return;
-      const explanation = [question.written_answer, question.explanation]
-        .filter(Boolean).join("\n");
+      const explanation = state.explanationMode === "after_question"
+        ? (question.explanation || "") : "";
       state.answers.set(String(question.id), {
         ...answer, text: "__revealed__", revealed: true,
-        feedback: { correct: null, correct_index: null, explanation },
+        feedback: { correct: null, correct_index: null,
+          written_answer: question.written_answer || "", explanation },
       });
       renderExamQuestion();
       saveExamAnswerInBackground(question, { text: "__revealed__" });
