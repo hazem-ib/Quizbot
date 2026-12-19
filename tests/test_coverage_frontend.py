@@ -1113,8 +1113,8 @@ class DocumentStructureTests(unittest.TestCase):
     def test_doctype_and_root_attributes(self):
         self.assertTrue(HTML.lstrip().lower().startswith("<!doctype html>"))
         html = next(n for n in ALL_NODES if n.tag == "html")
-        self.assertEqual(html.attrs.get("lang"), "ar")
-        self.assertEqual(html.attrs.get("dir"), "rtl")
+        self.assertEqual(html.attrs.get("lang"), "en")
+        self.assertEqual(html.attrs.get("dir"), "ltr")
 
     def test_title_is_english(self):
         title = next(n for n in ALL_NODES if n.tag == "title")
@@ -2051,8 +2051,8 @@ class AuthStaticTests(unittest.TestCase):
                            "authRetryBtn"):
             with self.subTest(id=element_id):
                 self.assertIsNotNone(by_id(element_id))
-        self.assertIn("التحقق من هوية تيليجرام", by_id("authStepIdentity").text())
-        self.assertIn("صلاحيات الحساب", by_id("authStepAdmin").text())
+        self.assertIn("Verifying Telegram identity", by_id("authStepIdentity").text())
+        self.assertIn("account permissions", by_id("authStepAdmin").text())
         self.assertIn("is-active", by_id("authStepIdentity").classes)
         self.assertEqual(by_id("authRetryBtn").attrs.get("onclick"), "retryAuth()")
 

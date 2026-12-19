@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -1672,10 +1672,10 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       <div class="auth-brand">
         <div class="auth-logo" id="authRing"><svg class="ico-lg"><use href="#i-layers"/></svg></div>
         <div class="auth-brand-text">
-          <span class="auth-eyebrow">لوحة إدارة الاختبارات</span>
-          <h2 id="authTitle">جاري تجهيز لوحة الاختبارات</h2>
+          <span class="auth-eyebrow">Quiz management panel</span>
+          <h2 id="authTitle">Preparing quiz panel</h2>
         </div>
-        <span class="auth-status-badge" id="authStatusBadge">التحقق</span>
+        <span class="auth-status-badge" id="authStatusBadge">Verification</span>
       </div>
       <div class="auth-skeleton" aria-hidden="true">
         <div class="skeleton-card">
@@ -1688,12 +1688,12 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
         </div>
       </div>
       <div class="auth-steps" aria-hidden="true">
-        <div class="auth-step is-active" id="authStepIdentity"><span class="auth-step-icon">✓</span>التحقق من هوية تيليجرام</div>
-        <div class="auth-step" id="authStepAdmin"><span class="auth-step-icon">✓</span><span id="authStepAdminLabel">التأكد من صلاحيات الحساب</span></div>
+        <div class="auth-step is-active" id="authStepIdentity"><span class="auth-step-icon">✓</span>Verifying Telegram identity</div>
+        <div class="auth-step" id="authStepAdmin"><span class="auth-step-icon">✓</span><span id="authStepAdminLabel">Verifying account permissions</span></div>
       </div>
-      <p id="authMsg">يرجى الانتظار لحظة للتحقق من حسابك وصلاحياتك عبر تيليجرام.</p>
+      <p id="authMsg">Please wait a moment while your account and permissions are verified via Telegram.</p>
       <div class="auth-progress" aria-hidden="true"><div class="auth-progress-bar"></div></div>
-      <button type="button" class="btn" id="authRetryBtn" onclick="retryAuth()">إعادة المحاولة</button>
+      <button type="button" class="btn" id="authRetryBtn" onclick="retryAuth()">Retry</button>
     </div>
   </div>
 
@@ -9402,6 +9402,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       if (LOCALES.ar[key]) DICT[LOCALES.ar[key]] = LOCALES.en[key];
     });
   }
+  var REV = {};
+  Object.keys(DICT).forEach(function (k) { if (!REV[DICT[k]]) REV[DICT[k]] = k; });
   var LONG = Object.keys(DICT).filter(function (k) { return k.length >= 12; })
     .sort(function (a, b) { return b.length - a.length; });
   // Dynamic composed labels (frag_* keys in the locale files, e.g.
@@ -9478,7 +9480,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       if (lang === "en" && node.nodeValue !== src && node.nodeValue !== translate(src)) {
         src = node.nodeValue; originals.set(node, src);
       }
-      var next = lang === "en" ? translate(src) : src;
+      var next = lang === "en" ? translate(src)
+        : (REV[src.trim()] ? src.replace(src.trim(), REV[src.trim()]) : src);
       if (node.nodeValue !== next) node.nodeValue = next;
       return;
     }
