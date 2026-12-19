@@ -327,6 +327,26 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
         # No opaque flat-grey chooser background.
         self.assertNotIn("rgba(34, 36, 44, .58)", html)
 
+    def test_ios27_polish_keeps_bot_colours_and_capsule_buttons(self):
+        # iOS/iPadOS 27 dark polish is design-only: the bot's own colours
+        # stay exact, decorative yellow/pale-periwinkle are gone, green is
+        # kept only for correct-answer semantics, buttons are capsules and
+        # icons are filled (SF Symbols style), not thin outlines.
+        html = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
+        css = html.split("<style>", 1)[1].split("</style>", 1)[0]
+        self.assertIn("--bg: #000000;", css)
+        self.assertIn("--surface: #1c1c1e;", css)
+        self.assertIn("--accent: #0a84ff;", css)
+        self.assertIn("--radius-btn: 999px;", css)
+        self.assertIn("linear-gradient(180deg, #2f9bff, #0a84ff)", css)
+        self.assertNotIn("#9abaff", css)   # old pale periwinkle accent
+        self.assertNotIn("#ffd60a", css)   # decorative yellow
+        self.assertNotIn("255,214,10", css.replace(" ", ""))
+        self.assertIn(".opt-item.correct", css)
+        self.assertIn("rgba(48, 209, 88, .16)", css)  # correct = iOS green
+        self.assertIn(".ico { width: 19px; height: 19px; fill: currentColor;", css)
+        self.assertNotIn("stroke-width: 1.9", css)
+
 
 if __name__ == "__main__":
     unittest.main()
