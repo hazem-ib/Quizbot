@@ -2873,6 +2873,7 @@ class WebhookEndpointTests(StateIsolation, unittest.IsolatedAsyncioTestCase):
         bot_app = MagicMock()
         bot_app.bot.set_webhook = AsyncMock()
         bot_app.bot.set_my_commands = AsyncMock()
+        bot_app.bot.get_my_commands = AsyncMock(return_value=index._bot_commands())
         bot_app.bot.set_chat_menu_button = AsyncMock()
         bot_app.__aenter__ = AsyncMock(return_value=bot_app)
         bot_app.__aexit__ = AsyncMock(return_value=False)

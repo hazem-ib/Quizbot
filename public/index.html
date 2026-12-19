@@ -1074,6 +1074,51 @@ select.glass-select-native { display: none !important; }
   .glass-chooser { transform: none; }
 }
   
+
+/* ===== Liquid Glass choices (single + multi, every device) =====
+   Replaces the old native radio/checkbox circles everywhere outside
+   iOS switches: the whole option is a glass pill like the chooser's
+   selected lens, the native input stays only as the data source. */
+.glass-choice {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; margin: 6px 0; border-radius: 20px; cursor: pointer;
+  border: .5px solid rgba(255,255,255,.12);
+  background: linear-gradient(145deg, rgba(58,62,74,.55), rgba(38,40,46,.88));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.09);
+  color: var(--text); font-size: .9rem; line-height: 1.55;
+  transition: background .15s, border-color .15s, opacity .15s;
+}
+.glass-choice > input[type="checkbox"] {
+  position: absolute; opacity: 0; width: 1px; height: 1px; min-width: 1px;
+  margin: 0; pointer-events: none;
+}
+.glass-choice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.glass-choice::after {
+  content: ""; flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; font-size: .82rem; font-weight: 800;
+  color: #fff; border: .5px solid rgba(255,255,255,.18);
+  background: rgba(255,255,255,.07);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+}
+.glass-choice:has(> input:checked) {
+  background: linear-gradient(145deg, rgba(120,130,150,.34), rgba(58,62,74,.72));
+  border-color: rgba(10,132,255,.55);
+}
+.glass-choice:has(> input:checked)::after {
+  content: "✓"; background: var(--accent); border-color: var(--accent);
+}
+.glass-choice:has(> input:focus-visible) { border-color: rgba(10,132,255,.8); }
+.glass-choice:has(> input:disabled) { opacity: .45; cursor: default; }
+.glass-choice-inline { display: inline-flex; padding: 8px 12px; margin: 0; border-radius: 999px; font-size: .8rem; }
+.question-picker-row.glass-choice {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start;
+}
+.cq-availability-tags label.glass-choice {
+  display: inline-flex; padding: 7px 10px; margin: 0; border-radius: 999px; font-size: .74rem;
+}
+.cq-availability-tags label.glass-choice::after { flex-basis: 20px; width: 20px; height: 20px; font-size: .68rem; }
+@media (prefers-reduced-motion: reduce) { .glass-choice { transition: none; } }
+
 /* ===== Adaptive performance mode (low-end Android) =====
    Same layout, colours and glass shape; the expensive parts go:
    no backdrop blur/saturate (the #1 scroll repaint cost), opaque
@@ -2193,7 +2238,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               <span>لون العنوان</span>
               <input type="color" id="pdfCoverColor" value="#66533f" />
             </div>
-            <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);">
+            <label class="glass-choice glass-choice-inline">
               <input type="checkbox" id="pdfCoverBordered" checked /> إطار خلفية
             </label>
           </div>
@@ -4004,7 +4049,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         return;
       }
       list.innerHTML = banksCache.map(bank => `
-        <label class="select-q-item" style="cursor:pointer;">
+        <label class="select-q-item glass-choice" style="cursor:pointer;">
           <input type="checkbox" value="${escHtml(bank.id)}" ${checked.has(String(bank.id)) ? "checked" : ""} />
           <span>${escHtml(bank.name)} <small style="color:var(--hint);">(${escHtml(bank.count != null ? bank.count : ((bank.mcq_count || 0) + (bank.written_count || 0)))} سؤال)</small></span>
         </label>`).join("");
@@ -4033,7 +4078,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         const categories = (data && data.categories) || [];
         list.dataset.loaded = "1";
         list.innerHTML = categories.length ? categories.map(category => `
-          <label class="select-q-item" style="cursor:pointer;">
+          <label class="select-q-item glass-choice" style="cursor:pointer;">
             <input type="checkbox" value="${escHtml(category.name)}"
               ${previous.some(name => String(name).toLowerCase() === String(category.name).toLowerCase()) ? "" : "checked"} />
             <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال)</small></span>
@@ -4434,23 +4479,17 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         <div class="card">
           <h3><svg class="ico"><use href="#i-exam"/></svg> إعداد الاختبار: ${escHtml(exam.title || "")}</h3>
           <strong style="display:block; margin:10px 0 6px;">١- اختر المحاضرة أو العنوان</strong>
-          <div class="select-list" id="examSetupSections">
-            <label class="select-q-item" style="cursor:pointer;">
-              <input type="radio" name="examSetupSection" value="" checked onchange="selectExamSection(this.value)" />
-              <span>جميع المحاضرات والعناوين</span>
-            </label>
+          <select id="examSetupSectionSelect" aria-label="اختر المحاضرة أو العنوان"
+            onchange="selectExamSection(this.value)">
+            <option value="" selected>جميع المحاضرات والعناوين</option>
             ${sections.map(section => `
-            <label class="select-q-item" style="cursor:pointer;">
-              <input type="radio" name="examSetupSection" value="${escHtml(section.key)}" onchange="selectExamSection(this.value)" />
-              <span>${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""}
-                <small style="color:var(--hint);">(${escHtml(section.question_count)} سؤال)</small></span>
-            </label>`).join("")}
-          </div>
+            <option value="${escHtml(section.key)}">${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""} (${escHtml(section.question_count)} سؤال)</option>`).join("")}
+          </select>
           <strong style="display:block; margin:14px 0 6px;">٢- اختر التصنيفات</strong>
-          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">ألغِ تحديد أي تصنيف لاستبعاده، فلا يظهر منه أي سؤال في محاولتك.</div>
+          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">جميع التصنيفات محددة تلقائيًا. ألغِ تحديد أي تصنيف لاستبعاده، فلا يظهر منه أي سؤال في محاولتك.</div>
           ${categories.length ? `<div class="select-list" id="examChooserCategories">
             ${categories.map(category => `
-              <label class="select-q-item" style="cursor:pointer;">
+              <label class="select-q-item glass-choice" style="cursor:pointer;">
                 <input type="checkbox" value="${escHtml(category.name)}"
                   ${category.excluded ? "disabled" : "checked"} onchange="updateExamPreviewCount()" />
                 <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال${category.excluded ? " · مستبعد من الإدارة" : ""})</small></span>
@@ -4472,6 +4511,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <button class="btn btn-outline" style="flex:0 0 auto; width:auto;" onclick="document.getElementById('examSectionChooser').innerHTML=''; examSetupState=null;">إلغاء</button>
           </div>
         </div>`;
+      enhanceAllGlassSelects(box);
       box.scrollIntoView({ block: "start" });
       updateExamPreviewCount();
     }
@@ -4709,7 +4749,14 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           answers: new Map((attempt.answers || []).map(entry => {
             const q = questions.find(item => String(item.id) === String(entry.question_id));
             const restored = { selected_index: entry.selected_index, text: entry.text || "" };
-            if (q && q.correct_index != null && entry.selected_index != null) {
+            if (q && isWrittenExamQuestion(q) && entry.text) {
+              restored.revealed = true;
+              restored.locked = entry.text !== "__revealed__";
+              restored.feedback = { correct: entry.text === "__revealed_correct__" ? true
+                  : entry.text === "__revealed_wrong__" ? false : null,
+                correct_index: null,
+                explanation: [q.written_answer, q.explanation].filter(Boolean).join("\n") };
+            } else if (q && q.correct_index != null && entry.selected_index != null) {
               restored.feedback = {
                 correct: entry.selected_index === Number(q.correct_index),
                 correct_index: q.correct_index,
@@ -4761,7 +4808,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       for (const question of examAttemptState.questions) {
         const answer = examAnswerFor(question);
         if (isWrittenExamQuestion(question)
-          ? String(answer.text || "").trim()
+          ? (answer.locked || String(answer.text || "").trim())
           : answer.selected_index != null) count++;
       }
       return count;
@@ -4806,10 +4853,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           </div>
           <div class="exam-question-text">${escHtml(examQuestionText(question))}</div>
           ${written ? `
-            <textarea id="examWrittenInput" rows="6" placeholder="اكتب إجابتك هنا..."
-              ${locked ? "disabled" : ""} oninput="examWrittenInput(this.value)">${escHtml(answer.text || "")}</textarea>
             ${!locked
-              ? `<button class="btn btn-success" onclick="confirmExamWrittenAnswer()">تأكيد الإجابة وعرض الشرح</button>` : ""}
+              ? `<button class="btn btn-primary-glass" onclick="revealWrittenAnswer()">عرض الإجابة</button>` : ""}
           ` : options.map((option, optionIndex) => {
             let cls = "";
             if (feedback && feedback.correct_index != null && optionIndex === Number(feedback.correct_index)) cls = "is-correct";
@@ -4823,14 +4868,19 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             </button>`;
           }).join("")}
           ${feedback ? `
-            <div class="exam-feedback ${feedback.correct ? "is-correct" : "is-wrong"}">
-              <strong>${feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
-              ${feedback.explanation ? `<div style="margin-top:4px;">${escHtml(feedback.explanation)}</div>` : ""}
+            <div class="exam-feedback ${feedback.correct === false ? "is-wrong" : "is-correct"}">
+              <strong>${written && feedback.correct == null ? "الإجابة النموذجية" : feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
+              ${feedback.explanation ? `<div style="margin-top:4px; white-space:pre-wrap;">${escHtml(feedback.explanation)}</div>` : ""}
             </div>
+            ${written && !locked ? `
+            <div style="display:flex; gap:8px; margin-top:10px;">
+              <button class="btn btn-success" style="flex:1;" onclick="assessWrittenAnswer(true)">أجبتها بصورة صحيحة</button>
+              <button class="btn btn-outline" style="flex:1;" onclick="assessWrittenAnswer(false)">أجبتها بصورة خاطئة</button>
+            </div>` : `
             <button class="btn btn-primary-glass" style="margin-top:10px;"
               onclick="${state.index >= total - 1 ? "submitExam(false)" : `goToExamQuestion(${state.index + 1})`}">
               ${state.index >= total - 1 ? "تسليم الاختبار وعرض النتيجة" : "السؤال التالي"}
-            </button>` : ""}
+            </button>`}` : ""}
           <div class="exam-nav-row">
             <button class="btn btn-outline" ${state.index === 0 ? "disabled" : ""}
               onclick="goToExamQuestion(${state.index - 1})">السابق</button>
@@ -4961,59 +5011,40 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (examAttemptState === state) renderExamQuestion();
     }
 
-    function examWrittenInput(value) {
-      const state = examAttemptState;
-      if (!state) return;
-      const question = state.questions[state.index];
-      const current = examAnswerFor(question);
-      if (current.locked) return;
-      state.answers.set(String(question.id), { ...current, text: value });
-      clearTimeout(examWrittenSaveTimer);
-      examWrittenSaveTimer = setTimeout(() => {
-        if (examAttemptState !== state) return;
-        saveExamAnswer(question, { text: value }).catch(e =>
-          showToast(`تعذر حفظ الإجابة: ${e.message}`, 3400, "error"));
-      }, 900);
-    }
-
-    async function confirmExamWrittenAnswer() {
+    async function revealWrittenAnswer() {
       const state = examAttemptState;
       if (!state) return;
       const question = state.questions[state.index];
       const answer = examAnswerFor(question);
-      if (!String(answer.text || "").trim()) {
-        return showToast("اكتب إجابتك أولاً.", 3000, "warning");
-      }
-      if (question.written_answer != null || question.explanation != null) {
-        const explanation = [question.written_answer, question.explanation]
-          .filter(Boolean).join("\n");
-        state.answers.set(String(question.id), {
-          ...answer, locked: true,
-          feedback: { correct: null, correct_index: null, explanation },
-        });
-        renderExamQuestion();
-        saveExamAnswerInBackground(question, { text: answer.text });
-        return;
-      }
-      try {
-        await saveExamAnswer(question, { text: answer.text });
-        const saved = examAnswerFor(question);
-        if (!saved.locked) { saved.locked = true; state.answers.set(String(question.id), saved); }
-      } catch (e) {
-        showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
-      }
-      if (examAttemptState === state) renderExamQuestion();
+      if (answer.locked) return;
+      const explanation = [question.written_answer, question.explanation]
+        .filter(Boolean).join("\n");
+      state.answers.set(String(question.id), {
+        ...answer, text: "__revealed__", revealed: true,
+        feedback: { correct: null, correct_index: null, explanation },
+      });
+      renderExamQuestion();
+      saveExamAnswerInBackground(question, { text: "__revealed__" });
+    }
+
+    function assessWrittenAnswer(correct) {
+      const state = examAttemptState;
+      if (!state) return;
+      const question = state.questions[state.index];
+      const answer = examAnswerFor(question);
+      if (answer.locked) return;
+      const marker = correct ? "__revealed_correct__" : "__revealed_wrong__";
+      state.answers.set(String(question.id), {
+        ...answer, text: marker, locked: true,
+        feedback: { ...(answer.feedback || {}), correct },
+      });
+      renderExamQuestion();
+      if (correct) celebrateCorrectAnswer();
+      saveExamAnswerInBackground(question, { text: marker });
     }
 
     function flushExamWrittenAnswer() {
-      const state = examAttemptState;
-      if (!state) return Promise.resolve();
-      clearTimeout(examWrittenSaveTimer);
-      const question = state.questions[state.index];
-      if (!question || !isWrittenExamQuestion(question)) return Promise.resolve();
-      const answer = examAnswerFor(question);
-      if (answer.locked || answer.text == null) return Promise.resolve();
-      return saveExamAnswer(question, { text: answer.text }).catch(() => {});
+      return Promise.resolve();
     }
 
     async function goToExamQuestion(index) {
@@ -6332,7 +6363,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               : `${idx + 1}. ${questionTypeBadgeHtml(q.q_type)}`;
             const checked = csvSelectedIdsSet.has(q.id);
             return `
-              <label class="select-q-item ${checked ? "" : "excluded"}" id="csv_exp_row_${escHtml(q.id)}" style="cursor:pointer;">
+              <label class="select-q-item glass-choice ${checked ? "" : "excluded"}" id="csv_exp_row_${escHtml(q.id)}" style="cursor:pointer;">
                 <input type="checkbox" class="csv-exp-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onCsvItemToggle(${safeIdArg(q.id)}, this)" />
                 <span style="line-height:1.4;">${labelPrefix} ${escHtml(q.question)}</span>
               </label>`;
@@ -6427,7 +6458,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <input type="color" value="${escHtml(h.color || '#66533f')}" onchange="pdfCustomHeadings[${Number(i)}].color=this.value" />
-            <label style="display:flex; align-items:center; gap:4px; margin:0; font-size:0.75rem; color:var(--text);">
+            <label class="glass-choice glass-choice-inline">
               <input type="checkbox" ${h.bordered ? 'checked' : ''} onchange="pdfCustomHeadings[${Number(i)}].bordered=this.checked" /> إطار
             </label>
             <button type="button" class="btn btn-sm btn-danger" onclick="pdfCustomHeadings.splice(${Number(i)},1); renderPdfCustomHeadings();">حذف</button>
@@ -6548,7 +6579,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             const qt = (q.q_type || "mcq").toLowerCase();
             const checked = pdfSelectedIdsSet.has(q.id);
             return `
-              <label class="question-picker-row ${checked ? "" : "excluded"}" id="pdf_stu_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
+              <label class="question-picker-row glass-choice ${checked ? "" : "excluded"}" id="pdf_stu_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
                 <input type="checkbox" class="pdf-stu-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onPdfItemToggle(${safeIdArg(q.id)}, this)" />
                 <span class="question-picker-content">
                   <span class="question-picker-meta">
@@ -7247,7 +7278,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           renderItem: (q) => {
             const checked = pubSelectedIdsSet.has(q.id);
             return `
-              <label class="question-picker-row ${checked ? "" : "excluded"}" id="sel_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
+              <label class="question-picker-row glass-choice ${checked ? "" : "excluded"}" id="sel_row_${escHtml(q.id)}" title="${escHtml(q.question)}">
                 <input type="checkbox" class="sel-q-chk" value="${escHtml(q.id)}" ${checked ? "checked" : ""} onchange="onPubItemToggle(${safeIdArg(q.id)}, this)" />
                 <span class="question-picker-content">
                   <span class="question-picker-meta">
@@ -7607,7 +7638,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const participantMode = document.getElementById("cqParticipantSelectsTopics").value === "participant";
       const available = participantQuestionIds.has(question.id);
       return `
-        <label class="question-picker-row cq-question-row ${selected ? "" : "excluded"} ${participantMode ? "participant-mode" : ""}"
+        <label class="question-picker-row glass-choice cq-question-row ${selected ? "" : "excluded"} ${participantMode ? "participant-mode" : ""}"
           title="${escHtml(question.question)}">
           <input id="cq_select_${escHtml(question.id)}" type="checkbox" ${selected ? "checked" : ""}
             onchange="setCollectiveQuestion(${safeIdArg(question.id)}, this.checked)" />
@@ -7729,7 +7760,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         const activeCount = ids.filter(id => participantQuestionIds.has(id)).length;
         const checked = activeCount === ids.length;
         return `
-          <label class="${className}">
+          <label class="glass-choice ${className}">
             <input type="checkbox" ${checked ? "checked" : ""}
               onchange="toggleCollectiveAvailabilityGroup(${safeIdListArg(ids)}, this.checked)" />
             ${escHtml(label)} <small>${escHtml(activeCount)}/${escHtml(ids.length)}</small>

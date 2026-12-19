@@ -32,6 +32,10 @@ from pydantic import BaseModel, Field, field_validator
 from telegram import (
     Bot,
     BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     MenuButtonWebApp,
@@ -188,13 +192,49 @@ def _bot_commands():
     ]
 
 
-async def _publish_bot_commands():
-    """Keep Telegram's command menu current (incl. /app) on deploy,
-    without waiting for the owner to re-run webhook setup."""
-    if not BOT_TOKEN:
-        return
-    async with Bot(BOT_TOKEN) as bot:
-        await bot.set_my_commands(_bot_commands())
+async def _publish_bot_commands(bot=None):
+    """Keep Telegram's command menu current (incl. /app) on deploy.
+
+    Publishing only the default scope was not enough: a command list
+    previously set (e.g. via BotFather) for all-private-chats or for
+    the Arabic language overrides the default in the owner's client,
+    so /app never appeared. Publish every scope the menu can be
+    resolved from, for the default and Arabic/English languages,
+    then read the private-chat list back and log what Telegram
+    actually stored. Failures propagate to the caller, which logs
+    them; nothing is swallowed here.
+    """
+    if bot is None and not BOT_TOKEN:
+        logger.warning("Bot commands not published: BOT_TOKEN is not configured")
+        return []
+    commands = _bot_commands()
+    scopes = [
+        BotCommandScopeDefault(),
+        BotCommandScopeAllPrivateChats(),
+        BotCommandScopeAllGroupChats(),
+        BotCommandScopeAllChatAdministrators(),
+    ]
+    languages = [None, "ar", "en"]
+
+    async def _publish(active_bot):
+        for scope in scopes:
+            for language in languages:
+                await active_bot.set_my_commands(
+                    commands, scope=scope, language_code=language)
+        stored = await active_bot.get_my_commands(
+            scope=BotCommandScopeAllPrivateChats(), language_code="ar")
+        names = [command.command for command in stored]
+        logger.info(
+            "Bot commands published and verified: %s", ", ".join(names))
+        if "app" not in names:
+            raise RuntimeError(
+                f"Telegram command menu verification failed: {names}")
+        return stored
+
+    if bot is not None:
+        return await _publish(bot)
+    async with Bot(BOT_TOKEN) as active_bot:
+        return await _publish(active_bot)
 
 
 async def _startup_background():
@@ -211,6 +251,18 @@ async def _startup_background():
     # Init must not latch on failure: retry with backoff until it
     # succeeds (e.g. DB still waking after a deploy). Serving and
     # auth proceed meanwhile; they never hard-fail on init state.
+    # Publish the command menu first: it must not wait behind DB
+    # init (a failing init loop previously delayed /app forever).
+    for publish_attempt in range(3):
+        try:
+            await _publish_bot_commands()
+            break
+        except Exception:
+            logger.exception(
+                "Publishing bot commands failed (attempt %s)",
+                publish_attempt + 1)
+            if publish_attempt < 2:
+                await asyncio.sleep(2 ** publish_attempt)
     attempt = 0
     while True:
         try:
@@ -224,10 +276,6 @@ async def _startup_background():
                 attempt, delay,
             )
             await asyncio.sleep(delay)
-    try:
-        await _publish_bot_commands()
-    except Exception:
-        logger.exception("Publishing bot commands failed")
     try:
         await run_in_threadpool(cleanup_old_logs)
     except Exception:
@@ -588,7 +636,7 @@ class PooledConn:
 # Bump whenever init_db's DDL changes. When the stored version matches,
 # startup skips all ~126 DDL statements (each a round-trip to the
 # remote DB, in one transaction holding locks) and does one SELECT.
-_SCHEMA_VERSION = "2026-12-19.2"
+_SCHEMA_VERSION = "2026-12-19.3"
 
 
 def _schema_is_current() -> bool:
@@ -732,6 +780,56 @@ def _ensure_online_exams_schema_locked(retryable_http: bool = True) -> None:
     _online_exams_schema_ready = True
 
 
+_admin_permission_schema_ready = False
+_admin_permission_schema_lock = threading.Lock()
+
+
+def _ensure_admin_permission_schema() -> None:
+    """Self-heal admins.can_manage_online_exams outside full init_db.
+
+    PR #24 added this column to init_db's DDL without bumping
+    _SCHEMA_VERSION, so production (already on .2) took the schema
+    fast path and never created it. The owner returns before the
+    admins SELECT and entered fine, while every non-owner auth
+    (regular user or admin) died on UndefinedColumn -> HTTP 500 ->
+    the Mini App sat retrying /api/me. Ensuring just this column in
+    its own small transaction makes auth self-healing even while
+    the full DDL is still running after a deploy.
+    """
+    global _admin_permission_schema_ready
+    if _admin_permission_schema_ready:
+        return
+    with _admin_permission_schema_lock:
+        if _admin_permission_schema_ready:
+            return
+        try:
+            with PooledConn() as conn:
+                with conn.cursor() as c:
+                    c.execute(
+                        "ALTER TABLE admins ADD COLUMN IF NOT EXISTS "
+                        "can_manage_online_exams BOOLEAN"
+                    )
+                    c.execute(
+                        "UPDATE admins SET can_manage_online_exams = "
+                        "COALESCE(can_manage_collective_quizzes, FALSE) "
+                        "WHERE can_manage_online_exams IS NULL"
+                    )
+                    c.execute(
+                        "ALTER TABLE admins ALTER COLUMN "
+                        "can_manage_online_exams SET DEFAULT FALSE"
+                    )
+                conn.commit()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("Failed to ensure admin permission column")
+            raise HTTPException(
+                status_code=503,
+                detail="تعذر التحقق من الحساب مؤقتًا. حاول مرة أخرى بعد قليل.",
+            ) from exc
+        _admin_permission_schema_ready = True
+
+
 def init_db(blocking: bool = True):
     global _db_initialized
     if _db_initialized:
@@ -748,6 +846,7 @@ def init_db(blocking: bool = True):
             # Version is written in the same transaction as the DDL,
             # so a current version guarantees the tables exist.
             globals()["_online_exams_schema_ready"] = True
+            globals()["_admin_permission_schema_ready"] = True
             _db_initialized = True
             return
         # Exams tables first, in their own transaction, so a slow or
@@ -1339,6 +1438,7 @@ def get_actor_profile(
             "can_manage_collective_quizzes": True,
             "can_manage_online_exams": True,
         }
+    _ensure_admin_permission_schema()
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
@@ -1470,6 +1570,7 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
         return dict(_cached[1])
     if _cached_student and time.monotonic() - _cached_student[0] < _ACTOR_CACHE_TTL_SECONDS:
         return dict(_cached_student[1])
+    _ensure_admin_permission_schema()
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
@@ -1904,7 +2005,9 @@ def serve_home(request: Request = None):
         "ETag": entry["etag"],
         # Revalidate every open (304 when unchanged = instant), never
         # serve a stale Mini App after a deploy.
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
         "Vary": "Accept-Encoding",
     }
     if request is not None:
@@ -3877,7 +3980,7 @@ def _online_exams_webapp_url(webapp_url: str = "") -> str:
     base = (webapp_url or _configured_base_url() or "").rstrip("/")
     if not base.startswith("https://"):
         return ""
-    return f"{base}/?tab=exams"
+    return f"{base}/?tab=exams&v=2026-12-19.3"
 
 
 def build_bot_app(webapp_url: str = ""):
@@ -4787,7 +4890,7 @@ async def setup_webhook(
             secret_token=_telegram_webhook_secret(BOT_TOKEN),
             allowed_updates=Update.ALL_TYPES,
         )
-        await bot_app.bot.set_my_commands(_bot_commands())
+        await _publish_bot_commands(bot_app.bot)
         await bot_app.bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="إدارة الاختبارات", web_app=WebAppInfo(url=base_url))
         )
@@ -7388,8 +7491,23 @@ def _exam_bank_ids(row):
     ]
 
 
+_exam_rows_cache = {}
+_EXAM_ROWS_CACHE_TTL = 45.0
+
+
 def _fetch_exam_question_rows(cursor, bank_ids):
-    """All rows (titles included) in bank order, for section building."""
+    """All rows (titles included) in bank order, for section building.
+
+    The setup flow fetches the same bank three times in seconds
+    (sections -> preview-count -> start); for a ~2160-question bank
+    each fetch is a remote round-trip of every row. Cache large
+    banks briefly so the sequence after the first fetch is local.
+    Small banks always read fresh (and tests stay deterministic).
+    """
+    cache_key = tuple(sorted(int(b) for b in (bank_ids or [])))
+    hit = _exam_rows_cache.get(cache_key)
+    if hit and time.monotonic() - hit[0] < _EXAM_ROWS_CACHE_TTL:
+        return list(hit[1])
     sql = (
         "SELECT q.id, q.bank_id, q.question, q.opt1, q.opt2, q.opt3, "
         "q.opt4, q.options_json, q.correct_idx, q.explanation, q.q_type, "
@@ -7404,7 +7522,12 @@ def _fetch_exam_question_rows(cursor, bank_ids):
         )
     else:
         cursor.execute(sql + " ORDER BY q.bank_id, q.position, q.id")
-    return cursor.fetchall()
+    rows = cursor.fetchall()
+    if len(rows) > 300:
+        if len(_exam_rows_cache) > 8:
+            _exam_rows_cache.clear()
+        _exam_rows_cache[cache_key] = (time.monotonic(), list(rows))
+    return rows
 
 
 def _exam_sections(rows):
@@ -7773,10 +7896,15 @@ def _score_exam_attempt(snapshot, answers, pass_percent):
     total_mcq = 0
     score = 0
     for question in snapshot:
-        if (question.get("type") or "mcq") != "mcq":
+        answer = answers.get(str(question.get("id"))) or {}
+        if (question.get("type") or "mcq") == "written":
+            # Self-assessed after revealing the model answer.
+            if answer.get("text") in ("__revealed_correct__", "__revealed_wrong__"):
+                total_mcq += 1
+                if answer["text"] == "__revealed_correct__":
+                    score += 1
             continue
         total_mcq += 1
-        answer = answers.get(str(question.get("id"))) or {}
         if answer.get("selected_index") is not None \
                 and answer.get("selected_index") == question.get("correct_index"):
             score += 1
@@ -7801,9 +7929,11 @@ def _exam_review(snapshot, answers) -> List[Dict[str, Any]]:
                 "text": question.get("text") or "",
                 "options": [],
                 "selected_index": None,
-                "answer_text": answer.get("text") or "",
+                "answer_text": "" if str(answer.get("text") or "").startswith("__revealed") else (answer.get("text") or ""),
                 "correct_index": None,
-                "correct": None,
+                "correct": (True if answer.get("text") == "__revealed_correct__"
+                            else False if answer.get("text") == "__revealed_wrong__"
+                            else None),
                 "explanation": explanation,
                 "written_answer": question.get("written_answer") or "",
             })
@@ -7853,14 +7983,14 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "duration_minutes": exam["duration_minutes"],
         "question_seconds": int(exam.get("question_seconds") or 0),
         "current_index": int(exam.get("current_index") or 0),
-        "explanation_mode": exam["explanation_mode"],
+        "explanation_mode": "after_question",
         "show_result": exam["show_result"],
         "started_at": _iso_dt(started_at),
         "expires_at": _iso_dt(expires_at),
         "submitted_at": None,
         "resumed": bool(resumed),
         "questions": _public_exam_questions(
-            snapshot, reveal=exam["explanation_mode"] == "after_question"),
+            snapshot, reveal=True),
         "answers": _exam_answers_list(snapshot, answers),
     }
 
@@ -7908,7 +8038,7 @@ def start_online_exam_attempt(
                     active[1], active[2], snapshot, answers,
                     resumed=True,
                 )
-                return {**attempt, "attempt": attempt}
+                return {"attempt": attempt}
 
             # A running attempt above resumes even if the exam was
             # closed/unpublished meanwhile; new attempts need it open.
@@ -7987,7 +8117,7 @@ def start_online_exam_attempt(
     attempt = _attempt_payload(
         inserted[0], exam, inserted[1], inserted[2], snapshot, {},
     )
-    return {**attempt, "attempt": attempt}
+    return {"attempt": attempt}
 
 
 _ATTEMPT_SELECT = (
@@ -8073,7 +8203,8 @@ def answer_exam_attempt(
             explanation = f"{question['written_answer']}\n{question['explanation']}"
         return {
             "saved": True,
-            "correct": None,
+            "correct": (True if req.text == "__revealed_correct__"
+                        else False if req.text == "__revealed_wrong__" else None),
             "correct_index": None,
             "explanation": explanation,
             "written_answer": question.get("written_answer") or "",
