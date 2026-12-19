@@ -27,10 +27,25 @@ class SiteBackgroundTests(unittest.TestCase):
         base = H.split("body::before{", 1)[1].split("}", 1)[0]
         self.assertNotIn("animation", base)
 
-    def test_perf_and_reduced_motion_stop_animation(self):
-        self.assertIn("html.perf-mode body::after{display:none", H)
-        self.assertIn("html.perf-mode::after{animation:none", H)
+    def test_perf_keeps_same_animation_compositor_only(self):
+        # Hazem: same site and same animation on his A32, just no lag.
+        # Sway keeps the identical keyframes/timing in perf-mode.
+        self.assertIn(
+            "html.perf-mode::after{\n"
+            "  animation:site-bg-sway 11s ease-in-out infinite alternate;",
+            H,
+        )
+        # Particles keep falling on the same 9s cycle, moved by
+        # transform only (no per-frame background-position repaint).
+        self.assertIn("@keyframes site-bg-particles-perf", H)
+        self.assertIn("animation:site-bg-particles-perf 9s linear infinite", H)
+        self.assertIn("to{transform:translate3d(0,210px,0)}", H)
+        perf_particles = H.split("html.perf-mode body::after{", 1)[1].split("}", 1)[0]
+        self.assertNotIn("display:none", perf_particles)
+        # Reduced motion still stops both, perf-mode included.
         self.assertIn("@media (prefers-reduced-motion:reduce)", H)
+        self.assertIn("html::after,html.perf-mode::after{animation:none}", H)
+        self.assertIn("body::after,html.perf-mode body::after{display:none;animation:none}", H)
 
 
 if __name__ == "__main__":
