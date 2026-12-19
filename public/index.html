@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Quiz and Exam Management</title>
 <link rel="preconnect" href="https://telegram.org" />
+  <script defer src="/liquid-glass-1.4.1.min.js"></script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>
     // Adaptive performance mode for low-end Android (e.g. Galaxy A32,
@@ -1526,10 +1527,70 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   body{padding-top:var(--sp-6)}
 }
 
-/* Project slider + switch only; rest of site unchanged */
-.nav-bar{background:linear-gradient(180deg,rgba(52,56,66,.72),rgba(28,30,38,.78));border:1px solid rgba(255,255,255,.22);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08)}
-.nav-liquid-lens{background:linear-gradient(180deg,rgba(210,220,240,.34),rgba(130,145,175,.22));border:1px solid rgba(255,255,255,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -8px 16px rgba(255,255,255,.08),0 4px 14px rgba(0,0,0,.28)}
+/* Project slider + switch only; rest of site unchanged.
+   The two sliders and every switch are the vendored liquid-glass
+   controls in their dark form (dark translucent tab bar, bright-rimmed
+   drop with blue selected label, green switch with a wide white knob).
+   Cards, general buttons and inputs keep the site design as restored. */
+.nav-bar{
+  --glass-tone:dark;
+  --glass-accent:#3b9dff;
+  --glass-blur:6;
+  --glass-drop-glint:.35;
+  --glass-pill:rgba(150,175,215,.32);
+  background:rgba(34,40,58,.72);
+  border:1px solid rgba(255,255,255,.22);
+  box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08);
+}
+.nav-bar.lg-tabs .nav-liquid-lens{display:none}
+#examPaneSlider{overflow:visible}
+.nav-bar.is-scrollable{touch-action:pan-x!important}
 .nav-item.active,.exam-pane-item.active{color:#3b9dff}
+.switch-row>label.glass-switch{
+  flex:0 0 auto;margin:0;
+  --glass-tone:dark;
+  --glass-accent:#34c759;
+  --glass-track:rgba(120,120,128,.45);
+}
+/* Rest of the site: cards and surfaces are the same dark frosted
+   glass card, rendered by the library as panels. Inner item cards
+   share the material in CSS so lists do not stack dozens of nested
+   refraction panes. */
+.card,.profile-header,.auth-card{
+  --glass-tone:dark;
+  --glass-blur:8;
+  --glass-saturate:1.4;
+  --glass-shine:.35;
+  --glass-shade:.18;
+  background:rgba(36,42,60,.78);
+  border:1px solid rgba(255,255,255,.22);
+  box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08);
+}
+.modal-content,.exam-card,.history-card,.saved-card,.bank-card,
+.question-card,.history-item,.grid-row-card,.title-divider-card{
+  background:linear-gradient(160deg,rgba(52,60,82,.55),rgba(28,33,48,.72));
+  border:1px solid rgba(255,255,255,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.32);
+  backdrop-filter:blur(14px) saturate(140%);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
+}
+/* Low-end Android (Galaxy A32): same shapes and colours, cheaper
+   refraction (less frost, no rainbow/glint passes). Cards keep the
+   same material in CSS there instead of a refraction pane each. */
+html.perf-mode .card,html.perf-mode .profile-header,html.perf-mode .auth-card,
+html.perf-mode .modal-content,html.perf-mode .exam-card,html.perf-mode .history-card,
+html.perf-mode .saved-card,html.perf-mode .bank-card,html.perf-mode .question-card,
+html.perf-mode .history-item,html.perf-mode .grid-row-card,html.perf-mode .title-divider-card{
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
+  --glass-blur:2;
+  --glass-rainbow:0;
+  --glass-drop-rainbow:0;
+  --glass-drop-glint:0;
+}
+/* Fallback paint if the library ever fails to load: previous scoped
+   slider/switch look, so navigation never breaks. */
 .switch-row input[type="checkbox"]{background:rgba(90,95,110,.55);border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 3px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.22)}
 .switch-row input[type="checkbox"]::before{width:34px;height:27px;border-radius:999px;background:linear-gradient(180deg,#fff,#e8ecf4);box-shadow:0 2px 7px rgba(0,0,0,.38),inset 0 1px 0 #fff}
 .switch-row input[type="checkbox"]:checked{background:linear-gradient(180deg,#3ddc68,#1fbf4d);border-color:rgba(255,255,255,.35)}
@@ -2047,15 +2108,15 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
 
       <div id="examStudentSection" style="display:none;">
         <div id="examListView">
-          <nav class="nav-bar exam-pane-slider" id="examPaneSlider" aria-label="أقسام الاختبارات الإلكترونية">
+          <nav class="nav-bar exam-pane-slider" id="examPaneSlider" data-glass="tabs" aria-label="أقسام الاختبارات الإلكترونية">
             <div class="nav-liquid-lens" id="examPaneLens"></div>
-            <div class="exam-pane-item active" data-exam-pane="exams" onclick="switchExamPane('exams', this)">
+            <div class="exam-pane-item active" data-glass-item data-exam-pane="exams" onclick="switchExamPane('exams', this)">
               <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات</span>
             </div>
-            <div class="exam-pane-item" data-exam-pane="history" onclick="switchExamPane('history', this)">
+            <div class="exam-pane-item" data-glass-item data-exam-pane="history" onclick="switchExamPane('history', this)">
               <svg class="ico"><use href="#i-log"/></svg><span>السجل</span>
             </div>
-            <div class="exam-pane-item" data-exam-pane="saved" onclick="switchExamPane('saved', this)">
+            <div class="exam-pane-item" data-glass-item data-exam-pane="saved" onclick="switchExamPane('saved', this)">
               <svg class="ico"><use href="#i-bookmark"/></svg><span>الأسئلة المحفوظة</span>
             </div>
           </nav>
@@ -2165,33 +2226,33 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   </div>
 
   <div class="nav-dock-wrap" id="navDockWrap" style="display:none;">
-    <nav class="nav-bar" id="navBar">
+    <nav class="nav-bar" id="navBar" data-glass="tabs">
       <div class="nav-liquid-lens" id="navLiquidLens"></div>
-      <div class="nav-item active" data-tab="banks" onclick="switchTab('banks', this)">
+      <div class="nav-item active" data-glass-item data-tab="banks" onclick="switchTab('banks', this)">
         <svg class="ico"><use href="#i-folder"/></svg><span>البنوك</span>
       </div>
-      <div class="nav-item" data-tab="upload" onclick="switchTab('upload', this)">
+      <div class="nav-item" data-glass-item data-tab="upload" onclick="switchTab('upload', this)">
         <svg class="ico"><use href="#i-upload"/></svg><span>استيراد</span>
       </div>
-      <div class="nav-item" data-tab="communities" onclick="switchTab('communities', this)">
+      <div class="nav-item" data-glass-item data-tab="communities" onclick="switchTab('communities', this)">
         <svg class="ico"><use href="#i-globe"/></svg><span>الوجهات</span>
       </div>
-      <div class="nav-item" data-tab="publish" onclick="switchTab('publish', this)">
+      <div class="nav-item" data-glass-item data-tab="publish" onclick="switchTab('publish', this)">
         <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
       </div>
-      <div class="nav-item" data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
+      <div class="nav-item" data-glass-item data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
         <svg class="ico"><use href="#i-layers"/></svg><span>اختبار جماعي</span>
       </div>
-      <div class="nav-item" data-tab="exams" id="navExams" style="flex:1.35 0 auto;" onclick="switchTab('exams', this)">
+      <div class="nav-item" data-glass-item data-tab="exams" id="navExams" style="flex:1.35 0 auto;" onclick="switchTab('exams', this)">
         <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات الإلكترونية</span>
       </div>
-      <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
+      <div class="nav-item" data-glass-item data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>التشخيص</span>
       </div>
-      <div class="nav-item" data-tab="admins" id="navAdmins" style="display:none;" onclick="switchTab('admins', this)">
+      <div class="nav-item" data-glass-item data-tab="admins" id="navAdmins" style="display:none;" onclick="switchTab('admins', this)">
         <svg class="ico"><use href="#i-shield"/></svg><span>المشرفون</span>
       </div>
-      <div class="nav-item" data-tab="logs" onclick="switchTab('logs', this)">
+      <div class="nav-item" data-glass-item data-tab="logs" onclick="switchTab('logs', this)">
         <svg class="ico"><use href="#i-log"/></svg><span>السجل</span>
       </div>
     </nav>
@@ -4109,19 +4170,134 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
       return controller;
     }
 
+    // The vendored liquid-glass library owns the two sliders and the
+    // switches (dark controls). This adapter keeps the app's existing
+    // navigation contract (switchTab / switchExamPane, ARIA tabs,
+    // keyboard, scrollable admin dock) on top of it. If the library
+    // ever fails to load, the previous in-house lens is the fallback.
+    const glassTabAdapters = new WeakMap();
+    function glassTabAdapter(bar, itemSelector, onSelect) {
+      if (!bar || !window.LiquidGlass) return null;
+      if (glassTabAdapters.has(bar)) return glassTabAdapters.get(bar);
+      const items = () => Array.from(bar.querySelectorAll(itemSelector))
+        .filter(el => el.style.display !== "none");
+      const syncAria = () => {
+        for (const el of items()) {
+          el.setAttribute("role", "tab");
+          const selected = el.classList.contains("active");
+          el.setAttribute("aria-selected", selected ? "true" : "false");
+          el.tabIndex = selected ? 0 : -1;
+        }
+        bar.setAttribute("role", "tablist");
+      };
+      const refreshScrollable = () => {
+        bar.classList.toggle("is-scrollable", bar.scrollWidth > bar.clientWidth + 1);
+      };
+      const goTo = (item, animate) => {
+        if (!item) return;
+        syncAria();
+        const ctrl = window.LiquidGlass.glass.get(bar);
+        if (!ctrl || !ctrl.items || !ctrl.items.length) return;
+        // Tabs shown/hidden by permission change the visible set;
+        // re-read so the drop geometry matches what is on screen.
+        if (ctrl.items.length !== items().length &&
+            typeof ctrl.refresh === "function") ctrl.refresh();
+        const index = ctrl.items.findIndex(entry => entry.el === item);
+        if (index < 0) return;
+        if (typeof ctrl.go === "function") ctrl.go(index, !animate);
+        else if (typeof ctrl.sync === "function") ctrl.sync();
+      };
+      // Keyboard stays ours (RTL-aware); capture so the library's own
+      // tablist handler does not also move the selection.
+      bar.addEventListener("keydown", (e) => {
+        const list = items();
+        const current = list.findIndex(el => el.classList.contains("active"));
+        let next = null;
+        const rtl = document.documentElement.dir === "rtl";
+        if (e.key === "ArrowRight") next = list[current + (rtl ? -1 : 1)];
+        else if (e.key === "ArrowLeft") next = list[current + (rtl ? 1 : -1)];
+        else if (e.key === "Home") next = list[0];
+        else if (e.key === "End") next = list[list.length - 1];
+        else if ((e.key === "Enter" || e.key === " ") &&
+                 e.target.closest && e.target.closest(itemSelector)) {
+          e.preventDefault(); e.stopPropagation();
+          onSelect(e.target.closest(itemSelector));
+          return;
+        } else return;
+        if (!next) return;
+        e.preventDefault(); e.stopPropagation();
+        onSelect(next);
+        next.focus({ preventScroll: true });
+      }, true);
+      bar.addEventListener("glass:change", () => {
+        if (tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged) {
+          try { tg.HapticFeedback.selectionChanged(); } catch (_) {}
+        }
+      });
+      bar.addEventListener("scroll", refreshScrollable, { passive: true });
+      const adapter = {
+        moveTo: (item, animate = true) => goTo(item, animate),
+        snapTo: (item) => goTo(item, false),
+        syncAria, refreshScrollable,
+      };
+      glassTabAdapters.set(bar, adapter);
+      refreshScrollable();
+      syncAria();
+      return adapter;
+    }
+
+    function initGlassCards() {
+      // Cards and main surfaces become the library's dark frosted
+      // glass panel. In perf mode (Galaxy A32) they keep the exact
+      // same material in CSS, without a refraction pane per card.
+      if (window.__quizbotPerfMode || !window.LiquidGlass) return;
+      const stamp = root => {
+        const els = [];
+        if (root.matches && root.matches(".card,.profile-header,.auth-card")) els.push(root);
+        if (root.querySelectorAll) {
+          root.querySelectorAll(".card,.profile-header,.auth-card").forEach(el => els.push(el));
+        }
+        els.forEach(el => {
+          if (!el.hasAttribute("data-glass")) el.setAttribute("data-glass", "panel");
+        });
+      };
+      stamp(document);
+      new MutationObserver(mutations => {
+        for (const m of mutations) {
+          m.addedNodes.forEach(node => {
+            if (node.nodeType === Node.ELEMENT_NODE &&
+                !(node.closest && node.closest("lg-layer"))) stamp(node);
+          });
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+
+    function initGlassSwitches() {
+      // Every switch becomes the library's switch: a label wrapping
+      // the same checkbox, so ids, change handlers and forms are
+      // untouched. The library initialises each one as it nears the
+      // viewport.
+      document.querySelectorAll('.switch-row > input[type="checkbox"]').forEach(cb => {
+        if (cb.closest('[data-glass="switch"]')) return;
+        const label = document.createElement("label");
+        label.className = "glass-switch";
+        label.setAttribute("data-glass", "switch");
+        cb.parentNode.insertBefore(label, cb);
+        label.appendChild(cb);
+      });
+    }
+
     function navLensController() {
-      return createLiquidLens(
-        document.getElementById("navBar"),
-        document.getElementById("navLiquidLens"),
-        ".nav-item",
-        item => { if (item.dataset.tab) switchTab(item.dataset.tab, item); });
+      const bar = document.getElementById("navBar");
+      const onSelect = item => { if (item.dataset.tab) switchTab(item.dataset.tab, item); };
+      return glassTabAdapter(bar, ".nav-item", onSelect) ||
+        createLiquidLens(bar, document.getElementById("navLiquidLens"), ".nav-item", onSelect);
     }
     function examLensController() {
-      return createLiquidLens(
-        document.getElementById("examPaneSlider"),
-        document.getElementById("examPaneLens"),
-        ".exam-pane-item",
-        item => { if (item.dataset.examPane) switchExamPane(item.dataset.examPane, item); });
+      const bar = document.getElementById("examPaneSlider");
+      const onSelect = item => { if (item.dataset.examPane) switchExamPane(item.dataset.examPane, item); };
+      return glassTabAdapter(bar, ".exam-pane-item", onSelect) ||
+        createLiquidLens(bar, document.getElementById("examPaneLens"), ".exam-pane-item", onSelect);
     }
 
     function updateNavLens(targetEl, animate = true) {
@@ -9102,6 +9278,8 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
     document.addEventListener("DOMContentLoaded", () => {
       initButtonGuards();
       initGlassChoosers();
+      initGlassCards();
+      initGlassSwitches();
       initLiquidDockSwipe();
       initApp();
     });

@@ -1,0 +1,45 @@
+MIT License
+
+Copyright (c) 2026 millkivey
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Liquid Glass for websites
+Copyright (c) 2026 millkivey
+MIT License, see LICENSE
+
+One part of it is made after the work of somebody else and stays under his licence: the loupe, the second kind of
+drop for tab bars (`--glass-drop-kind: loupe`), together with the clear bar it lies on.
+
+  AndroidLiquidGlass (Backdrop)
+  https://github.com/Kyant0/AndroidLiquidGlass
+  Copyright 2025 Kyant
+  Apache License 2.0, see licenses/Apache-2.0.txt
+
+Taken from there: that the loupe is one lens over the page, the bar and the labels, how large it gets, and how the
+colours part in seven readings, as they are in its example of bottom tabs. And the profile `dome`, which bends along a
+quarter of a circle.
+
+Changed: the original is written in Kotlin and AGSL for Jetpack Compose. Here it is written anew in JavaScript, as an
+SVG filter for Chromium and as a WebGL shader for Safari, Firefox and Android telephones. The bar is clear over a
+picture. The loupe looks outwards in a ring along its rim, and the labels lie still in the middle of it.
+
+The files this is about: src/loupe.js, src/eyepiece.js, boxLoupe in src/paint.js, the profile `dome` in src/optics.js,
+and the files in dist/ that are built from them.

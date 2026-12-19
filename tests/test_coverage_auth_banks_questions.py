@@ -1923,6 +1923,7 @@ class RequestModelValidationTests(Base):
 # method must update this table deliberately.
 EXPECTED_ROUTES = {
     '/': ['GET'],
+    '/liquid-glass-1.4.1.min.js': ['GET'],
     '/admins': ['GET', 'POST'],
     '/admins/{admin_id}': ['DELETE'],
     '/api/admins': ['GET', 'POST'],
