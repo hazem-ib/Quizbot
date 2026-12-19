@@ -2580,7 +2580,9 @@ class GzipEtagTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.entry = index._load_home_page()
-        cls.html = pathlib.Path("public/index.html").read_bytes()
+        cls.html = pathlib.Path("public/index.html").read_bytes().replace(
+            b"/*__QUIZBOT_LOCALES__*/null",
+            json.dumps(index._LOCALES, ensure_ascii=False).encode("utf-8"), 1)
 
     def _serve(self, headers):
         return index.serve_home(SimpleNamespace(headers=headers))

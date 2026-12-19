@@ -17,12 +17,28 @@ class I18nTests(unittest.TestCase):
         cls.html = read("public", "index.html")
         cls.api = read("api", "index.py")
         cls.pdf = read("api", "pdf_bank_exporter.py")
-        cls.dict = json.loads(read("api", "i18n_en.json"))
+        cls.en = json.loads(read("api", "locales", "en.json"))
+        cls.ar = json.loads(read("api", "locales", "ar.json"))
+        cls.dict = {cls.ar["strings"][k]: v for k, v in cls.en["strings"].items()}
 
     def test_dictionary_is_substantial_and_english(self):
         self.assertGreater(len(self.dict), 1000)
         self.assertEqual(self.dict["الأسئلة المحفوظة"], "Saved Questions")
         self.assertEqual(self.dict["الاختبارات"], "Exams")
+
+    def test_language_files_only_en_and_ar_same_keys(self):
+        folder = os.path.join(ROOT, "api", "locales")
+        files = sorted(f for f in os.listdir(folder) if f.endswith(".json"))
+        self.assertEqual(files, ["ar.json", "en.json"])
+        self.assertEqual(set(self.en["strings"]), set(self.ar["strings"]))
+        self.assertEqual(self.en["_meta"], {"code": "en", "name": "English", "dir": "ltr"})
+        self.assertEqual(self.ar["_meta"]["dir"], "rtl")
+        # Server discovers locale files and injects them into the page;
+        # the HTML carries no embedded dictionary copy.
+        self.assertIn('def _load_locales():', self.api)
+        self.assertIn('/*__QUIZBOT_LOCALES__*/null', self.api)
+        self.assertIn('var LOCALES = /*__QUIZBOT_LOCALES__*/null;', self.html)
+        self.assertNotIn('var DICT = {"', self.html)
 
     def test_english_default_no_language_button(self):
         self.assertIn("Bilingual UI: English by default", self.html)
