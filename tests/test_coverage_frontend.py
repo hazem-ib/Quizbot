@@ -2488,7 +2488,10 @@ class AnimationRegressionTests(unittest.TestCase):
         # Removing PR #11 must not strip the dock lens / chooser / switch
         # transitions that predate it.
         lens = "\n".join(css_rule_bodies(".nav-liquid-lens"))
-        self.assertIn("transition: transform 380ms cubic-bezier(.22, 1.3, .36, 1)", lens)
+        # Lens motion is JS-integrated spring physics now, not a CSS
+        # transition; the glass paint stays in CSS.
+        self.assertIn("will-change: transform", lens)
+        self.assertIn("createLiquidLens", JS)
         chooser = "\n".join(css_rule_bodies(".glass-chooser"))
         self.assertIn("cubic-bezier(.22, 1.36, .36, 1)", chooser)
         self.assertIn("animation: sheetUp .28s", CSS)
