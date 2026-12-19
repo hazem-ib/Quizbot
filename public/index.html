@@ -223,7 +223,7 @@ input[type="checkbox"]:checked::before {
   width: 100%; max-width: 430px;
   background: linear-gradient(160deg, rgba(38, 40, 46, .9), rgba(30, 31, 36, .94));
   border: .5px solid rgba(255, 255, 255, .12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 12px 34px rgba(0, 0, 0, .5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px rgba(0, 0, 0, .3);
   border-radius: 32px;
   padding: 18px 16px 16px;
   text-align: right;
@@ -234,7 +234,7 @@ input[type="checkbox"]:checked::before {
   width: 52px; height: 52px; border-radius: 16px; flex-shrink: 0;
   background: linear-gradient(150deg, #2f9bff, #0a64d8); color: #fff;
   border: .5px solid rgba(255, 255, 255, .18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 20px rgba(10, 132, 255, .35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 4px 12px rgba(0, 0, 0, .3);
   display: grid; place-items: center;
 }
 #authScreen.auth-failed .auth-logo { background: rgba(255,69,58,.13); color: var(--danger); border-color: rgba(255,69,58,.25); }
@@ -373,7 +373,7 @@ input[type="checkbox"]:checked::before {
 }
 .btn:active:not(:disabled) { opacity: .65; transform: scale(.98); }
 .btn:disabled { opacity: .35; cursor: not-allowed; }
-.btn-primary-glass { background: linear-gradient(180deg, #2f9bff, #0a84ff); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 10px 26px rgba(10, 132, 255, .35); }
+.btn-primary-glass { background: linear-gradient(180deg, #2f9bff, #0a84ff); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px rgba(0, 0, 0, .3); }
 .btn-success { background: rgba(10, 132, 255, .16); color: #64b5ff; }
 .btn-outline { background: rgba(120, 130, 150, .22); color: #fff; border: .5px solid rgba(255, 255, 255, .16); }
 .btn-danger { background: rgba(255, 69, 58, .15); color: var(--danger); }
@@ -624,10 +624,10 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 .pdf-progress-track span {
   display: block; width: 0%; height: 100%; border-radius: inherit;
   background: linear-gradient(90deg, #0a64d8, #0a84ff, #64b5ff);
-  box-shadow: 0 0 15px rgba(10,132,255,.4); transition: width .45s cubic-bezier(.2,.8,.2,1);
+  transition: width .45s cubic-bezier(.2,.8,.2,1);
 }
 .pdf-progress-foot { display: flex; align-items: center; gap: 8px; color: #a7a7b0; font-size: .76rem; }
-.pdf-progress-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 11px rgba(10,132,255,.75); animation: progressPulse 1s ease-in-out infinite; }
+.pdf-progress-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: progressPulse 1s ease-in-out infinite; }
 @keyframes progressPulse { 50% { opacity: .35; transform: scale(.75); } }
 
 /* Skeleton loading cards: darker card-shaped placeholders with a shiny
@@ -741,7 +741,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 
 body {
   background:
-    radial-gradient(130% 60% at 85% -10%, rgba(10, 132, 255, .2), transparent 55%),
+    radial-gradient(130% 60% at 85% -10%, rgba(10, 132, 255, .1), transparent 55%),
     var(--bg);
   background-attachment: fixed;
 }
@@ -753,19 +753,7 @@ body {
   overflow: hidden;
   background: linear-gradient(160deg, rgba(38, 40, 46, .9), rgba(30, 31, 36, .94));
   border: .5px solid rgba(255, 255, 255, .12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 12px 34px rgba(0, 0, 0, .45);
-}
-.profile-header::after {
-  content: "";
-  position: absolute;
-  width: 150px;
-  height: 150px;
-  inset-inline-start: -64px;
-  top: -96px;
-  border-radius: 50%;
-  background: rgba(10, 132, 255, .16);
-  filter: blur(26px);
-  pointer-events: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px rgba(0, 0, 0, .3);
 }
 .avatar-box {
   background: linear-gradient(150deg, #3a3a44, #202126);
@@ -781,7 +769,7 @@ body {
      on iPhone/iPad and fake glass on Android. */
   background: linear-gradient(160deg, rgba(38, 40, 46, .88), rgba(30, 31, 36, .92));
   border: .5px solid rgba(255, 255, 255, .12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 12px 34px rgba(0, 0, 0, .45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px rgba(0, 0, 0, .3);
 }
 .card h3 { letter-spacing: -.015em; }
 .title-divider-card {
@@ -799,7 +787,7 @@ body {
   background: linear-gradient(180deg, #2f9bff, #0a84ff);
   color: #fff;
   border-color: rgba(255, 255, 255, .18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 10px 26px rgba(10, 132, 255, .35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px rgba(0, 0, 0, .3);
 }
 .btn-success { border-color: rgba(10, 132, 255, .22); }
 .btn-danger { border-color: rgba(255, 69, 58, .12); }
@@ -815,7 +803,7 @@ body {
   }
   .btn-primary-glass:not(:disabled):hover {
     background: linear-gradient(180deg, #4da9ff, #0a84ff);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 12px 30px rgba(10, 132, 255, .42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 5px 16px rgba(0, 0, 0, .32);
   }
 }
 
@@ -826,7 +814,6 @@ input, select, textarea,
 }
 input:focus, select:focus, textarea:focus {
   border-color: rgba(10, 132, 255, .68);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, .12);
 }
 
 .nav-bar {
@@ -852,7 +839,7 @@ input:focus, select:focus, textarea:focus {
 }
 .bank-order-floating {
   border: .5px solid rgba(255, 255, 255, .2);
-  box-shadow: 0 22px 50px rgba(0, 0, 0, .55), 0 0 24px rgba(10, 132, 255, .12);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .5);
 }
 
 .modal-content {
@@ -994,7 +981,7 @@ select.glass-select-native { display: none !important; }
 .glass-select-trigger:active { transform: scale(.99); }
 .glass-select-trigger:focus-visible {
   border-color: rgba(10, 132, 255, .68);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, .12), inset 0 1px 0 rgba(255, 255, 255, .09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09);
 }
 .glass-select-trigger:disabled { opacity: .45; cursor: default; }
 .glass-select-trigger .glass-select-label {
@@ -2797,83 +2784,6 @@ html.android body { background-attachment: scroll; }
       }
     }
 
-    // ================= المؤثرات الصوتية (WebAudio، بدون ملفات خارجية) =================
-    // نغمات قصيرة هادئة مولّدة برمجياً. السياق يُنشأ كسولاً عند أول تفاعل
-    // من المستخدم (سياسة autoplay)، وكل شيء ملفوف بـ try/catch حتى لا
-    // يعطّل الصوت أي تدفق في التطبيق أبداً.
-    // Sounds are always on (no toggle); clear any previously stored
-    // muted preference so earlier users hear them again.
-    try { localStorage.removeItem("quizbot_sound_enabled"); } catch (_) {}
-    let audioCtx = null;
-
-    function ensureAudioContext() {
-      try {
-        if (!audioCtx) {
-          const Ctor = window.AudioContext || window.webkitAudioContext;
-          if (!Ctor) return null;
-          audioCtx = new Ctor();
-        }
-        if (audioCtx.state === "suspended") {
-          const resumed = audioCtx.resume();
-          if (resumed && resumed.catch) resumed.catch(() => {});
-        }
-        return audioCtx;
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // نغمة واحدة: مذبذب + مغلف كسب باضمحلال أسي.
-    function playTone(ctx, { freq, endFreq, type = "sine", startAt = 0, duration = 0.15, gain = 0.06 }) {
-      const t0 = ctx.currentTime + startAt;
-      const osc = ctx.createOscillator();
-      const amp = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, t0);
-      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + duration);
-      amp.gain.setValueAtTime(0.0001, t0);
-      amp.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
-      amp.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      osc.connect(amp).connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + duration + 0.02);
-    }
-
-    function playSound(kind) {
-      try {
-        const ctx = ensureAudioContext();
-        if (!ctx) return;
-        if (kind === "tap") {
-          playTone(ctx, { freq: 740, endFreq: 620, type: "triangle", duration: 0.05, gain: 0.035 });
-        } else if (kind === "success") {
-          playTone(ctx, { freq: 659.25, duration: 0.16, gain: 0.065 });
-          playTone(ctx, { freq: 880, startAt: 0.09, duration: 0.22, gain: 0.055 });
-        } else if (kind === "complete") {
-          [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-            playTone(ctx, { freq, startAt: i * 0.07, duration: 0.18, gain: 0.05 });
-          });
-        } else if (kind === "error") {
-          playTone(ctx, { freq: 220, type: "triangle", duration: 0.16, gain: 0.055 });
-          playTone(ctx, { freq: 174.61, startAt: 0.11, type: "triangle", duration: 0.2, gain: 0.05 });
-        } else if (kind === "warning") {
-          playTone(ctx, { freq: 293.66, type: "triangle", duration: 0.14, gain: 0.05 });
-          playTone(ctx, { freq: 220, startAt: 0.1, type: "triangle", duration: 0.18, gain: 0.045 });
-        }
-      } catch (_) { /* الصوت اختياري دائماً */ }
-    }
-
-    // تهيئة الصوت عند أول إيماءة + صوت نقرة خفيف للأزرار الرئيسية فقط.
-    document.addEventListener("pointerdown", () => { ensureAudioContext(); }, { passive: true });
-    document.addEventListener("click", event => {
-      try {
-        const btn = event.target && event.target.closest
-          ? event.target.closest(".btn-primary-glass, .btn-success")
-          : null;
-        if (!btn || btn.disabled) return;
-        playSound("tap");
-      } catch (_) {}
-    });
-
     function sanitizeTelegramHtml(markup) {
       const allowedTags = new Set([
         "A", "B", "BLOCKQUOTE", "BR", "CODE", "DEL", "EM", "I", "INS",
@@ -2919,7 +2829,7 @@ html.android body { background-attachment: scroll; }
     }
 
     // kind: "success" | "complete" | "error" | "warning" | undefined (محايد)
-    // الصوت والاهتزاز يتبعان النوع؛ المحايد بلا صوت حتى لا نزعج المستخدم.
+    // الاهتزاز فقط يتبع النوع؛ لا أصوات في التطبيق.
     function showToast(msg, ms = 3200, kind) {
       let stack = document.getElementById("toastStack");
       if (!stack) {
@@ -2932,7 +2842,6 @@ html.android body { background-attachment: scroll; }
       el.className = "toast";
       el.textContent = msg;
       stack.appendChild(el);
-      if (kind) playSound(kind);
       if (tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred) {
         const haptic = kind === "error" ? "error"
           : kind === "warning" ? "warning"
@@ -3206,7 +3115,6 @@ html.android body { background-attachment: scroll; }
           select.value = opt.value;
           syncGlassSelect(select);
           closeGlassChooser();
-          try { playSound("tap"); } catch (_) {}
           try {
             if (tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged) {
               tg.HapticFeedback.selectionChanged();
@@ -3250,7 +3158,6 @@ html.android body { background-attachment: scroll; }
         const selected = list.querySelector(".glass-chooser-option.is-selected");
         if (selected) selected.scrollIntoView({ block: "center" });
       });
-      try { playSound("tap"); } catch (_) {}
     }
 
     function closeGlassChooser(instant) {
@@ -3792,7 +3699,6 @@ html.android body { background-attachment: scroll; }
       document.getElementById("swipeConfirmLabel").textContent = "اسحب للنهاية للتأكيد";
       handle.setAttribute("aria-label", `اسحب لتأكيد: ${actionLabel}`);
       content.toggleAttribute("data-danger", danger);
-      if (danger) playSound("warning");
       track.removeAttribute("data-dragging");
       track.removeAttribute("data-complete");
       setSwipeConfirmOffset(0);
@@ -5399,7 +5305,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function deleteCommunity(id) {
-      playSound("warning");
       if (!confirm("حذف هذه الوجهة؟")) return;
       const release = beginSubmit(`deleteCommunity:${id}`, null);
       if (!release) return;
@@ -5619,7 +5524,6 @@ html.android body { background-attachment: scroll; }
     async function deleteSelectedTemplate() {
       const id = parseInt(document.getElementById("tplSelect").value, 10);
       if (!id) return;
-      playSound("warning");
       if (!confirm("هل تريد حذف هذا القالب؟")) return;
       const release = beginSubmit("deleteSelectedTemplate", "btnDeleteTemplate");
       if (!release) return;
@@ -6741,7 +6645,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function deleteCollectiveQuiz(quizId) {
-      playSound("warning");
       if (!confirm("هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟")) return;
       const release = beginSubmit(`deleteCollectiveQuiz:${quizId}`, null);
       if (!release) return;
@@ -6876,7 +6779,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function removeAdmin(id) {
-      playSound("warning");
       if (!confirm("إزالة هذا المشرف؟")) return;
       const release = beginSubmit(`removeAdmin:${id}`, null);
       if (!release) return;
@@ -7023,7 +6925,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function clearAllLogs() {
-      playSound("warning");
       if (!confirm("مسح سجل النشاط بالكامل؟")) return;
       const release = beginSubmit("clearAllLogs", "btnClearLogs");
       if (!release) return;

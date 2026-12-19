@@ -7,6 +7,7 @@ the fix pass.
 """
 
 import math
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -205,13 +206,14 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn("glass-chooser-search", self.html)
         self.assertIn('node.tagName === "SELECT"', self.html)
 
-    def test_sound_effects_always_on_without_toggle(self):
-        # Owner request: no toggle button, sounds always on, and any
-        # previously stored muted preference is cleared.
-        self.assertNotIn("soundToggleBtn", self.html)
-        self.assertNotIn("toggleSoundEffects", self.html)
-        self.assertIn("AudioContext", self.html)
-        self.assertIn('localStorage.removeItem("quizbot_sound_enabled")', self.html)
+    def test_no_sound_effects_at_all(self):
+        # Owner request (explicit reversal of the old always-on rule):
+        # all WebAudio sounds removed, and no on/off toggle either.
+        for needle in ("AudioContext", "createOscillator", "playSound",
+                       "ensureAudioContext", "quizbot_sound_enabled",
+                       "soundToggleBtn", "toggleSoundEffects"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, self.html)
 
     def test_question_list_appends_without_spacer_void(self):
         # Regression: the old sliding window used a huge bottom spacer,
@@ -346,6 +348,14 @@ class ChooserMatchesDockGlassTests(unittest.TestCase):
         self.assertIn("rgba(48, 209, 88, .16)", css)  # correct = iOS green
         self.assertIn(".ico { width: 19px; height: 19px; fill: currentColor;", css)
         self.assertNotIn("stroke-width: 1.9", css)
+        # No coloured glow halos around buttons/cards/icons (owner feedback
+        # on device): every box-shadow is neutral black/white or the shared
+        # glass material; selection shows via thin blue border + soft fill.
+        for shadow in re.findall(r"box-shadow:\s*([^;]+);", css):
+            self.assertNotIn("132, 255", shadow)
+            self.assertNotIn("132,255", shadow)
+        self.assertIn(".cat-chip.selected", css)
+        self.assertIn("border-color: var(--accent)", css)
 
 
 if __name__ == "__main__":

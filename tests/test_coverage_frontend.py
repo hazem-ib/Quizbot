@@ -6,14 +6,14 @@ Two layers, both fast and deterministic (no network, no browser):
    inline CSS/JS is checked for the exact values and wiring the Mini App
    depends on (tabs/nav, the 24 glass-chooser selects, shared Liquid
    Glass variables, zoom left unlocked, Android fake-glass vs exact
-   iPhone glass, no PR #11 animations, always-on sounds, ...).
+   iPhone glass, no PR #11 animations, no sounds at all, ...).
 
 2. Behavioural tests: pure / near-pure functions are extracted verbatim
    from the inline script and executed in Node's ``vm`` against a small
    fake DOM (no jsdom in this repo). This exercises escHtml, the glass
    chooser (open/search/Escape/backdrop/disabled-sync/dynamic selects),
    the incremental list renderer, the API cache/dedupe, double-submit
-   guards, auth retry/denied states, sounds, the visualViewport dock
+   guards, auth retry/denied states, the visualViewport dock
    lift, the perf-mode classifier and the runtime error banner.
 
 If Node is unavailable the behavioural layer is skipped; the static
@@ -514,14 +514,13 @@ process.stdin.on("data", c => input += c).on("end", async () => {
   // ---- glass chooser -----------------------------------------------------
   await scenario("chooser", () => {
     const doc = makeDocument();
-    const observers = []; const timers = []; const sounds = [];
+    const observers = []; const timers = []; const sounds = []; // haptics log
     const vvListeners = {};
     const ctx = baseSandbox({ document: doc,
       MutationObserver: class { constructor(cb) { this.cb = cb; observers.push(this); }
         observe(t, o) { this.target = t; this.opts = o; } disconnect() {} },
       setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
       clearTimeout: () => {},
-      playSound: k => sounds.push(k),
       tg: { HapticFeedback: { selectionChanged() { sounds.push("haptic"); } } },
       visualViewport: { offsetTop: 0, offsetLeft: 0, width: 390, height: 800,
         addEventListener(t, fn) { (vvListeners[t] = vvListeners[t] || []).push(fn); } },
@@ -587,7 +586,7 @@ process.stdin.on("data", c => input += c).on("end", async () => {
     trigger.click(); backdrop.click();
     out.afterBackdrop = { stateSelect: x.glassChooserState.select };
     timers.splice(0).forEach(t => t.fn());
-    // choose a different option: value + input/change events + close + sound
+    // choose a different option: value + input/change events + close + haptic
     sel._dispatched = []; sounds.length = 0;
     trigger.click();
     optionBtns()[3].click();
@@ -786,35 +785,6 @@ process.stdin.on("data", c => input += c).on("end", async () => {
       freshDiffers: fresh !== a1, callsDuringDedupe, cacheSizeAfterMutation,
       refetchedAfterMutation, sizeBeforeFailed, sizeAfterFailed, meCalls,
       sizeAfterExplicitInvalidate: x._apiCache.size };
-  });
-
-  // ---- sounds -------------------------------------------------------------
-  await scenario("sounds", () => {
-    const tones = [];
-    class FakeAudioContext {
-      constructor() { this.currentTime = 10; this.state = "suspended"; this.destination = {}; }
-      resume() { this.state = "running"; return Promise.resolve(); }
-      createOscillator() { const o = { type: "", frequency: {
-          setValueAtTime(f, t) { o._f = f; o._t = t; },
-          exponentialRampToValueAtTime(f, t) { o._endF = f; } },
-        connect(n) { return n; }, start(t) { o._start = t; }, stop(t) { o._stop = t; } };
-        tones.push(o); return o; }
-      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
-        connect(n) { return n; } }; }
-    }
-    const ctx = baseSandbox({ AudioContext: FakeAudioContext });
-    run(ctx, SNIP.sounds + ";globalThis.__x={playSound,ensureAudioContext}");
-    const x = ctx.__x;
-    const kinds = {};
-    ["tap", "success", "complete", "error", "warning", "bogus", undefined].forEach(k => {
-      tones.length = 0; x.playSound(k);
-      kinds[String(k)] = tones.map(o => [o._f, o._endF || null, o.type]);
-    });
-    const ctx2 = baseSandbox({}); // no AudioContext at all
-    run(ctx2, SNIP.sounds + ";globalThis.__x={playSound,ensureAudioContext}");
-    let noCtxThrew = false;
-    try { ctx2.__x.playSound("success"); } catch (_) { noCtxThrew = true; }
-    return { kinds, noCtxThrew, noCtxReturns: ctx2.__x.ensureAudioContext() };
   });
 
   // ---- perf-mode classifier (head script) ---------------------------------
@@ -1059,7 +1029,6 @@ def node_results():
         "chooser": segment("const glassChooserState", "// GET cache"),
         "sw": segment("const SW_CHUNK_ITEMS", "let mainQuestionsSW"),
         "api": segment("const _apiCache", "async function _apiFetch"),
-        "sounds": segment("let audioCtx", 'document.addEventListener("pointerdown"'),
         "perfHead": SCRIPTS[0],
         "viewport": segment("let viewportSyncQueued",
                             "if (window.visualViewport) {"),
@@ -1759,7 +1728,7 @@ class ChooserBehaviourTests(NodeBehaviourCase):
         self.assertEqual(c["value"], "v2")
         self.assertEqual(c["dispatched"], ["input", "change"])
         self.assertTrue(c["closed"])
-        self.assertIn("tap", c["sounds"])
+        self.assertEqual(c["sounds"], ["haptic"])  # haptic only, no sound
         self.assertEqual(c["label"], "خيار 2")
 
     def test_choosing_same_option_fires_no_events(self):
@@ -2180,67 +2149,29 @@ class AuthBehaviourTests(NodeBehaviourCase):
 
 
 # --------------------------------------------------------------------------
-# Sounds: always on, no toggle
+# Sounds: removed entirely (owner request, explicit reversal of the old
+# always-on rule). No toggle either; haptics remain.
 # --------------------------------------------------------------------------
 
-class SoundStaticTests(unittest.TestCase):
-    def test_no_sound_toggle_anywhere(self):
-        # Standing rule: sounds always on; the stored preference is cleared.
-        self.assertIn('localStorage.removeItem("quizbot_sound_enabled")', JS)
-        self.assertNotIn('localStorage.getItem("quizbot_sound_enabled")', JS)
-        self.assertNotIn('localStorage.setItem("quizbot_sound_enabled"', JS)
+class NoSoundStaticTests(unittest.TestCase):
+    def test_no_sound_code_anywhere(self):
+        for needle in ("AudioContext", "webkitAudioContext", "createOscillator",
+                       "createGain", "playSound", "playTone", "ensureAudioContext",
+                       "audioCtx", "quizbot_sound_enabled", "soundToggleBtn",
+                       "toggleSoundEffects"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, HTML)
         for node in ALL_NODES:
             self.assertNotIn("sound", node.id.lower())
         self.assertNotIn("كتم الصوت", HTML)
         self.assertNotIn("تشغيل الصوت", HTML)
 
-    def test_webaudio_lazy_and_guarded(self):
-        body = segment("function ensureAudioContext", "function sanitizeTelegramHtml")
-        for needle in ("window.AudioContext || window.webkitAudioContext",
-                       'audioCtx.state === "suspended"', "audioCtx.resume()",
-                       "createOscillator", "createGain",
-                       "exponentialRampToValueAtTime"):
-            with self.subTest(needle=needle):
-                self.assertIn(needle, body)
-        self.assertIn('document.addEventListener("pointerdown"', JS)
-        self.assertIn("ensureAudioContext();", JS)
-
-    def test_tap_sound_only_on_primary_buttons(self):
-        self.assertIn('event.target.closest(".btn-primary-glass, .btn-success")', JS)
-        self.assertIn("if (!btn || btn.disabled) return;", JS)
-        self.assertIn('playSound("tap")', JS)
-
-    def test_toast_kinds_drive_sound_and_haptics(self):
+    def test_toast_kinds_drive_haptics_only(self):
         body = segment("function showToast", "function formatApiDetail")
-        self.assertIn("if (kind) playSound(kind);", body)
         self.assertIn("HapticFeedback.notificationOccurred", body)
         for kind in ("success", "complete", "error", "warning"):
             with self.subTest(kind=kind):
                 self.assertGreaterEqual(JS.count(f'"{kind}"'), 3)
-
-    def test_chooser_and_warning_hooks(self):
-        chooser = segment("function openGlassChooser", "function closeGlassChooser")
-        self.assertGreaterEqual(chooser.count('playSound("tap")'), 2)
-        self.assertGreaterEqual(JS.count('playSound("warning")'), 4)
-
-
-class SoundBehaviourTests(NodeBehaviourCase):
-    def test_each_kind_plays_expected_tones(self):
-        kinds = self.R["sounds"]["kinds"]
-        self.assertEqual(kinds["tap"], [[740, 620, "triangle"]])
-        self.assertEqual([t[0] for t in kinds["success"]], [659.25, 880])
-        self.assertEqual([t[0] for t in kinds["complete"]],
-                         [523.25, 659.25, 783.99, 1046.5])
-        self.assertEqual([t[0] for t in kinds["error"]], [220, 174.61])
-        self.assertEqual([t[0] for t in kinds["warning"]], [293.66, 220])
-
-    def test_unknown_kind_is_silent(self):
-        self.assertEqual(self.R["sounds"]["kinds"]["bogus"], [])
-        self.assertEqual(self.R["sounds"]["kinds"]["undefined"], [])
-
-    def test_missing_webaudio_never_throws(self):
-        self.assertFalse(self.R["sounds"]["noCtxThrew"])
-        self.assertIsNone(self.R["sounds"]["noCtxReturns"])
 
 
 # --------------------------------------------------------------------------
