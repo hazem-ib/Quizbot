@@ -1437,8 +1437,11 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
           <div class="user-sub-handle" id="userSubHandle">...</div>
         </div>
       </div>
-      <div class="header-meta">
+      <div class="header-meta" style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
         <span id="tagBadge" class="badge-tag">...</span>
+        <button type="button" class="btn btn-sm btn-outline" id="visitorModeBtn" style="display:none; white-space:nowrap;" onclick="toggleVisitorMode()">
+          <svg class="ico ico-sm"><use href="#i-eye"/></svg> الدخول كزائر
+        </button>
       </div>
     </div>
     <div id="startupLoadError" class="card startup-load-error" hidden role="alert">
@@ -2667,6 +2670,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
 
     let currentActor = null;
+    let visitorMode = false;
     let swipeConfirmResolver = null;
     let swipeConfirmReturnFocus = null;
     let swipeConfirmPointerId = null;
@@ -3690,12 +3694,19 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       }
 
       const tagBadge = document.getElementById("tagBadge");
-      const student = actor.role === "student";
-      tagBadge.textContent = student ? (actor.role_label || "زائر") : (actor.tag || "");
+      const student = actor.role === "student" || visitorMode;
+      tagBadge.textContent = student ? "زائر" : (actor.tag || "");
       tagBadge.hidden = !tagBadge.textContent;
       const eyebrow = document.getElementById("profileEyebrow");
       if (eyebrow) eyebrow.textContent = student ? "الاختبارات الإلكترونية" : "لوحة إدارة الاختبارات";
       document.title = student ? "الاختبارات الإلكترونية" : "منظومة إدارة الاختبارات والنشر";
+      const visitorBtn = document.getElementById("visitorModeBtn");
+      if (visitorBtn) {
+        visitorBtn.style.display = actor.role === "student" ? "none" : "";
+        visitorBtn.innerHTML = visitorMode
+          ? `<svg class="ico ico-sm"><use href="#i-shield"/></svg> العودة إلى صفحة الإدارة`
+          : `<svg class="ico ico-sm"><use href="#i-eye"/></svg> الدخول كزائر`;
+      }
     }
 
     function applyPermissionsToUI(actor) {
@@ -4014,14 +4025,29 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     let examsLoadedAt = 0;
     let examWrittenSaveTimer = null;
 
+    let tabBeforeVisitorMode = "banks";
     function isStudentActor(actor = currentActor) {
-      return Boolean(actor && actor.role === "student");
+      return Boolean(actor && ((typeof visitorMode !== "undefined" && visitorMode) || actor.role === "student"));
+    }
+    function toggleVisitorMode() {
+      if (!currentActor || currentActor.role === "student") return;
+      if (!visitorMode) {
+        const active = document.querySelector(".tab.active");
+        tabBeforeVisitorMode = active ? active.id.replace("tab-", "") : "banks";
+      }
+      visitorMode = !visitorMode;
+      document.getElementById("navDockWrap").style.display = visitorMode ? "none" : "block";
+      document.body.style.paddingBottom = visitorMode ? "24px" : "";
+      renderUserHeader(currentActor);
+      renderExams();
+      switchTab(visitorMode ? "exams" : (tabBeforeVisitorMode || "banks"));
+      if (visitorMode) switchExamPane("exams");
     }
     function isOwnerActor(actor = currentActor) {
       return Boolean(actor && actor.role === "owner");
     }
     function canManageExams(actor = currentActor) {
-      return Boolean(actor && (actor.role === "owner" || actor.can_manage_online_exams));
+      return Boolean(!(typeof visitorMode !== "undefined" && visitorMode) && actor && (actor.role === "owner" || actor.can_manage_online_exams));
     }
     // خريطة صلاحيات التبويبات. exams متاح للجميع (مستخدم وأدمن)؛
     // banks/questions/upload لأي أدمن؛ والباقي حسب صلاحيته.
@@ -4228,8 +4254,10 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
         if (limitedAdmin) ensurePermBlurOverlay(adminSection);
       }
       const heading = document.getElementById("examStudentHeading");
-      if (heading && manage) {
-        heading.innerHTML = `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`;
+      if (heading) {
+        heading.innerHTML = manage
+          ? `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`
+          : `<svg class="ico"><use href="#i-exam"/></svg> اختر الاختبار الذي تريد التدرب عليه`;
       }
       if (manage) renderExamBankChoices();
 

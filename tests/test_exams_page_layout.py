@@ -70,3 +70,12 @@ class SavedQuizTests(unittest.TestCase):
         self.assertIn("startSavedQuestionsQuiz", HTML)
         self.assertIn('"/api/saved-questions/attempt"', api)
         self.assertIn("savedQuizQuestionSeconds", HTML)
+
+
+class VisitorModeTests(unittest.TestCase):
+    def test_admin_visitor_toggle_defaults_to_admin(self):
+        self.assertIn('id="visitorModeBtn"', HTML)
+        self.assertIn("الدخول كزائر", HTML)
+        self.assertIn("العودة إلى صفحة الإدارة", HTML)
+        self.assertIn("let visitorMode = false;", HTML)
+        self.assertIn("function toggleVisitorMode()", HTML)
