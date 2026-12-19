@@ -432,7 +432,7 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
   will-change: transform;
 }
 .nav-bar {
-  position: relative; display: flex; align-items: center; padding: 5px;
+  position: relative; display: flex; align-items: stretch; padding: 5px;
   overflow-x: auto; scrollbar-width: none;
   border-radius: 999px;
   background: var(--glass-bg);
@@ -453,14 +453,14 @@ label { display: block; font-size: .8rem; color: var(--hint); margin-bottom: 6px
 }
 .nav-liquid-lens.is-dragging { transition: none; background: rgba(140, 150, 170, 0.42); }
 .nav-item {
-  position: relative; z-index: 2; flex: 1 0 68px; min-width: 0;
+  position: relative; z-index: 2; flex: 1 0 auto; min-width: 64px; max-width: 86px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  color: #aeaeb2; font-size: .63rem; font-weight: 600; cursor: pointer;
-  padding: 6px 3px; border-radius: 999px; user-select: none;
+  color: #aeaeb2; font-size: clamp(.58rem, 2.6vw, .66rem); font-weight: 600; cursor: pointer;
+  padding: 6px 8px; border-radius: 999px; user-select: none;
   transition: color .18s;
 }
 .nav-item .ico { width: 24px; height: 24px; }
-.nav-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.15; }
+.nav-item span { max-width: 100%; overflow: visible; white-space: normal; overflow-wrap: break-word; text-align: center; line-height: 1.15; }
 .nav-item.active { color: var(--accent); font-weight: 800; }
 
 .diagnostic-check {
@@ -1343,10 +1343,10 @@ body.exam-pane-bottom #examListView {
    to the active pane so opening never flashes the wrong tab. */
 #examPaneLens { opacity: 0; }
 #examPaneLens.is-positioned { opacity: 1; }
-.exam-pane-item { position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:.78rem; font-weight:600; cursor:pointer; padding:8px 4px; border-radius:999px; user-select:none; transition:color .18s; }
+.exam-pane-item { position:relative; z-index:2; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#aeaeb2; font-size:clamp(.68rem,3.4vw,.78rem); font-weight:600; cursor:pointer; padding:8px 6px; border-radius:999px; user-select:none; transition:color .18s; }
 .exam-pane-item.active { color:#0a84ff; font-weight:800; }
 .exam-pane-item .ico { width:21px; height:21px; }
-.exam-pane-item span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.15; }
+.exam-pane-item span { max-width:100%; overflow:visible; white-space:normal; overflow-wrap:break-word; text-align:center; line-height:1.15; }
 .exam-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .exam-card-head h3 { flex:1; min-width:0; margin:0; line-height:1.45; }
 .exam-refresh-btn { flex:0 0 auto; align-self:center; white-space:nowrap; }
@@ -1995,29 +1995,11 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleCollectiveQuestions(false)">إلغاء التحديد</button>
           </div>
         </div>
-        <div id="cqQuestionBreakdown" class="hint-box" style="margin:6px 0 10px;">
-          اختر بنك الأسئلة لعرض عدد الأسئلة حسب المحاضرة والوسم.
-        </div>
         <div id="cqQuestionWindowBadge" class="window-status-pill" style="display:none;"></div>
         <div id="cqQuestionsList" class="select-list question-picker">
           <div id="cqQuestionsTopSpacer" class="sw-spacer"></div>
           <div id="cqQuestionsBody"></div>
           <div id="cqQuestionsBottomSpacer" class="sw-spacer"></div>
-        </div>
-        <div class="hint-box">
-          السؤال المقالي يظهر كسؤال Quiz عادي؛ الاختياران «Yes, I solved it» و«No, I did not». الإجابة المرجعية مخفية في وصف الاستطلاع.
-        </div>
-        <div class="question-order-panel">
-          <div class="question-order-heading">
-            <strong>ترتيب أسئلة الاختبار</strong>
-            <small id="cqOrderCount" style="color:var(--hint);">0 سؤال</small>
-          </div>
-          <small class="question-order-note">اسحب مقبض السؤال لتغيير مكانه. هذا هو ترتيب الإرسال، إلا إذا فعّلت خلط الأسئلة لكل مشارك.</small>
-          <div id="cqQuestionOrderList" class="question-order-list"></div>
-        </div>
-        <div class="hint-box">
-          في الأسئلة المقالية، يقيّم المشارك إجابته بنفسه. عند تفعيل المؤقت، يُسجَّل السؤال الذي لم تتم الإجابة عنه كتخطٍّ، ثم ينتقل الاختبار إلى السؤال التالي.
-          إذا اخترت «بدون مؤقت»، يظل السؤال مفتوحاً حتى الإجابة؛ يستطيع المشارك إرسال /skip لتخطيه أو /stop لإنهاء الاختبار.
         </div>
         <div class="switch-row">
           <div>
@@ -2281,7 +2263,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       <div class="nav-item" data-tab="collective-quizzes" id="navCollectiveQuizzes" style="display:none;" onclick="switchTab('collective-quizzes', this)">
         <svg class="ico"><use href="#i-layers"/></svg><span>اختبار جماعي</span>
       </div>
-      <div class="nav-item" data-tab="exams" id="navExams" style="flex:1.35 0 96px;" onclick="switchTab('exams', this)">
+      <div class="nav-item" data-tab="exams" id="navExams" style="flex:1.35 0 auto;" onclick="switchTab('exams', this)">
         <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات الإلكترونية</span>
       </div>
       <div class="nav-item" data-tab="diagnostics" id="navDiagnostics" style="display:none;" onclick="switchTab('diagnostics', this)">
@@ -3009,103 +2991,20 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     function renderCollectiveQuestionOrder() {
-      const list = document.getElementById("cqQuestionOrderList");
-      if (!list) return;
-      const orderPanel = list.closest(".question-order-panel");
-      if (document.getElementById("cqParticipantSelectsTopics").value === "participant") {
-        orderPanel.style.display = "none";
-        list.replaceChildren();
-        document.getElementById("cqOrderCount").textContent = "حسب ترتيب العناوين في البنك";
-        return;
-      }
-      orderPanel.style.display = "";
+      // No order panel in the UI: keep the existing/default order —
+      // previously saved order first, newly selected questions appended
+      // in bank order — and send it to the server unchanged.
       const questionsById = new Map(collectiveQuestionsCache.map(question => [question.id, question]));
       collectiveQuestionOrder = collectiveQuestionOrder.filter(id =>
         selectedCollectiveQuestionIds.has(id) && questionsById.has(id)
       );
-      const orderedQuestions = collectiveQuestionOrder
-        .map(id => questionsById.get(id))
-        .filter(Boolean);
-      document.getElementById("cqOrderCount").textContent =
-        `${orderedQuestions.length} ${orderedQuestions.length === 1 ? "سؤال" : "أسئلة"}`;
-      if (!orderedQuestions.length) {
-        list.innerHTML = `<div class="question-order-empty">حدّد الأسئلة أولاً، وستظهر هنا بالترتيب الذي اخترته.</div>`;
-        return;
-      }
-      list.innerHTML = orderedQuestions.map((question, index) => `
-        <div class="question-order-item" data-question-id="${escHtml(question.id)}">
-          <span class="question-order-position">${escHtml(index + 1)}</span>
-          <button type="button" class="question-order-grip" aria-label="ترتيب سؤال البنك ${escHtml(question._bankNumber)}"
-            title="اسحب لتغيير الترتيب" onpointerdown="startCollectiveQuestionDrag(event, this)"
-            onkeydown="moveCollectiveQuestionWithKeyboard(event, this)">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <circle cx="8" cy="5" r="1.5"/><circle cx="16" cy="5" r="1.5"/>
-              <circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/>
-              <circle cx="8" cy="19" r="1.5"/><circle cx="16" cy="19" r="1.5"/>
-            </svg>
-          </button>
-          <div class="question-order-copy">
-            <small>سؤال البنك ${escHtml(question._bankNumber)} · ${questionTypeBadgeHtml(question.q_type)}</small>
-            <span title="${escHtml(question.question)}">${escHtml(question.question)}</span>
-          </div>
-        </div>`).join("");
+      collectiveQuestionsCache.forEach(question => {
+        if (selectedCollectiveQuestionIds.has(question.id)
+            && !collectiveQuestionOrder.includes(question.id)) {
+          collectiveQuestionOrder.push(question.id);
+        }
+      });
     }
-
-    function syncCollectiveQuestionOrderFromList() {
-      const list = document.getElementById("cqQuestionOrderList");
-      collectiveQuestionOrder = Array.from(list.querySelectorAll(".question-order-item"))
-        .map(item => Number(item.dataset.questionId))
-        .filter(id => Number.isInteger(id) && selectedCollectiveQuestionIds.has(id));
-      renderCollectiveQuestionOrder();
-    }
-
-    function startCollectiveQuestionDrag(event, handle) {
-      if (event.button !== 0) return;
-      const item = handle.closest(".question-order-item");
-      if (!item) return;
-      event.preventDefault();
-      activeQuestionOrderDrag = {
-        item,
-        list: item.parentElement,
-        pointerId: event.pointerId,
-      };
-      item.classList.add("is-dragging");
-    }
-
-    function moveCollectiveQuestionWithKeyboard(event, handle) {
-      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-      event.preventDefault();
-      const item = handle.closest(".question-order-item");
-      const list = document.getElementById("cqQuestionOrderList");
-      const sibling = event.key === "ArrowUp" ? item?.previousElementSibling : item?.nextElementSibling;
-      if (!item || !sibling) return;
-      if (event.key === "ArrowUp") list.insertBefore(item, sibling);
-      else list.insertBefore(sibling, item);
-      const questionId = item.dataset.questionId;
-      syncCollectiveQuestionOrderFromList();
-      document.querySelector(`#cqQuestionOrderList [data-question-id="${CSS.escape(String(questionId))}"] .question-order-grip`)?.focus();
-    }
-
-    document.addEventListener("pointermove", event => {
-      const drag = activeQuestionOrderDrag;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      event.preventDefault();
-      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".question-order-item");
-      if (!target || target.parentElement !== drag.list || target === drag.item) return;
-      const bounds = target.getBoundingClientRect();
-      drag.list.insertBefore(drag.item, event.clientY < bounds.top + bounds.height / 2 ? target : target.nextSibling);
-    }, { passive: false });
-
-    function finishCollectiveQuestionDrag(event) {
-      const drag = activeQuestionOrderDrag;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      drag.item.classList.remove("is-dragging");
-      activeQuestionOrderDrag = null;
-      syncCollectiveQuestionOrderFromList();
-    }
-
-    document.addEventListener("pointerup", finishCollectiveQuestionDrag);
-    document.addEventListener("pointercancel", finishCollectiveQuestionDrag);
 
     function inlineJsString(value) {
       const literal = JSON.stringify(String(value))
@@ -8330,8 +8229,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
 
     function updateCollectiveSelectionSummary() {
       const count = document.getElementById("cqSelectedCount");
-      const breakdown = document.getElementById("cqQuestionBreakdown");
-      if (!count || !breakdown) return;
+      if (!count) return;
       const participantMode = document.getElementById("cqParticipantSelectsTopics").value === "participant";
       const selectedCount = selectedCollectiveQuestionIds.size;
       const availableCount = [...participantQuestionIds]
@@ -8343,53 +8241,6 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         count.textContent =
           `المحدد: ${selectedCount} من ${collectiveQuestionsCache.length}`;
       }
-      if (!collectiveQuestionsCache.length) {
-        breakdown.textContent = "اختر بنك الأسئلة لعرض عدد الأسئلة حسب المحاضرة والوسم.";
-        return;
-      }
-      const sections = new Map();
-      collectiveQuestionsCache.forEach(question => {
-        const sectionKey = String(question._sectionId || 0);
-        if (!sections.has(sectionKey)) {
-          sections.set(sectionKey, {
-            title: question._sectionTitle || "بدون عنوان",
-            total: 0,
-            selected: 0,
-            available: 0,
-            categories: new Map(),
-          });
-        }
-        const section = sections.get(sectionKey);
-        section.total += 1;
-        if (selectedCollectiveQuestionIds.has(question.id)) section.selected += 1;
-        if (participantQuestionIds.has(question.id) && selectedCollectiveQuestionIds.has(question.id)) {
-          section.available += 1;
-        }
-        const category = question.category || "بدون وسم";
-        if (!section.categories.has(category)) {
-          section.categories.set(category, { total: 0, selected: 0, available: 0 });
-        }
-        const tag = section.categories.get(category);
-        tag.total += 1;
-        if (selectedCollectiveQuestionIds.has(question.id)) tag.selected += 1;
-        if (participantQuestionIds.has(question.id) && selectedCollectiveQuestionIds.has(question.id)) {
-          tag.available += 1;
-        }
-      });
-      breakdown.innerHTML = [...sections.values()].map(section => {
-        const tagText = [...section.categories.entries()]
-          .map(([tag, value]) => {
-            const countText = participantMode
-              ? `${escHtml(value.available)}/${escHtml(value.total)}`
-              : `${escHtml(value.selected)}/${escHtml(value.total)}`;
-            return `${escHtml(tag)}: ${countText}`;
-          })
-          .join(" • ");
-        const sectionCount = participantMode
-          ? `${escHtml(section.available)}/${escHtml(section.total)}`
-          : `${escHtml(section.selected)}/${escHtml(section.total)}`;
-        return `<div style="margin:2px 0;"><strong>${escHtml(section.title)}</strong>: ${sectionCount}${tagText ? ` — ${tagText}` : ""}</div>`;
-      }).join("");
     }
 
     function renderCollectiveAvailabilityOptions() {
@@ -9301,12 +9152,25 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
   }
   var LONG = Object.keys(DICT).filter(function (k) { return k.length >= 12; })
     .sort(function (a, b) { return b.length - a.length; });
+  // Dynamic composed labels (frag_* keys in the locale files, e.g.
+  // "بواسطة:" inside "بواسطة: المالك • مقالي: 754") are replaced inside
+  // longer text too; ordinary short UI words still match exactly only,
+  // so user content is not rewritten.
+  var FRAG = [];
+  if (LOCALES && LOCALES.ar && LOCALES.en) {
+    Object.keys(LOCALES.en).forEach(function (key) {
+      if (key.indexOf("frag_") === 0 && LOCALES.ar[key]) FRAG.push(LOCALES.ar[key]);
+    });
+    FRAG.sort(function (a, b) { return b.length - a.length; });
+  }
   var PATTERNS = [
     [/(\d+) سؤال/g, "$1 questions"],
     [/(\d+) أسئلة/g, "$1 questions"],
     [/(\d+) مشارك/g, "$1 participants"],
     [/(\d+) إجابة/g, "$1 answers"],
     [/(\d+) دقيقة و(\d+) ثانية/g, "$1 min $2 sec"],
+    [/(\d+) يوم/g, "$1 days"],
+    [/(\d+) ساعة/g, "$1 hours"],
     [/(\d+) دقيقة/g, "$1 min"],
     [/(\d+) ثانية/g, "$1 sec"],
     [/(\d+) ثوانٍ/g, "$1 sec"],
@@ -9332,6 +9196,9 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     var out = text;
     for (var i = 0; i < LONG.length; i++) {
       if (out.indexOf(LONG[i]) !== -1) out = out.split(LONG[i]).join(DICT[LONG[i]]);
+    }
+    for (var f = 0; f < FRAG.length; f++) {
+      if (out.indexOf(FRAG[f]) !== -1) out = out.split(FRAG[f]).join(DICT[FRAG[f]]);
     }
     for (var j = 0; j < PATTERNS.length; j++) out = out.replace(PATTERNS[j][0], PATTERNS[j][1]);
     out = out.replace(/[٠-٩]/g, function (d) { return "٠١٢٣٤٥٦٧٨٩".indexOf(d); });
