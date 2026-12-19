@@ -4990,6 +4990,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
             else if (optionIndex === answer.selected_index) cls = "is-selected";
             return `
             <button type="button" class="exam-option ${cls}" data-exam-option="${optionIndex}"
+              onclick="chooseExamOption(${optionIndex})"
               ${locked && feedback ? "disabled" : ""}>
               <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
               <span>${escHtml(option)}</span>
@@ -5220,6 +5221,10 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     document.addEventListener("click", event => {
       const btn = event.target.closest && event.target.closest("[data-exam-option]");
       if (!btn || btn.disabled) return;
+      // Inline onclick is the primary path (survives any delegation
+      // failure in Telegram WebViews); this listener is only a
+      // fallback and must not double-register the same tap.
+      if (btn.dataset.examTapHandled) return;
       primeExamAudio();
       chooseExamOption(Number(btn.dataset.examOption));
     });
@@ -5227,6 +5232,12 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
     async function chooseExamOption(optionIndex) {
       const state = examAttemptState;
       if (!state || state.submitting) return;
+      primeExamAudio();
+      try {
+        document.querySelectorAll("[data-exam-option]").forEach(el => {
+          el.dataset.examTapHandled = "1";
+        });
+      } catch (_) {}
       const question = state.questions[state.index];
       const current = examAnswerFor(question);
       if (current.locked && current.feedback) return;
@@ -8900,6 +8911,7 @@ button { font-family: inherit; -webkit-tap-highlight-color: transparent; touch-a
       } catch (_) {}
       document.addEventListener("click", event => {
         const button = event.target.closest ? event.target.closest("button.btn, button.fmt-btn") : null;
+        if (button && button.hasAttribute("data-exam-option")) return;
         if (!button || button.disabled) return;
         const now = Date.now();
         const last = Number(button.dataset.qaLastTap || 0);
