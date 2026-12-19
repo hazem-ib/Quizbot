@@ -2227,6 +2227,30 @@ def _load_home_page():
     return None
 
 
+@app.get("/liquid-glass-1.4.1.min.js")
+def serve_liquid_glass():
+    """Vendored liquid-glass library (MIT), served locally so the Mini
+    App never depends on a CDN at runtime. Versioned filename, so it
+    can be cached hard; bumping the version changes the URL."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (
+        os.path.join(here, "public", "liquid-glass-1.4.1.min.js"),
+        os.path.join(here, "..", "public", "liquid-glass-1.4.1.min.js"),
+        os.path.join(here, "liquid-glass-1.4.1.min.js"),
+    ):
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        return Response(
+            content=raw,
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+    return Response(status_code=404)
+
+
 @app.get("/", response_class=HTMLResponse)
 def serve_home(request: Request = None):
     entry = _load_home_page()
