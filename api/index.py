@@ -8496,6 +8496,82 @@ def delete_saved_question(
     return {"deleted": True, "question_id": question_id}
 
 
+
+def _saved_export_items(snapshots, bank_rows):
+    """Saved-question PDF items: no explanations, ordered by title
+    (lecture) first, then category inside each title, both in the
+    bank's own agreed order, with a title row before each group."""
+    title_of = {}
+    title_order = {}
+    category_order = {}
+    position_of = {}
+    current_title = {}
+    bank_order = {}
+    for row in bank_rows or []:
+        bank_id = row[1]
+        if bank_id not in bank_order:
+            bank_order[bank_id] = len(bank_order)
+        q_type = (row[10] or "mcq").strip().lower()
+        if q_type == "title":
+            title = (row[2] or "").strip()
+            if title:
+                current_title[bank_id] = title
+                title_order.setdefault((bank_id, title), len(title_order))
+            continue
+        if q_type not in ("mcq", "written"):
+            continue
+        title = current_title.get(bank_id) or "أسئلة بدون عنوان"
+        title_order.setdefault((bank_id, title), len(title_order))
+        title_of[row[0]] = title
+        category = (row[11] or "").strip()
+        category_order.setdefault(
+            (bank_id, title, category.casefold()), len(category_order))
+        position_of[row[0]] = len(position_of)
+    decorated = []
+    for snap in snapshots:
+        bank_id = snap.get("bank_id")
+        title = (snap.get("title") or snap.get("section_title")
+                 or title_of.get(snap.get("id")) or "أسئلة بدون عنوان")
+        category = (snap.get("category") or "").strip()
+        opts = list(snap.get("options") or [])
+        item = {
+            "id": snap.get("id"), "question": snap.get("text") or "",
+            "options": opts,
+            "opt1": opts[0] if len(opts) > 0 else "-",
+            "opt2": opts[1] if len(opts) > 1 else "-",
+            "opt3": opts[2] if len(opts) > 2 else "-",
+            "opt4": opts[3] if len(opts) > 3 else "-",
+            "correct_idx": snap.get("correct_index") or 0,
+            # Saved export never prints explanations, solved or not.
+            "explanation": "",
+            "q_type": snap.get("type") or "mcq",
+            "category": category,
+            "written_answer": snap.get("written_answer") or "",
+            "title": title,
+        }
+        key = (
+            bank_order.get(bank_id, len(bank_order)),
+            title_order.get((bank_id, title), len(title_order)),
+            category_order.get(
+                (bank_id, title, category.casefold()), len(category_order)),
+            position_of.get(snap.get("id"), len(position_of)),
+            snap.get("id") or 0,
+        )
+        decorated.append((key, bank_id, title, item))
+    decorated.sort(key=lambda entry: entry[0])
+    items = []
+    last_group = None
+    for _key, bank_id, title, item in decorated:
+        group = (bank_id, title)
+        if group != last_group:
+            items.append({"q_type": "title", "question": title,
+                          "options": [], "explanation": "",
+                          "category": "", "written_answer": ""})
+            last_group = group
+        items.append(item)
+    return items
+
+
 @app.post("/api/saved-questions/export-pdf")
 @app.post("/saved-questions/export-pdf")
 async def export_saved_questions_pdf(
@@ -8513,23 +8589,17 @@ async def export_saved_questions_pdf(
             rows = c.fetchall()
     if not rows:
         raise HTTPException(status_code=400, detail="لا توجد أسئلة محفوظة لتصديرها.")
-    items = []
-    for row in rows:
-        snap = _json_dict(row[0])
-        opts = list(snap.get("options") or [])
-        items.append({
-            "id": snap.get("id"), "question": snap.get("text") or "",
-            "options": opts,
-            "opt1": opts[0] if len(opts) > 0 else "-",
-            "opt2": opts[1] if len(opts) > 1 else "-",
-            "opt3": opts[2] if len(opts) > 2 else "-",
-            "opt4": opts[3] if len(opts) > 3 else "-",
-            "correct_idx": snap.get("correct_index") or 0,
-            "explanation": snap.get("explanation") or "",
-            "q_type": snap.get("type") or "mcq",
-            "category": snap.get("category") or "",
-            "written_answer": snap.get("written_answer") or "",
-        })
+    snapshots = [_json_dict(row[0]) for row in rows]
+    bank_ids = sorted({snap.get("bank_id") for snap in snapshots
+                       if isinstance(snap.get("bank_id"), int)})
+    bank_rows = []
+    if bank_ids:
+        with PooledConn(readonly=True) as conn:
+            with conn.cursor() as c:
+                bank_rows = _fetch_exam_question_rows(c, bank_ids)
+    items = _saved_export_items(snapshots, bank_rows)
+    question_total = sum(1 for item in items
+                         if item.get("q_type") != "title")
     solved_bytes = await run_in_threadpool(
         _build_pdf_guarded, user["user_id"],
         "الأسئلة المحفوظة", items, True, None,
@@ -8545,20 +8615,20 @@ async def export_saved_questions_pdf(
                 chat_id=user["user_id"],
                 document=io.BytesIO(solved_bytes),
                 filename="saved_questions_solved.pdf",
-                caption=f"الأسئلة المحفوظة، النسخة المحلولة ({len(items)} سؤال) بالإعدادات القياسية.",
+                caption=f"الأسئلة المحفوظة، النسخة المحلولة ({question_total} سؤال) بالإعدادات القياسية.",
             )
             await bot_app.bot.send_document(
                 chat_id=user["user_id"],
                 document=io.BytesIO(unsolved_bytes),
                 filename="saved_questions_unsolved.pdf",
-                caption=f"الأسئلة المحفوظة، النسخة غير المحلولة ({len(items)} سؤال) بالإعدادات القياسية.",
+                caption=f"الأسئلة المحفوظة، النسخة غير المحلولة ({question_total} سؤال) بالإعدادات القياسية.",
             )
         except Exception as exc:
             raise HTTPException(
                 status_code=400,
                 detail="تعذر إرسال ملفي PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً.",
             ) from exc
-    return {"sent": True, "count": len(items), "files": 2}
+    return {"sent": True, "count": question_total, "files": 2}
 
 
 @app.get("/api/exams/{exam_id}/attempts")
