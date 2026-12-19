@@ -1141,7 +1141,7 @@ html.android body { background-attachment: scroll; }
 /* ===== Electronic exams + permission blur ===== */
 /* Denied tab: real children are hidden outright (never blurred real
    data); only generated empty skeleton placeholders are blurred. */
-.tab.perm-denied > *:not(.perm-blur-overlay) { display: none !important; }
+.tab.perm-denied > *:not(.perm-blur-overlay), #examAdminSection.perm-denied > *:not(.perm-blur-overlay) { display: none !important; }
 .perm-blur-overlay { position: relative; min-height: 420px; }
 .perm-blur-fake { filter: blur(7px); opacity: .75; pointer-events: none; user-select: none; }
 .perm-blur-fake .skeleton-card::after { display: none; animation: none; }
@@ -1948,6 +1948,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           <div class="switch-row" id="permViewDiagnosticsRow"><span>الوصول إلى صفحة الفحوصات</span><input type="checkbox" id="permViewDiagnostics" /></div>
           <div class="switch-row" id="permManageDestinationsRow"><span>إدارة الوجهات المحفوظة</span><input type="checkbox" id="permManageDestinations" /></div>
           <div class="switch-row" id="permManageCollectiveQuizzesRow"><span>إدارة الاختبارات الجماعية ونتائجها</span><input type="checkbox" id="permManageCollectiveQuizzes" /></div>
+          <div class="switch-row" id="permManageOnlineExamsRow"><span>إدارة الاختبارات الإلكترونية ونتائجها</span><input type="checkbox" id="permManageOnlineExams" /></div>
         </div>
         <div id="adminPermissionsOwnerHint" class="hint-box" style="display:none;">
           تعديل الصلاحيات متاح للمالك فقط. يمكن للمشرف المخوّل تعديل الاسم والوسم.
@@ -3550,6 +3551,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         isOwner || actor.can_manage_destinations ? "block" : "none";
       document.getElementById("permViewDiagnosticsRow").style.display = isOwner ? "flex" : "none";
       document.getElementById("permManageCollectiveQuizzesRow").style.display = isOwner ? "flex" : "none";
+      document.getElementById("permManageOnlineExamsRow").style.display = isOwner ? "flex" : "none";
       if (isOwner) {
         document.getElementById("btnClearLogs").style.display = "inline-flex";
         document.getElementById("setupWebhookBtn").style.display = "inline-flex";
@@ -3845,7 +3847,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       return Boolean(actor && actor.role === "owner");
     }
     function canManageExams(actor = currentActor) {
-      return Boolean(actor && (actor.role === "owner" || actor.can_manage_collective_quizzes));
+      return Boolean(actor && (actor.role === "owner" || actor.can_manage_online_exams));
     }
     // خريطة صلاحيات التبويبات. exams متاح للجميع (مستخدم وأدمن)؛
     // banks/questions/upload لأي أدمن؛ والباقي حسب صلاحيته.
@@ -4044,7 +4046,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     function renderExams() {
       const manage = canManageExams();
       const adminSection = document.getElementById("examAdminSection");
-      if (adminSection) adminSection.style.display = manage ? "block" : "none";
+      if (adminSection) {
+        const limitedAdmin = !manage && currentActor && !isStudentActor();
+        adminSection.style.display = (manage || limitedAdmin) ? "block" : "none";
+        adminSection.classList.toggle("perm-denied", Boolean(limitedAdmin));
+        if (limitedAdmin) ensurePermBlurOverlay(adminSection);
+      }
       const heading = document.getElementById("examStudentHeading");
       if (heading && manage) {
         heading.innerHTML = `<svg class="ico"><use href="#i-eye"/></svg> تجربة الاختبار كمستخدم`;
@@ -7951,6 +7958,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
               <span class="perm-pill ${a.can_view_diagnostics?'active':''}">الفحوصات</span>
               <span class="perm-pill ${a.can_manage_destinations?'active':''}">الوجهات</span>
               <span class="perm-pill ${a.can_manage_collective_quizzes?'active':''}">الاختبارات الجماعية</span>
+              <span class="perm-pill ${a.can_manage_online_exams?'active':''}">الاختبارات الإلكترونية</span>
             </div>
           </div>`);
       });
@@ -7975,6 +7983,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("permViewDiagnostics").checked = admin.can_view_diagnostics;
       document.getElementById("permManageDestinations").checked = admin.can_manage_destinations;
       document.getElementById("permManageCollectiveQuizzes").checked = admin.can_manage_collective_quizzes;
+      document.getElementById("permManageOnlineExams").checked = Boolean(admin.can_manage_online_exams);
       document.getElementById("btnSaveAdmin").textContent = "حفظ تعديلات المشرف";
       document.getElementById("cancelAdminEditBtn").style.display = "inline-flex";
       document.getElementById("tab-admins").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -7993,6 +8002,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("permViewDiagnostics").checked = false;
       document.getElementById("permManageDestinations").checked = false;
       document.getElementById("permManageCollectiveQuizzes").checked = false;
+      document.getElementById("permManageOnlineExams").checked = false;
       document.getElementById("btnSaveAdmin").textContent = "حفظ بيانات المشرف";
       document.getElementById("cancelAdminEditBtn").style.display = "none";
     }
@@ -8017,6 +8027,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             can_view_diagnostics: document.getElementById("permViewDiagnostics").checked,
             can_manage_destinations: document.getElementById("permManageDestinations").checked,
             can_manage_collective_quizzes: document.getElementById("permManageCollectiveQuizzes").checked,
+            can_manage_online_exams: document.getElementById("permManageOnlineExams").checked,
           })
         });
         const wasEditing = document.getElementById("admUserId").disabled;

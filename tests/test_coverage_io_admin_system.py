@@ -41,7 +41,7 @@ OWNER = {"user_id": OWNER_ID, "name": "Owner", "tag": "المالك", "role": "o
 PERMS = (
     "can_create_bank", "can_edit_others_banks", "can_delete", "can_publish",
     "can_manage_admins", "can_view_diagnostics", "can_manage_destinations",
-    "can_manage_collective_quizzes",
+    "can_manage_collective_quizzes", "can_manage_online_exams",
 )
 
 
@@ -1538,12 +1538,13 @@ class AdminUpsertTests(unittest.TestCase):
             user_id=300, name="  New  ", tag=" VIP ",
             can_create_bank=True, can_edit_others_banks=True, can_delete=False,
             can_publish=True, can_manage_admins=False, can_view_diagnostics=True,
-            can_manage_destinations=False, can_manage_collective_quizzes=True)
+            can_manage_destinations=False, can_manage_collective_quizzes=True,
+            can_manage_online_exams=True)
         result, params, conn, invalidate = self._upsert(OWNER, req, existing=None)
         self.assertEqual(result, {"status": "ok"})
         self.assertEqual(params[:3], (300, "New", "VIP"))
         self.assertEqual(params[3:], (True, True, False, True, False, True,
-                                       False, True))
+                                       False, True, True))
         self.assertEqual(conn.commits, 1)
         invalidate.assert_called_once_with(300)
 
@@ -1553,17 +1554,17 @@ class AdminUpsertTests(unittest.TestCase):
             user_id=300, **{p: True for p in PERMS})
         # New admin created by a manager: all permissions forced False.
         _, params, _, _ = self._upsert(manager, all_true, existing=None)
-        self.assertEqual(params[3:], (False,) * 8)
+        self.assertEqual(params[3:], (False,) * 9)
         # Existing admin: permissions preserved verbatim (no grant, no purge).
-        existing = (True, False, True, False, True, False, True, False)
+        existing = (True, False, True, False, True, False, True, False, True)
         all_false = index.AdminUpsertReq(user_id=300, **{p: False for p in PERMS})
         _, params, _, _ = self._upsert(manager, all_false, existing=existing)
         self.assertEqual(params[3:], existing)
         # Manager editing themselves cannot self-grant either.
         _, params, _, _ = self._upsert(
             manager, index.AdminUpsertReq(user_id=200, can_delete=True),
-            existing=(False,) * 8)
-        self.assertEqual(params[3:], (False,) * 8)
+            existing=(False,) * 9)
+        self.assertEqual(params[3:], (False,) * 9)
 
     def test_owner_target_protection(self):
         manager = admin(200, can_manage_admins=True)
@@ -1577,9 +1578,9 @@ class AdminUpsertTests(unittest.TestCase):
         # Owner editing own row: all permissions forced True, tag forced.
         _, params, _, _ = self._upsert(
             OWNER, index.AdminUpsertReq(user_id=OWNER_ID, tag="hacked",
-                                        can_delete=False), existing=(False,) * 8)
+                                        can_delete=False), existing=(False,) * 9)
         self.assertEqual(params[2], "المالك")
-        self.assertEqual(params[3:], (True,) * 8)
+        self.assertEqual(params[3:], (True,) * 9)
 
     def test_upsert_requires_manage_permission_and_name_cleaning(self):
         with patch("api.index.verify_actor", return_value=admin(200)), \

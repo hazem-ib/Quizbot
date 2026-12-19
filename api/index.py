@@ -681,7 +681,8 @@ def init_db(blocking: bool = True):
                         can_manage_admins BOOLEAN DEFAULT FALSE,
                         can_view_diagnostics BOOLEAN DEFAULT FALSE,
                         can_manage_destinations BOOLEAN DEFAULT FALSE,
-                        can_manage_collective_quizzes BOOLEAN DEFAULT FALSE
+                        can_manage_collective_quizzes BOOLEAN DEFAULT FALSE,
+                        can_manage_online_exams BOOLEAN DEFAULT FALSE
                     )
                 """)
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS tag TEXT DEFAULT 'مشرف'")
@@ -693,6 +694,13 @@ def init_db(blocking: bool = True):
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_view_diagnostics BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_destinations BOOLEAN DEFAULT FALSE")
                 c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_collective_quizzes BOOLEAN DEFAULT FALSE")
+                # Independent online-exams permission. Existing admins
+                # inherit their collective-quizzes value once (NULL rows
+                # only), so nobody silently gains or loses access; new
+                # admins default to FALSE and the owner grants it.
+                c.execute("ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_online_exams BOOLEAN")
+                c.execute("UPDATE admins SET can_manage_online_exams = COALESCE(can_manage_collective_quizzes, FALSE) WHERE can_manage_online_exams IS NULL")
+                c.execute("ALTER TABLE admins ALTER COLUMN can_manage_online_exams SET DEFAULT FALSE")
 
                 c.execute("""
                     CREATE TABLE IF NOT EXISTS banks (
@@ -1242,11 +1250,12 @@ def get_actor_profile(
             "can_view_diagnostics": True,
             "can_manage_destinations": True,
             "can_manage_collective_quizzes": True,
+            "can_manage_online_exams": True,
         }
     with PooledConn(readonly=True) as conn:
         with conn.cursor() as c:
             c.execute(
-                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes
+                """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes, can_manage_online_exams
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -1267,6 +1276,7 @@ def get_actor_profile(
         "can_view_diagnostics": bool(row[8]),
         "can_manage_destinations": bool(row[9]),
         "can_manage_collective_quizzes": bool(row[10]),
+        "can_manage_online_exams": bool(row[11]) if len(row) > 11 else False,
     }
 
 
@@ -1407,14 +1417,16 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
                     """INSERT INTO admins
                        (user_id, name, tag, can_create_bank, can_edit_others_banks,
                         can_delete, can_publish, can_manage_admins, can_view_diagnostics,
-                        can_manage_destinations, can_manage_collective_quizzes)
-                       VALUES (%s, 'المالك', 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
+                        can_manage_destinations, can_manage_collective_quizzes,
+                        can_manage_online_exams)
+                       VALUES (%s, 'المالك', 'المالك', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
                        ON CONFLICT (user_id) DO UPDATE SET
                          tag = 'المالك', can_create_bank = TRUE,
                          can_edit_others_banks = TRUE, can_delete = TRUE,
                          can_publish = TRUE, can_manage_admins = TRUE,
                          can_view_diagnostics = TRUE, can_manage_destinations = TRUE,
-                         can_manage_collective_quizzes = TRUE""",
+                         can_manage_collective_quizzes = TRUE,
+                         can_manage_online_exams = TRUE""",
                     (owner_id,),
                 )
                 conn.commit()
@@ -1434,6 +1446,7 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
                     "can_view_diagnostics": True,
                     "can_manage_destinations": True,
                     "can_manage_collective_quizzes": True,
+                    "can_manage_online_exams": True,
                 }
                 with _actor_cache_lock:
                     _actor_cache[user_id] = (time.monotonic(), dict(_owner_actor))
@@ -1442,7 +1455,7 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks,
                           can_delete, can_publish, can_manage_admins, can_view_diagnostics,
-                          can_manage_destinations, can_manage_collective_quizzes
+                          can_manage_destinations, can_manage_collective_quizzes, can_manage_online_exams
                    FROM admins WHERE user_id = %s""",
                 (user_id,),
             )
@@ -1467,6 +1480,7 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
                 "can_view_diagnostics": False,
                 "can_manage_destinations": False,
                 "can_manage_collective_quizzes": False,
+                "can_manage_online_exams": False,
             }
         raise HTTPException(status_code=403, detail="عذراً، أنت لست مشرفاً في البوت.")
 
@@ -1484,6 +1498,7 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
         "can_view_diagnostics": bool(profile_row[8]),
         "can_manage_destinations": bool(profile_row[9]),
         "can_manage_collective_quizzes": bool(profile_row[10]),
+        "can_manage_online_exams": bool(profile_row[11]) if len(profile_row) > 11 else False,
     }
     with _actor_cache_lock:
         _actor_cache[user_id] = (time.monotonic(), dict(_admin_actor))
@@ -1949,6 +1964,7 @@ class AdminUpsertReq(BaseModel):
     can_view_diagnostics: bool = False
     can_manage_destinations: bool = False
     can_manage_collective_quizzes: bool = False
+    can_manage_online_exams: bool = False
 
 
 class CollectiveQuizSaveReq(BaseModel):
@@ -6809,7 +6825,7 @@ def set_collective_quiz_status(
 # Online exams (الاختبارات الإلكترونية)
 #
 # Permission model: exam managers are the owner or admins holding
-# can_manage_collective_quizzes. Everyone else who is a signed Telegram
+# can_manage_online_exams (independent permission). Everyone else who is a signed Telegram
 # user (students, and admins without that permission) only ever sees
 # published exams and may sit them; management/results APIs return 403
 # with no exam data. Correct answers live only in the server-side
@@ -6898,7 +6914,7 @@ def _json_dict(value) -> Dict[str, Any]:
 def _can_manage_exams(user: Dict[str, Any]) -> bool:
     return bool(
         user.get("role") == "owner"
-        or user.get("can_manage_collective_quizzes", False)
+        or user.get("can_manage_online_exams", False)
     )
 
 
@@ -10157,7 +10173,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
             c.execute(
                 """SELECT user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete,
                           can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations,
-                          can_manage_collective_quizzes
+                          can_manage_collective_quizzes, can_manage_online_exams
                    FROM admins ORDER BY user_id ASC"""
             )
             rows = c.fetchall()
@@ -10176,6 +10192,7 @@ def list_admins(x_telegram_init_data: str = Header(default="")):
             "can_view_diagnostics": True if r[0] == owner else bool(r[8]),
             "can_manage_destinations": True if r[0] == owner else bool(r[9]),
             "can_manage_collective_quizzes": True if r[0] == owner else bool(r[10]),
+            "can_manage_online_exams": True if r[0] == owner else bool(r[11]) if len(r) > 11 else False,
         }
         for r in rows
     ]
@@ -10197,7 +10214,7 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
             c.execute(
                 """SELECT can_create_bank, can_edit_others_banks, can_delete, can_publish,
                           can_manage_admins, can_view_diagnostics, can_manage_destinations,
-                          can_manage_collective_quizzes
+                          can_manage_collective_quizzes, can_manage_online_exams
                    FROM admins WHERE user_id = %s""",
                 (req.user_id,),
             )
@@ -10208,7 +10225,7 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
             # forbids them removing other managers, so a delegated manager
             # cannot purge or demote fellow admins.
             if req.user_id == owner:
-                permissions = (True, True, True, True, True, True, True, True)
+                permissions = (True, True, True, True, True, True, True, True, True)
             elif actor["role"] == "owner":
                 permissions = (
                     bool(req.can_create_bank),
@@ -10219,16 +10236,17 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                     bool(req.can_view_diagnostics),
                     bool(req.can_manage_destinations),
                     bool(req.can_manage_collective_quizzes),
+                    bool(req.can_manage_online_exams),
                 )
             else:
                 permissions = (
                     tuple(bool(permission) for permission in existing_admin)
                     if existing_admin
-                    else (False, False, False, False, False, False, False, False)
+                    else (False, False, False, False, False, False, False, False, False)
                 )
             c.execute(
-                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """INSERT INTO admins (user_id, name, tag, can_create_bank, can_edit_others_banks, can_delete, can_publish, can_manage_admins, can_view_diagnostics, can_manage_destinations, can_manage_collective_quizzes, can_manage_online_exams)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (user_id) DO UPDATE SET
                      name = EXCLUDED.name,
                      tag = EXCLUDED.tag,
@@ -10239,7 +10257,8 @@ def upsert_admin(req: AdminUpsertReq, x_telegram_init_data: str = Header(default
                      can_manage_admins = EXCLUDED.can_manage_admins,
                      can_view_diagnostics = EXCLUDED.can_view_diagnostics,
                      can_manage_destinations = EXCLUDED.can_manage_destinations,
-                     can_manage_collective_quizzes = EXCLUDED.can_manage_collective_quizzes""",
+                     can_manage_collective_quizzes = EXCLUDED.can_manage_collective_quizzes,
+                     can_manage_online_exams = EXCLUDED.can_manage_online_exams""",
                 (
                     req.user_id,
                     clean_name,

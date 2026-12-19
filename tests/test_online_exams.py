@@ -7,7 +7,7 @@ TestClient without entering its lifespan.
 
 Permission model pinned here (Hazem's correction): a student never
 reaches management APIs or their data (403 everywhere); an admin
-without can_manage_collective_quizzes is likewise barred from exam
+without can_manage_online_exams is likewise barred from exam
 management/results but may sit published exams like a student.
 """
 
@@ -77,14 +77,18 @@ def make_user(role="student", user_id=STUDENT_ID, **perms):
         "can_view_diagnostics": False,
         "can_manage_destinations": False,
         "can_manage_collective_quizzes": False,
+        "can_manage_online_exams": False,
     }
     user.update(perms)
     return user
 
 
-OWNER = make_user("owner", OWNER_ID, can_manage_collective_quizzes=True)
-MANAGER = make_user("admin", MANAGER_ID, can_manage_collective_quizzes=True)
-ADMIN_NO_PERM = make_user("admin", ADMIN_ID, can_create_bank=True, can_publish=True)
+OWNER = make_user("owner", OWNER_ID, can_manage_collective_quizzes=True,
+                  can_manage_online_exams=True)
+# Collective permission alone must NOT grant online-exam management.
+MANAGER = make_user("admin", MANAGER_ID, can_manage_online_exams=True)
+ADMIN_NO_PERM = make_user("admin", ADMIN_ID, can_create_bank=True,
+                          can_publish=True, can_manage_collective_quizzes=True)
 STUDENT = make_user()
 
 
