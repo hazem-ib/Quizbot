@@ -1884,8 +1884,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           </div>
           <label for="examExplanationMode">وضع الشرح:</label>
           <select id="examExplanationMode">
+            <option value="after_question" selected>يظهر الشرح فورًا بعد كل سؤال</option>
             <option value="after_submit">يظهر الشرح بعد التسليم</option>
-            <option value="after_question">يظهر الشرح بعد كل سؤال</option>
             <option value="never">لا يظهر الشرح</option>
           </select>
           <label for="examStatus">حالة الاختبار:</label>
@@ -1925,6 +1925,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         </div>
         <div id="examSectionChooser"></div>
         <div id="examStudentList"></div>
+        <div id="examHistorySection"></div>
       </div>
 
       <div id="examRunnerSection" style="display:none;"></div>
@@ -4118,17 +4119,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             </div>
             ${examMetaChipsHtml(exam)}
             ${reason && !canStart ? `<div class="exam-reason">${escHtml(reason)}</div>` : ""}
-            <label style="display:block; margin-top:10px;">مدة المحاولة بالدقائق (0 = بدون مؤقّت):
-              <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(exam.id)}" value="${escHtml(exam.duration_minutes || 0)}" />
-            </label>
-            <label style="display:block; margin-top:10px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
-              <input type="number" min="0" max="3600" id="examQuestionSecondsChoice-${escHtml(exam.id)}" value="${escHtml(exam.question_seconds || 0)}" />
-            </label>
-            <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">عند انتهاء مدة السؤال تنتقل تلقائيًا إلى السؤال التالي مع حفظ إجابتك، ومدة الاختبار الكلية تظل سارية.</div>
             <div class="row-actions">
               <button class="btn btn-primary-glass" ${canStart ? "" : "disabled"}
                 onclick="startExam(${safeIdArg(exam.id)})">
-                <svg class="ico"><use href="#i-exam"/></svg> ${canStart ? "ابدأ الاختبار" : "غير متاح حالياً"}
+                <svg class="ico"><use href="#i-exam"/></svg> ${canStart ? "إعداد الاختبار وبدؤه" : "غير متاح حالياً"}
               </button>
             </div>
           </div>`;
@@ -4150,6 +4144,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           examsCache = normalizeExamList(data);
           examsLoadedAt = Date.now();
           renderExams();
+          loadExamHistory();
           return true;
         } catch (e) {
           if (studentList && hasSkeleton(studentList)) {
@@ -4181,7 +4176,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       document.getElementById("examDuration").value = 30;
       document.getElementById("examQuestionSeconds").value = 0;
       document.getElementById("examPassPercent").value = 60;
-      document.getElementById("examExplanationMode").value = "after_submit";
+      document.getElementById("examExplanationMode").value = "after_question";
       document.getElementById("examStatus").value = "draft";
       document.getElementById("examShuffleQuestions").checked = true;
       document.getElementById("examShuffleOptions").checked = true;
@@ -4433,52 +4428,150 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       return String(question.type || question.q_type || "mcq").toLowerCase() === "written";
     }
 
+    let examSetupState = null;
     function renderExamSectionChooser(examId, sections, categories = []) {
       const box = document.getElementById("examSectionChooser");
       if (!box) return startExam(examId, null);
-      const total = sections.reduce((sum, section) => sum + (section.question_count || 0), 0);
+      const exam = examsCache.find(item => String(item.id) === String(examId)) || {};
       const multiBank = new Set(sections.map(section => section.bank_id)).size > 1;
+      examSetupState = { examId, sectionKey: "" };
       box.innerHTML = `
         <div class="card">
-          <h3><svg class="ico"><use href="#i-exam"/></svg> اختر المحاضرة أو العنوان</h3>
-          <div class="hint-box">اختر المحاضرة أو العنوان الذي تريد الاختبار عليه، أو ابدأ بجميع الأسئلة. ويمكنك إلغاء تحديد أي تصنيف لاستبعاده من محاولتك.</div>
-          ${categories.length ? `<div class="select-list" id="examChooserCategories" style="margin-bottom:10px;">
+          <h3><svg class="ico"><use href="#i-exam"/></svg> إعداد الاختبار: ${escHtml(exam.title || "")}</h3>
+          <strong style="display:block; margin:10px 0 6px;">١- اختر المحاضرة أو العنوان</strong>
+          <div class="select-list" id="examSetupSections">
+            <label class="select-q-item" style="cursor:pointer;">
+              <input type="radio" name="examSetupSection" value="" checked onchange="selectExamSection(this.value)" />
+              <span>جميع المحاضرات والعناوين</span>
+            </label>
+            ${sections.map(section => `
+            <label class="select-q-item" style="cursor:pointer;">
+              <input type="radio" name="examSetupSection" value="${escHtml(section.key)}" onchange="selectExamSection(this.value)" />
+              <span>${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""}
+                <small style="color:var(--hint);">(${escHtml(section.question_count)} سؤال)</small></span>
+            </label>`).join("")}
+          </div>
+          <strong style="display:block; margin:14px 0 6px;">٢- اختر التصنيفات</strong>
+          <div style="color:var(--hint); font-size:.8rem; margin-bottom:6px;">ألغِ تحديد أي تصنيف لاستبعاده، فلا يظهر منه أي سؤال في محاولتك.</div>
+          ${categories.length ? `<div class="select-list" id="examChooserCategories">
             ${categories.map(category => `
               <label class="select-q-item" style="cursor:pointer;">
                 <input type="checkbox" value="${escHtml(category.name)}"
-                  ${category.excluded ? "disabled" : "checked"} />
+                  ${category.excluded ? "disabled" : "checked"} onchange="updateExamPreviewCount()" />
                 <span>${escHtml(category.label)} <small style="color:var(--hint);">(${escHtml(category.question_count)} سؤال${category.excluded ? " · مستبعد من الإدارة" : ""})</small></span>
               </label>`).join("")}
-          </div>` : ""}
-          <div class="row-actions" style="flex-direction:column; align-items:stretch;">
-            <button class="btn btn-primary-glass" onclick="startExam(${safeIdArg(examId)}, null)">
-              جميع الأسئلة (${escHtml(total)} سؤال)
+          </div>` : `<div style="color:var(--hint); font-size:.85rem;">لا توجد تصنيفات في هذا الاختبار.</div>`}
+          <strong style="display:block; margin:14px 0 6px;">٣- مدة الاختبار ومدة السؤال</strong>
+          <label style="display:block;">مدة الاختبار الكلية بالدقائق (0 = بدون مؤقّت):
+            <input type="number" min="0" max="1440" id="examDurationChoice-${escHtml(examId)}" value="${escHtml(exam.duration_minutes || 0)}" />
+          </label>
+          <label style="display:block; margin-top:10px;">مدة السؤال الواحد بالثواني (0 = بدون حد لكل سؤال):
+            <input type="number" min="0" max="3600" id="examQuestionSecondsChoice-${escHtml(examId)}" value="${escHtml(exam.question_seconds || 0)}" />
+          </label>
+          <div style="color:var(--hint); font-size:.8rem; margin-top:4px;">عند انتهاء مدة السؤال تنتقل تلقائيًا إلى السؤال التالي مع حفظ إجابتك، ومدة الاختبار الكلية تظل سارية. وتظهر لك الإجابة صحيحة أم خاطئة مع الشرح فور اختيارها.</div>
+          <div class="hint-box" id="examPreviewCount" style="margin-top:14px; text-align:center; font-weight:700;">جارٍ حساب عدد الأسئلة…</div>
+          <div class="row-actions" style="margin-top:12px;">
+            <button class="btn btn-primary-glass" id="examSetupStartBtn" onclick="beginExamFromSetup()">
+              <svg class="ico"><use href="#i-exam"/></svg> بدء الاختبار
             </button>
-            ${sections.map(section => `
-              <button class="btn btn-outline" style="justify-content:space-between;"
-                onclick="startExam(${safeIdArg(examId)}, ${safeIdArg(section.key)})">
-                <span>${escHtml(section.title)}${multiBank && section.bank_name ? ` · ${escHtml(section.bank_name)}` : ""}</span>
-                <span class="badge">${escHtml(section.question_count)} سؤال</span>
-              </button>`).join("")}
-            <button class="btn btn-outline" onclick="document.getElementById('examSectionChooser').innerHTML=''">إلغاء</button>
+            <button class="btn btn-outline" style="flex:0 0 auto; width:auto;" onclick="document.getElementById('examSectionChooser').innerHTML=''; examSetupState=null;">إلغاء</button>
           </div>
         </div>`;
       box.scrollIntoView({ block: "start" });
+      updateExamPreviewCount();
+    }
+    function selectExamSection(key) {
+      if (examSetupState) examSetupState.sectionKey = key || "";
+      updateExamPreviewCount();
+    }
+    async function updateExamPreviewCount() {
+      if (!examSetupState) return;
+      const label = document.getElementById("examPreviewCount");
+      const startBtn = document.getElementById("examSetupStartBtn");
+      const chooserCategories = document.getElementById("examChooserCategories");
+      const excluded = chooserCategories ? Array.from(
+        chooserCategories.querySelectorAll("input[type=checkbox]:not(:checked):not(:disabled)"))
+        .map(el => el.value) : [];
+      try {
+        const data = await api(`/api/exams/${examSetupState.examId}/preview-count`, {
+          method: "POST",
+          body: JSON.stringify({
+            section_key: examSetupState.sectionKey || null,
+            excluded_categories: excluded,
+          }),
+        });
+        const count = data.effective_question_count;
+        if (label) label.textContent = count > 0
+          ? `سيحتوي اختبارك على ${count} سؤال`
+          : "لا توجد أسئلة مطابقة لاختياراتك، عدّل المحاضرة أو التصنيفات.";
+        if (startBtn) startBtn.disabled = !(count > 0);
+      } catch (e) {
+        if (label) label.textContent = "تعذر حساب عدد الأسئلة حاليًا.";
+      }
+    }
+    function beginExamFromSetup() {
+      if (!examSetupState) return;
+      const { examId, sectionKey } = examSetupState;
+      startExam(examId, sectionKey || null);
+    }
+
+    async function loadExamHistory() {
+      const box = document.getElementById("examHistorySection");
+      if (!box) return;
+      try {
+        const data = await api("/api/exams/history", { fresh: true });
+        const history = (data && data.history) || [];
+        box.innerHTML = `
+          <div class="card">
+            <h3><svg class="ico"><use href="#i-eye"/></svg> سجل اختباراتي السابقة</h3>
+            ${history.length ? history.map(item => `
+            <div class="exam-review-item">
+              <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+                <strong style="line-height:1.7;">${escHtml(item.exam_title || "اختبار إلكتروني")}</strong>
+                ${item.percent != null ? `<span class="badge">${escHtml(Math.round(Number(item.percent) * 10) / 10)}٪</span>` : ""}
+              </div>
+              <div style="color:var(--hint); font-size:.82rem; line-height:1.8;">
+                ${item.section_title ? `المحاضرة أو العنوان: ${escHtml(item.section_title)}<br>` : ""}
+                ${item.excluded_categories && item.excluded_categories.length ? `تصنيفات مستبعدة: ${escHtml(item.excluded_categories.join("، "))}<br>` : ""}
+                ${item.score != null ? `الدرجة: ${escHtml(item.score)}${item.total_mcq != null ? ` من ${escHtml(item.total_mcq)}` : ""} · ` : ""}
+                ${item.submitted_at ? `التاريخ: ${escHtml(new Date(item.submitted_at).toLocaleString("ar-EG"))}` : "محاولة غير مسلَّمة بعد"}
+                ${item.duration_seconds != null ? ` · الوقت المستغرق: ${escHtml(Math.floor(item.duration_seconds / 60))} دقيقة و${escHtml(item.duration_seconds % 60)} ثانية` : ""}
+              </div>
+              <div class="row-actions" style="margin-top:8px;">
+                ${item.submitted ? `<button class="btn btn-sm btn-outline" onclick="reviewHistoryAttempt(${safeIdArg(item.attempt_id)})">مراجعة الإجابات</button>` : ""}
+                ${item.exam_status === "published" ? `<button class="btn btn-sm btn-primary-glass" onclick="startExam(${safeIdArg(item.exam_id)})">إعادة الاختبار</button>` : ""}
+              </div>
+            </div>`).join("") : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8;">لا توجد اختبارات سابقة بعد. ستظهر هنا نتائج اختباراتك فور تسليمها.</div>`}
+          </div>`;
+      } catch (e) { /* السجل إضافي، لا يعطل قائمة الاختبارات */ }
+    }
+    async function reviewHistoryAttempt(attemptId) {
+      try {
+        const data = await api(`/api/exam_attempts/${attemptId}/review`, { fresh: true });
+        const items = data.review || [];
+        const section = document.getElementById("examResultSection");
+        document.getElementById("examStudentSection").style.display = "none";
+        section.style.display = "block";
+        section.innerHTML = `
+          <div class="card" style="text-align:center;">
+            <h3 style="justify-content:center;">مراجعة محاولة سابقة</h3>
+            ${data.score != null ? `<div class="exam-score-big">${escHtml(data.score)}${data.total_mcq != null ? ` <span style="color:var(--hint); font-size:1.1rem;">/ ${escHtml(data.total_mcq)}</span>` : ""}</div>
+            ${data.percent != null ? `<div style="font-weight:700;">النسبة: ${escHtml(Math.round(Number(data.percent) * 10) / 10)}٪</div>` : ""}` : ""}
+            <button class="btn btn-primary-glass" style="margin-top:14px;" onclick="backToExamList()">العودة إلى الاختبارات والسجل</button>
+          </div>
+          ${items.length ? `<div class="card"><h3><svg class="ico"><use href="#i-eye"/></svg> مراجعة الإجابات والشرح</h3>${examReviewItemsHtml(items)}</div>` : ""}`;
+        document.getElementById("tab-exams").scrollIntoView({ block: "start" });
+      } catch (e) { showToast(e.message, 3800, "error"); }
     }
 
     async function startExam(examId, sectionKey) {
       const examMeta = examsCache.find(item => String(item.id) === String(examId));
-      if (sectionKey === undefined && examMeta
-          && examMeta.allow_section_selection !== false
-          && !examMeta.active_attempt_id) {
+      if (sectionKey === undefined && examMeta && !examMeta.active_attempt_id) {
         try {
           const data = await api(`/api/exams/${examId}/sections`, { fresh: true });
-          const sections = (data && data.sections) || [];
-          const categories = (data && data.categories) || [];
-          if (sections.length || categories.length) {
-            return renderExamSectionChooser(examId, sections, categories);
-          }
-        } catch (e) { /* عند تعذر تحميل العناوين يبدأ الاختبار مباشرة */ }
+          return renderExamSectionChooser(
+            examId, (data && data.sections) || [], (data && data.categories) || []);
+        } catch (e) { /* عند تعذر تحميل الإعداد يبدأ الاختبار مباشرة */ }
       }
       const release = beginSubmit(`startExam:${examId}`, null);
       if (!release) return;
@@ -4526,6 +4619,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           questionDeadline: null,
           questionTimerIndex: -1,
           questionExpiring: false,
+          startedAtMs: Date.now(),
           submitting: false,
         };
         const durationMinutes = Number(attempt.duration_minutes != null
@@ -4582,7 +4676,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <div style="min-width:0;">
               <strong style="font-size:1rem;">${escHtml(state.exam.title || "الاختبار الإلكتروني")}</strong>
               <div style="color:var(--hint); font-size:.8rem; margin-top:3px;">
-                سؤال ${escHtml(state.index + 1)} من ${escHtml(total)} · أجبت عن ${escHtml(answered)}
+                سؤال ${escHtml(state.index + 1)} من ${escHtml(total)} · أجبت عن ${escHtml(answered)} · صحيحة ${escHtml(state.questions.filter(q => { const a = examAnswerFor(q); return a.feedback && a.feedback.correct === true; }).length)} · خاطئة ${escHtml(state.questions.filter(q => { const a = examAnswerFor(q); return a.feedback && a.feedback.correct === false; }).length)}
               </div>
             </div>
             <span style="display:flex; gap:6px;">
@@ -4602,7 +4696,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           ${written ? `
             <textarea id="examWrittenInput" rows="6" placeholder="اكتب إجابتك هنا..."
               ${locked ? "disabled" : ""} oninput="examWrittenInput(this.value)">${escHtml(answer.text || "")}</textarea>
-            ${state.explanationMode === "after_question" && !locked
+            ${!locked
               ? `<button class="btn btn-success" onclick="confirmExamWrittenAnswer()">تأكيد الإجابة وعرض الشرح</button>` : ""}
           ` : options.map((option, optionIndex) => {
             let cls = "";
@@ -4620,7 +4714,11 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             <div class="exam-feedback ${feedback.correct ? "is-correct" : "is-wrong"}">
               <strong>${feedback.correct ? "إجابة صحيحة، أحسنت." : "إجابة غير صحيحة."}</strong>
               ${feedback.explanation ? `<div style="margin-top:4px;">${escHtml(feedback.explanation)}</div>` : ""}
-            </div>` : ""}
+            </div>
+            <button class="btn btn-primary-glass" style="margin-top:10px;"
+              onclick="${state.index >= total - 1 ? "submitExam(false)" : `goToExamQuestion(${state.index + 1})`}">
+              ${state.index >= total - 1 ? "تسليم الاختبار وعرض النتيجة" : "السؤال التالي"}
+            </button>` : ""}
           <div class="exam-numbers" aria-label="أرقام الأسئلة">
             ${state.questions.map((item, itemIndex) => {
               const itemAnswer = examAnswerFor(item);
@@ -4658,7 +4756,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         body: JSON.stringify({ question_id: question.id, ...payload }),
       });
       const answer = { ...examAnswerFor(question), ...payload, saving: false };
-      if (state.explanationMode === "after_question" && data &&
+      if (data &&
           (data.correct !== undefined || data.correct_index !== undefined || data.explanation)) {
         answer.feedback = {
           correct: data.correct,
@@ -4679,7 +4777,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       if (current.locked || current.saving) return;
       state.answers.set(String(question.id), {
         ...current, selected_index: optionIndex,
-        saving: state.explanationMode === "after_question",
+        saving: true,
       });
       renderExamQuestion();
       try {
@@ -4687,10 +4785,8 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       } catch (e) {
         const answer = examAnswerFor(question);
         answer.saving = false;
-        if (state.explanationMode === "after_question") {
-          // لم تصل الإجابة للخادم: فك القفل حتى يقدر المستخدم يعيد المحاولة.
-          delete answer.selected_index;
-        }
+        // لم تصل الإجابة إلى الخادم: فك القفل ليعيد المستخدم المحاولة.
+        delete answer.selected_index;
         state.answers.set(String(question.id), answer);
         showToast(`تعذر حفظ الإجابة: ${e.message}`, 3800, "error");
       }
@@ -4704,7 +4800,6 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       const current = examAnswerFor(question);
       if (current.locked) return;
       state.answers.set(String(question.id), { ...current, text: value });
-      if (state.explanationMode === "after_question") return;
       clearTimeout(examWrittenSaveTimer);
       examWrittenSaveTimer = setTimeout(() => {
         if (examAttemptState !== state) return;
@@ -4894,6 +4989,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         };
       }).filter(item => item.explanation || item.correct !== undefined);
       const hasScore = result.score != null || result.percent != null;
+      const correctCount = items.filter(item => item.correct === true).length;
+      const wrongCount = items.filter(item => item.correct === false).length;
+      const unansweredCount = Math.max(0, state.questions.length - correctCount - wrongCount -
+        items.filter(item => item.correct == null && (item.answer_text || item.text)).length);
+      const elapsedSeconds = state.startedAtMs
+        ? Math.max(0, Math.round((Date.now() - state.startedAtMs) / 1000)) : null;
       document.getElementById("examRunnerSection").style.display = "none";
       document.getElementById("examRunnerSection").innerHTML = "";
       const section = document.getElementById("examResultSection");
@@ -4908,12 +5009,19 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           ${hasScore ? `
             <div class="exam-score-big">${result.score != null ? escHtml(result.score) : "—"}${result.total_mcq != null ? ` <span style="color:var(--hint); font-size:1.1rem;">/ ${escHtml(result.total_mcq)}</span>` : ""}</div>
             ${result.percent != null ? `<div style="font-weight:700;">النسبة: ${escHtml(Math.round(Number(result.percent) * 10) / 10)}٪</div>` : ""}
-            ${result.passed === true ? `<div class="exam-pass" style="margin-top:6px;">مبروك، اجتزت الاختبار.</div>`
-              : result.passed === false ? `<div class="exam-fail" style="margin-top:6px;">لم تصل لنسبة النجاح هذه المرة، راجع الشرح وحاول تاني.</div>` : ""}
-          ` : `<p style="color:var(--hint); line-height:1.7; margin:12px 0 0;">وصلت إجاباتك، والنتيجة هتظهر حسب إعدادات الاختبار.</p>`}
-          <button class="btn btn-primary-glass" style="margin-top:18px;" onclick="backToExamList()">
-            الرجوع لقائمة الاختبارات
-          </button>
+            ${result.passed === true ? `<div class="exam-pass" style="margin-top:6px;">أحسنت، لقد اجتزت الاختبار.</div>`
+              : result.passed === false ? `<div class="exam-fail" style="margin-top:6px;">لم تبلغ نسبة النجاح هذه المرة. راجع الشرح ثم حاول مرة أخرى.</div>` : ""}
+          ` : `<p style="color:var(--hint); line-height:1.7; margin:12px 0 0;">وصلت إجاباتك بنجاح.</p>`}
+          <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px;">
+            <span class="badge exam-status-published">إجابات صحيحة: ${escHtml(correctCount)}</span>
+            <span class="badge exam-status-closed">إجابات خاطئة: ${escHtml(wrongCount)}</span>
+            ${unansweredCount ? `<span class="badge">دون إجابة: ${escHtml(unansweredCount)}</span>` : ""}
+            ${elapsedSeconds != null ? `<span class="badge">الوقت المستغرق: ${escHtml(Math.floor(elapsedSeconds / 60))} دقيقة و${escHtml(elapsedSeconds % 60)} ثانية</span>` : ""}
+          </div>
+          <div class="row-actions" style="margin-top:18px;">
+            <button class="btn btn-primary-glass" onclick="backToExamList(); startExam(${safeIdArg(state.examId)});">إعادة الاختبار</button>
+            <button class="btn btn-outline" onclick="backToExamList()">العودة إلى الاختبارات والسجل</button>
+          </div>
         </div>
         ${items.length ? `<div class="card"><h3><svg class="ico"><use href="#i-eye"/></svg> مراجعة الإجابات والشرح</h3>${examReviewItemsHtml(items, byId)}</div>` : ""}`;
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
@@ -4922,6 +5030,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
     function backToExamList() {
       showExamListSections();
       loadExams({ fresh: true, silent: true }).catch(() => {});
+      loadExamHistory();
     }
 
 

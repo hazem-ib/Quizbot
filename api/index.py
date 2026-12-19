@@ -597,6 +597,8 @@ _ONLINE_EXAMS_DDL = (
     "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb",
     "ALTER TABLE online_exams ADD COLUMN IF NOT EXISTS question_seconds INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS question_seconds INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS section_title TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb",
     "CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)",
@@ -7449,6 +7451,99 @@ def list_online_exam_sections(
             "categories": categories}
 
 
+class ExamPreviewReq(BaseModel):
+    section_key: Optional[str] = None
+    excluded_categories: List[str] = Field(default_factory=list)
+
+
+@app.post("/api/exams/{exam_id}/preview-count")
+@app.post("/exams/{exam_id}/preview-count")
+def preview_online_exam_count(
+    exam_id: int,
+    req: ExamPreviewReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Live question count for the chosen lecture + categories."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    manager = _can_manage_exams(user)
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            row = _fetch_exam_row(c, exam_id, user["user_id"])
+            if not row:
+                raise HTTPException(status_code=404, detail="الاختبار الإلكتروني غير موجود.")
+            exam = _exam_dict(row, manager)
+            if not manager and exam["status"] != "published":
+                raise HTTPException(status_code=403, detail="هذا الاختبار غير متاح حالياً.")
+            rows = _fetch_exam_question_rows(c, _exam_bank_ids(row))
+    excluded = list(exam["excluded_categories"]) + _clean_category_names(
+        req.excluded_categories)
+    rows = _filter_exam_rows_by_category(rows, excluded)
+    section_key = (req.section_key or "").strip()
+    if section_key:
+        if not exam["allow_section_selection"]:
+            raise HTTPException(status_code=400, detail="اختيار المحاضرة أو العنوان غير مفعّل في هذا الاختبار.")
+        _, rows_by_key = _exam_sections(rows)
+        if section_key not in rows_by_key:
+            raise HTTPException(status_code=400, detail="المحاضرة أو العنوان المختار غير موجود. حدّث القائمة ثم حاول مرة أخرى.")
+        rows = rows_by_key[section_key]
+    snapshot = _build_exam_snapshot(rows, False, False, 0)
+    available = len(snapshot)
+    requested = exam["question_count"]
+    effective = min(requested, available) if requested > 0 else available
+    return {"available_question_count": available,
+            "effective_question_count": effective}
+
+
+@app.get("/api/exams/history")
+@app.get("/exams/history")
+def list_own_exam_history(
+    x_telegram_init_data: str = Header(default=""),
+):
+    """The signed-in user's own past attempts, newest first."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT a.id, a.exam_id, e.title, a.section_title,
+                          a.excluded_categories, a.score, a.total_mcq,
+                          a.percent, a.passed, a.started_at, a.submitted_at,
+                          a.question_seconds, e.show_result, e.status
+                   FROM online_exam_attempts a
+                   JOIN online_exams e ON e.id = a.exam_id
+                   WHERE a.user_id = %s
+                   ORDER BY a.id DESC LIMIT 100""",
+                (user["user_id"],),
+            )
+            rows = c.fetchall()
+    history = []
+    for row in rows:
+        started, submitted = _aware_dt(row[9]), _aware_dt(row[10])
+        taken = None
+        if started and submitted:
+            taken = max(0, int((submitted - started).total_seconds()))
+        show = bool(row[12])
+        history.append({
+            "attempt_id": row[0],
+            "exam_id": row[1],
+            "exam_title": row[2] or "",
+            "section_title": row[3] or "",
+            "excluded_categories": [str(v) for v in _json_list(row[4])],
+            "score": row[5] if show else None,
+            "total_mcq": row[6] if show else None,
+            "percent": (float(row[7]) if row[7] is not None else None) if show else None,
+            "passed": row[8] if show else None,
+            "started_at": _iso_dt(row[9]),
+            "submitted_at": _iso_dt(row[10]),
+            "duration_seconds": taken,
+            "question_seconds": int(row[11] or 0),
+            "exam_status": row[13],
+            "submitted": submitted is not None,
+        })
+    return {"history": history}
+
+
 
 def _build_exam_snapshot(rows, shuffle_questions, shuffle_options, question_count):
     """rows: questions columns (id, bank_id, question, opt1..4,
@@ -7641,16 +7736,14 @@ def _exam_result_response(attempt, snapshot, answers):
         "exam_id": attempt["exam_id"],
         "submitted_at": _iso_dt(attempt.get("submitted_at")),
     }
-    if not attempt.get("show_result"):
-        return result
-    result.update({
-        "score": attempt.get("score"),
-        "total_mcq": attempt.get("total_mcq"),
-        "percent": attempt.get("percent"),
-        "passed": attempt.get("passed"),
-    })
-    if attempt.get("explanation_mode") == "after_submit":
-        result["review"] = _exam_review(snapshot, answers)
+    if attempt.get("show_result"):
+        result.update({
+            "score": attempt.get("score"),
+            "total_mcq": attempt.get("total_mcq"),
+            "percent": attempt.get("percent"),
+            "passed": attempt.get("passed"),
+        })
+    result["review"] = _exam_review(snapshot, answers)
     return result
 
 
@@ -7730,19 +7823,23 @@ def start_online_exam_attempt(
                 list(exam["excluded_categories"]) + user_excluded,
             )
             section_key = (req.section_key or "").strip() if req else ""
+            section_title = ""
             if section_key:
                 if not exam["allow_section_selection"]:
                     raise HTTPException(
                         status_code=400,
                         detail="اختيار المحاضرة أو العنوان غير مفعّل في هذا الاختبار.",
                     )
-                _, rows_by_key = _exam_sections(question_rows)
+                sections_list, rows_by_key = _exam_sections(question_rows)
                 if section_key not in rows_by_key:
                     raise HTTPException(
                         status_code=400,
                         detail="المحاضرة أو العنوان المختار غير موجود. حدّث القائمة ثم حاول مرة أخرى.",
                     )
                 question_rows = rows_by_key[section_key]
+                section_title = next(
+                    (sec["title"] for sec in sections_list
+                     if sec["key"] == section_key), "")
             snapshot = _build_exam_snapshot(
                 question_rows,
                 exam["shuffle_questions"],
@@ -7773,13 +7870,16 @@ def start_online_exam_attempt(
             c.execute(
                 """INSERT INTO online_exam_attempts
                    (exam_id, user_id, user_name, questions_snapshot, answers,
-                    started_at, expires_at, question_seconds)
-                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s, %s)
+                    started_at, expires_at, question_seconds, section_title,
+                    excluded_categories)
+                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s, %s, %s,
+                           %s::jsonb)
                    RETURNING id, started_at, expires_at""",
                 (
                     exam_id, user["user_id"], user.get("name") or "مستخدم",
                     json.dumps(snapshot, ensure_ascii=False), now, expires_at,
-                    chosen_question_seconds,
+                    chosen_question_seconds, section_title,
+                    json.dumps(user_excluded, ensure_ascii=False),
                 ),
             )
             inserted = c.fetchone()
@@ -7857,8 +7957,6 @@ def answer_exam_attempt(
                 (json.dumps(answers, ensure_ascii=False), attempt_id),
             )
         conn.commit()
-    if attempt["explanation_mode"] != "after_question":
-        return {"saved": True}
     question = next(
         q for q in snapshot if q.get("id") == req.question_id
     )
@@ -7942,6 +8040,22 @@ def submit_exam_attempt(
         "passed": passed,
         "submitted_at": now,
     })
+    return _exam_result_response(attempt, snapshot, answers)
+
+
+@app.get("/api/exam_attempts/{attempt_id}/review")
+@app.get("/exam_attempts/{attempt_id}/review")
+def review_own_exam_attempt(
+    attempt_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            attempt, snapshot, answers = _load_own_attempt(c, attempt_id, user)
+    if attempt["submitted_at"] is None:
+        raise HTTPException(status_code=409, detail="لم تُسلَّم هذه المحاولة بعد.")
     return _exam_result_response(attempt, snapshot, answers)
 
 
