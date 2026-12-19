@@ -1960,6 +1960,7 @@ EXPECTED_ROUTES = {
     '/api/setup_webhook': ['POST'],
     '/api/system/diagnostics': ['GET'],
     '/api/system/diagnostics/run': ['POST'],
+    '/api/system/diagnostics/tests/run': ['POST'],
     '/api/templates': ['GET', 'POST'],
     '/api/templates/{tpl_id}': ['DELETE', 'PUT'],
     '/api/test_community': ['POST'],
@@ -2042,6 +2043,7 @@ EXPECTED_ROUTES = {
 API_ONLY_ROUTES = {
     "/api/system/diagnostics",
     "/api/system/diagnostics/run",
+    "/api/system/diagnostics/tests/run",
     "/api/export_pdf_pair/jobs/{job_id}",
     "/api/collective_quizzes",
     "/api/collective_quiz_settings",

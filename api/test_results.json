@@ -1,0 +1,10 @@
+{
+ "total": 822,
+ "passed": 822,
+ "failed": 0,
+ "errors": 0,
+ "failed_tests": [],
+ "ran_at": "2026-12-19T17:44:46.976628+00:00",
+ "duration_seconds": 14.4,
+ "source": "embedded"
+}
