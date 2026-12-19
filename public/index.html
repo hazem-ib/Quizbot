@@ -2784,83 +2784,6 @@ html.android body { background-attachment: scroll; }
       }
     }
 
-    // ================= المؤثرات الصوتية (WebAudio، بدون ملفات خارجية) =================
-    // نغمات قصيرة هادئة مولّدة برمجياً. السياق يُنشأ كسولاً عند أول تفاعل
-    // من المستخدم (سياسة autoplay)، وكل شيء ملفوف بـ try/catch حتى لا
-    // يعطّل الصوت أي تدفق في التطبيق أبداً.
-    // Sounds are always on (no toggle); clear any previously stored
-    // muted preference so earlier users hear them again.
-    try { localStorage.removeItem("quizbot_sound_enabled"); } catch (_) {}
-    let audioCtx = null;
-
-    function ensureAudioContext() {
-      try {
-        if (!audioCtx) {
-          const Ctor = window.AudioContext || window.webkitAudioContext;
-          if (!Ctor) return null;
-          audioCtx = new Ctor();
-        }
-        if (audioCtx.state === "suspended") {
-          const resumed = audioCtx.resume();
-          if (resumed && resumed.catch) resumed.catch(() => {});
-        }
-        return audioCtx;
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // نغمة واحدة: مذبذب + مغلف كسب باضمحلال أسي.
-    function playTone(ctx, { freq, endFreq, type = "sine", startAt = 0, duration = 0.15, gain = 0.06 }) {
-      const t0 = ctx.currentTime + startAt;
-      const osc = ctx.createOscillator();
-      const amp = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, t0);
-      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + duration);
-      amp.gain.setValueAtTime(0.0001, t0);
-      amp.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
-      amp.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      osc.connect(amp).connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + duration + 0.02);
-    }
-
-    function playSound(kind) {
-      try {
-        const ctx = ensureAudioContext();
-        if (!ctx) return;
-        if (kind === "tap") {
-          playTone(ctx, { freq: 740, endFreq: 620, type: "triangle", duration: 0.05, gain: 0.035 });
-        } else if (kind === "success") {
-          playTone(ctx, { freq: 659.25, duration: 0.16, gain: 0.065 });
-          playTone(ctx, { freq: 880, startAt: 0.09, duration: 0.22, gain: 0.055 });
-        } else if (kind === "complete") {
-          [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-            playTone(ctx, { freq, startAt: i * 0.07, duration: 0.18, gain: 0.05 });
-          });
-        } else if (kind === "error") {
-          playTone(ctx, { freq: 220, type: "triangle", duration: 0.16, gain: 0.055 });
-          playTone(ctx, { freq: 174.61, startAt: 0.11, type: "triangle", duration: 0.2, gain: 0.05 });
-        } else if (kind === "warning") {
-          playTone(ctx, { freq: 293.66, type: "triangle", duration: 0.14, gain: 0.05 });
-          playTone(ctx, { freq: 220, startAt: 0.1, type: "triangle", duration: 0.18, gain: 0.045 });
-        }
-      } catch (_) { /* الصوت اختياري دائماً */ }
-    }
-
-    // تهيئة الصوت عند أول إيماءة + صوت نقرة خفيف للأزرار الرئيسية فقط.
-    document.addEventListener("pointerdown", () => { ensureAudioContext(); }, { passive: true });
-    document.addEventListener("click", event => {
-      try {
-        const btn = event.target && event.target.closest
-          ? event.target.closest(".btn-primary-glass, .btn-success")
-          : null;
-        if (!btn || btn.disabled) return;
-        playSound("tap");
-      } catch (_) {}
-    });
-
     function sanitizeTelegramHtml(markup) {
       const allowedTags = new Set([
         "A", "B", "BLOCKQUOTE", "BR", "CODE", "DEL", "EM", "I", "INS",
@@ -2906,7 +2829,7 @@ html.android body { background-attachment: scroll; }
     }
 
     // kind: "success" | "complete" | "error" | "warning" | undefined (محايد)
-    // الصوت والاهتزاز يتبعان النوع؛ المحايد بلا صوت حتى لا نزعج المستخدم.
+    // الاهتزاز فقط يتبع النوع؛ لا أصوات في التطبيق.
     function showToast(msg, ms = 3200, kind) {
       let stack = document.getElementById("toastStack");
       if (!stack) {
@@ -2919,7 +2842,6 @@ html.android body { background-attachment: scroll; }
       el.className = "toast";
       el.textContent = msg;
       stack.appendChild(el);
-      if (kind) playSound(kind);
       if (tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred) {
         const haptic = kind === "error" ? "error"
           : kind === "warning" ? "warning"
@@ -3193,7 +3115,6 @@ html.android body { background-attachment: scroll; }
           select.value = opt.value;
           syncGlassSelect(select);
           closeGlassChooser();
-          try { playSound("tap"); } catch (_) {}
           try {
             if (tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged) {
               tg.HapticFeedback.selectionChanged();
@@ -3237,7 +3158,6 @@ html.android body { background-attachment: scroll; }
         const selected = list.querySelector(".glass-chooser-option.is-selected");
         if (selected) selected.scrollIntoView({ block: "center" });
       });
-      try { playSound("tap"); } catch (_) {}
     }
 
     function closeGlassChooser(instant) {
@@ -3779,7 +3699,6 @@ html.android body { background-attachment: scroll; }
       document.getElementById("swipeConfirmLabel").textContent = "اسحب للنهاية للتأكيد";
       handle.setAttribute("aria-label", `اسحب لتأكيد: ${actionLabel}`);
       content.toggleAttribute("data-danger", danger);
-      if (danger) playSound("warning");
       track.removeAttribute("data-dragging");
       track.removeAttribute("data-complete");
       setSwipeConfirmOffset(0);
@@ -5386,7 +5305,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function deleteCommunity(id) {
-      playSound("warning");
       if (!confirm("حذف هذه الوجهة؟")) return;
       const release = beginSubmit(`deleteCommunity:${id}`, null);
       if (!release) return;
@@ -5606,7 +5524,6 @@ html.android body { background-attachment: scroll; }
     async function deleteSelectedTemplate() {
       const id = parseInt(document.getElementById("tplSelect").value, 10);
       if (!id) return;
-      playSound("warning");
       if (!confirm("هل تريد حذف هذا القالب؟")) return;
       const release = beginSubmit("deleteSelectedTemplate", "btnDeleteTemplate");
       if (!release) return;
@@ -6728,7 +6645,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function deleteCollectiveQuiz(quizId) {
-      playSound("warning");
       if (!confirm("هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟")) return;
       const release = beginSubmit(`deleteCollectiveQuiz:${quizId}`, null);
       if (!release) return;
@@ -6863,7 +6779,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function removeAdmin(id) {
-      playSound("warning");
       if (!confirm("إزالة هذا المشرف؟")) return;
       const release = beginSubmit(`removeAdmin:${id}`, null);
       if (!release) return;
@@ -7010,7 +6925,6 @@ html.android body { background-attachment: scroll; }
     }
 
     async function clearAllLogs() {
-      playSound("warning");
       if (!confirm("مسح سجل النشاط بالكامل؟")) return;
       const release = beginSubmit("clearAllLogs", "btnClearLogs");
       if (!release) return;

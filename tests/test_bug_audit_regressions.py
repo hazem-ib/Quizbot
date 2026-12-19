@@ -206,13 +206,14 @@ class FrontendStaticRegressionTests(unittest.TestCase):
         self.assertIn("glass-chooser-search", self.html)
         self.assertIn('node.tagName === "SELECT"', self.html)
 
-    def test_sound_effects_always_on_without_toggle(self):
-        # Owner request: no toggle button, sounds always on, and any
-        # previously stored muted preference is cleared.
-        self.assertNotIn("soundToggleBtn", self.html)
-        self.assertNotIn("toggleSoundEffects", self.html)
-        self.assertIn("AudioContext", self.html)
-        self.assertIn('localStorage.removeItem("quizbot_sound_enabled")', self.html)
+    def test_no_sound_effects_at_all(self):
+        # Owner request (explicit reversal of the old always-on rule):
+        # all WebAudio sounds removed, and no on/off toggle either.
+        for needle in ("AudioContext", "createOscillator", "playSound",
+                       "ensureAudioContext", "quizbot_sound_enabled",
+                       "soundToggleBtn", "toggleSoundEffects"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, self.html)
 
     def test_question_list_appends_without_spacer_void(self):
         # Regression: the old sliding window used a huge bottom spacer,
