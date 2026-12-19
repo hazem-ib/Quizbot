@@ -118,16 +118,17 @@ class PdfBankExporterTests(unittest.TestCase):
         )
 
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
-            category_colors = [
-                span["color"]
-                for block in document[0].get_text("dict")["blocks"]
-                for line in block.get("lines", [])
-                for span in line.get("spans", [])
-                if span["text"] in ("Final", "Med")
-            ]
-            self.assertEqual(len(category_colors), 3)
-            self.assertEqual(category_colors[0], category_colors[2])
-            self.assertNotEqual(category_colors[0], category_colors[1])
+            # Text is emitted grouped by colour for speed, so extraction
+            # order is not reading order; compare per category instead.
+            category_colors = {}
+            for block in document[0].get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        if span["text"] in ("Final", "Med"):
+                            category_colors.setdefault(span["text"], set()).add(span["color"])
+            self.assertEqual(len(category_colors["Final"]), 1)
+            self.assertEqual(len(category_colors["Med"]), 1)
+            self.assertNotEqual(category_colors["Final"], category_colors["Med"])
 
     def test_enumeration_answer_text_is_preserved_as_one_unbroken_answer(self):
         pdf_bytes = build_bank_pdf_bytes(

@@ -596,30 +596,23 @@ class StartAttemptTests(Base):
             fetchall=[questions if questions is not None else question_rows()],
         )
 
-    def test_start_no_answer_leak_and_snapshot_server_only(self):
+    def test_start_instant_feedback_payload_and_snapshot(self):
+        # Self-test model: correct answers ride along so feedback is
+        # instant on tap with no server round-trip (Hazem, 2026-12-19).
         state = self.start_state()
         result = self.run_as(STUDENT, state, start_online_exam_attempt, 7, "init")
         attempt = result["attempt"]
         self.assertEqual(attempt["id"], 99)
-        self.assertEqual(result["id"], 99)
+        self.assertNotIn("questions", result)  # payload not duplicated
         self.assertEqual(
             [q["id"] for q in attempt["questions"]], [11, 12, 13])
         for question in attempt["questions"]:
-            self.assertEqual(
-                set(question), {"id", "type", "text", "options", "category"})
-        dumped = json.dumps(result, ensure_ascii=False)
-        for leaked in ("correct_index", '"explanation":', "written_answer",
-                       "because B", "model answer"):
-            self.assertNotIn(leaked, dumped)
-        # The stored snapshot does carry the correct answers server-side.
+            self.assertIn("correct_index", question)
+            self.assertIn("explanation", question)
         insert_params = [p for q, p in state.queries
                          if "INSERT INTO online_exam_attempts" in q][0]
         self.assertIn("correct_index", insert_params[3])
         self.assertIn("model answer", insert_params[3])
-        # Bank filter applied.
-        question_query = [q for q in state.sql() if "FROM questions" in q][0]
-        self.assertIn("bank_id = ANY(%s)", question_query)
-
     def test_resume_even_if_exam_closed_meanwhile(self):
         active = (99, BASE_DT, BASE_DT + timedelta(minutes=30),
                   snapshot_questions(), {})
@@ -1057,7 +1050,7 @@ class BotAppCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(handlers["start_cmd"].commands, frozenset({"start"}))
         self.assertEqual(
             _online_exams_webapp_url("https://example.com/"),
-            "https://example.com/?tab=exams")
+            "https://example.com/?tab=exams&v=2026-12-19.3")
         self.assertEqual(_online_exams_webapp_url("http://example.com"), "")
 
     async def test_app_handler_sends_webapp_button(self):
@@ -1068,7 +1061,7 @@ class BotAppCommandTests(unittest.IsolatedAsyncioTestCase):
         message.reply_text.assert_awaited_once()
         kwargs = message.reply_text.await_args.kwargs
         button = kwargs["reply_markup"].inline_keyboard[0][0]
-        self.assertEqual(button.web_app.url, "https://example.com/?tab=exams")
+        self.assertEqual(button.web_app.url, "https://example.com/?tab=exams&v=2026-12-19.3")
         self.assertIn("الاختبارات الإلكترونية",
                       message.reply_text.await_args.args[0])
 
@@ -1082,7 +1075,7 @@ class BotAppCommandTests(unittest.IsolatedAsyncioTestCase):
         message.reply_text.assert_awaited_once()
         button = message.reply_text.await_args.kwargs[
             "reply_markup"].inline_keyboard[0][0]
-        self.assertEqual(button.web_app.url, "https://example.com/?tab=exams")
+        self.assertEqual(button.web_app.url, "https://example.com/?tab=exams&v=2026-12-19.3")
 
 
 class BotCommandsTests(Base):

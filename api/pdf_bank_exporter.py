@@ -448,46 +448,219 @@ def build_bank_pdf_bytes(
     inner_w = content_w - 2 * card_pad_x
     question_marker_w = 30.0
 
+    # Shape batching: Page.draw_* creates a fresh Shape and commits it
+    # per call; commit re-wraps the whole page content stream, so cost
+    # grows quadratically with drawings per page (profiled: 1856 shapes
+    # for 200 questions, ~half the export time). Queue consecutive
+    # drawings into ONE Shape per page and flush before any text write
+    # (preserving exact z-order) and before page/doc assembly. The
+    # emitted path/fill/stroke operators are identical.
+    _pending_shapes: Dict[int, Tuple[fitz.Page, Any]] = {}
+
+    def _shape_for(pg: fitz.Page):
+        entry = _pending_shapes.get(id(pg))
+        if entry is None or entry[0] is not pg:
+            entry = (pg, pg.new_shape())
+            _pending_shapes[id(pg)] = entry
+        return entry[1]
+
+    def _flush_shape(pg: fitz.Page) -> None:
+        entry = _pending_shapes.pop(id(pg), None)
+        if entry is not None and entry[0] is pg:
+            entry[1].commit(True)
+
+    def _flush_all_shapes() -> None:
+        pages = []
+        for pg, _shape in list(_pending_shapes.values()):
+            if pg not in pages:
+                pages.append(pg)
+        for pg, _items in list(_pending_text.values()):
+            if pg not in pages:
+                pages.append(pg)
+        for pg, _tw, _color in list(_grouped_text.values()):
+            if pg not in pages:
+                pages.append(pg)
+        for pg in pages:
+            _flush_page(pg)
+
+    _pdf_h = 841.8900146484375  # Shape ipctm height (float32 mediabox)
+    _fmt = getattr(fitz, "_format_g", lambda v: f"{v:.10g}")
+
+    def _color_op(color, stroke: bool) -> str:
+        if color is None:
+            return ""
+        vals = " ".join(_fmt(float(c)) for c in color)
+        if len(color) == 1:
+            return f"{vals} {'G' if stroke else 'g'} "
+        return f"{vals} {'RG' if stroke else 'rg'} "
+
+    def _raw_op(pg, path: str, color, fill, width, close: bool = True) -> None:
+        # Same operators Shape.finish emits, built directly: the
+        # Point/Matrix transform machinery per vertex was the export
+        # hot spot after shape batching (profiled ~0.9s/200 questions).
+        if width == 0:
+            color = None
+        elif color is None:
+            width = 0
+        parts = ["\nq\n", path]
+        if width not in (1, 0):
+            parts.append(f"{_fmt(float(width))} w\n")
+        if close:
+            parts.append("h\n")
+        if color is not None:
+            parts.append(_color_op(color, True))
+        if fill is not None:
+            parts.append(_color_op(fill, False))
+            parts.append("B\n" if color is not None else "f\n")
+        else:
+            parts.append("S\n")
+        parts.append("Q\n")
+        _shape_for(pg).totalcont += "".join(parts)
+
+    _KAPPA = 0.55228474983
+
+    def _draw_rect(pg, rect, color=(0,), fill=None, width=1, radius=None):
+        x0, y0, x1, y1 = float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)
+        if radius is None:
+            path = (f"{_fmt(x0)} {_fmt(_pdf_h - y1)} "
+                    f"{_fmt(x1 - x0)} {_fmt(y1 - y0)} re\n")
+            _raw_op(pg, path, color, fill, width)
+            return
+        d = min(x1 - x0, y1 - y0) * float(radius)
+        k = d * _KAPPA
+        # Rounded rect, same vertex/control sequence as Shape.draw_rect
+        # (y flipped into PDF coordinates).
+        path = (
+            f"{_fmt(x0)} {_fmt(_pdf_h - y0 - d)} m\n"
+            f"{_fmt(x0)} {_fmt(_pdf_h - y1 + d)} l\n"
+            f"{_fmt(x0)} {_fmt(_pdf_h - y1 + d - k)} {_fmt(x0 + d - k)} {_fmt(_pdf_h - y1)} {_fmt(x0 + d)} {_fmt(_pdf_h - y1)} c\n"
+            f"{_fmt(x1 - d)} {_fmt(_pdf_h - y1)} l\n"
+            f"{_fmt(x1 - d + k)} {_fmt(_pdf_h - y1)} {_fmt(x1)} {_fmt(_pdf_h - y1 + d - k)} {_fmt(x1)} {_fmt(_pdf_h - y1 + d)} c\n"
+            f"{_fmt(x1)} {_fmt(_pdf_h - y0 - d)} l\n"
+            f"{_fmt(x1)} {_fmt(_pdf_h - y0 - d + k)} {_fmt(x1 - d + k)} {_fmt(_pdf_h - y0)} {_fmt(x1 - d)} {_fmt(_pdf_h - y0)} c\n"
+            f"{_fmt(x0 + d)} {_fmt(_pdf_h - y0)} l\n"
+            f"{_fmt(x0 + d - k)} {_fmt(_pdf_h - y0)} {_fmt(x0)} {_fmt(_pdf_h - y0 - d + k)} {_fmt(x0)} {_fmt(_pdf_h - y0 - d)} c\n"
+        )
+        _raw_op(pg, path, color, fill, width)
+
+    def _draw_circle(pg, center, radius, color=(0,), fill=None, width=1):
+        cx, cy, r = float(center.x), float(center.y), float(radius)
+        k = r * _KAPPA
+        top, bottom = _pdf_h - cy + r, _pdf_h - cy - r
+        mid = _pdf_h - cy
+        path = (
+            f"{_fmt(cx - r)} {_fmt(mid)} m\n"
+            f"{_fmt(cx - r)} {_fmt(mid - k)} {_fmt(cx - k)} {_fmt(bottom)} {_fmt(cx)} {_fmt(bottom)} c\n"
+            f"{_fmt(cx + k)} {_fmt(bottom)} {_fmt(cx + r)} {_fmt(mid - k)} {_fmt(cx + r)} {_fmt(mid)} c\n"
+            f"{_fmt(cx + r)} {_fmt(mid + k)} {_fmt(cx + k)} {_fmt(top)} {_fmt(cx)} {_fmt(top)} c\n"
+            f"{_fmt(cx - k)} {_fmt(top)} {_fmt(cx - r)} {_fmt(mid + k)} {_fmt(cx - r)} {_fmt(mid)} c\n"
+        )
+        _raw_op(pg, path, color, fill, width)
+
+    def _draw_line(pg, p1, p2, color=(0,), width=1):
+        path = (f"{_fmt(float(p1.x))} {_fmt(_pdf_h - float(p1.y))} m\n"
+                f"{_fmt(float(p2.x))} {_fmt(_pdf_h - float(p2.y))} l\n")
+        _raw_op(pg, path, color, None, width, close=False)
+
+    _pending_text: Dict[int, Tuple[fitz.Page, list]] = {}
+    _grouped_text: Dict[Tuple[int, Tuple[float, ...]], Tuple[fitz.Page, Any, Tuple[float, ...]]] = {}
+
+    def _flush_page(pg: fitz.Page) -> None:
+        _flush_shape(pg)
+        for key in [k for k, v in _grouped_text.items() if v[0] is pg]:
+            _, tw, color = _grouped_text.pop(key)
+            tw.write_text(pg, color=color)
+        entry = _pending_text.pop(id(pg), None)
+        if entry is not None and entry[0] is pg:
+            for tw, color in entry[1]:
+                tw.write_text(pg, color=color)
+
+    def _flush_old_pages(current: fitz.Page) -> None:
+        pages = []
+        for pg, _shape in _pending_shapes.values():
+            if pg is not current and pg not in pages:
+                pages.append(pg)
+        for pg, _items in _pending_text.values():
+            if pg is not current and pg not in pages:
+                pages.append(pg)
+        for pg, _tw, _color in _grouped_text.values():
+            if pg is not current and pg not in pages:
+                pages.append(pg)
+        while len(pages) > 2:
+            _flush_page(pages.pop(0))
+
+    def _write_text(tw, pg, color) -> None:
+        # Deferred: all shapes on the page commit first (they are card /
+        # badge / circle backgrounds), then text paints above them.
+        _flush_old_pages(pg)
+        entry = _pending_text.get(id(pg))
+        if entry is None or entry[0] is not pg:
+            entry = (pg, [])
+            _pending_text[id(pg)] = entry
+        entry[1].append((tw, color))
+
+    def _queue_text(pg, color, pos, text, font, fontsize) -> None:
+        """One TextWriter per (page, colour) instead of per line:
+        write_text merges page resources on every call."""
+        _flush_old_pages(pg)
+        key = (id(pg), tuple(color))
+        entry = _grouped_text.get(key)
+        if entry is None or entry[0] is not pg:
+            entry = (pg, fitz.TextWriter(pg.rect), tuple(color))
+            _grouped_text[key] = entry
+        entry[1].append(pos, text, font=font, fontsize=fontsize)
+
+    _tl_cache: Dict[Tuple[int, float, str], float] = {}
+
+    def _tl(font, text: str, fontsize: float) -> float:
+        key = (id(font), fontsize, text)
+        width = _tl_cache.get(key)
+        if width is None:
+            width = font.text_length(text, fontsize=fontsize)
+            if len(_tl_cache) > 20000:
+                _tl_cache.clear()
+            _tl_cache[key] = width
+        return width
+
     def _draw_question_marker(pg: fitz.Page, number: int, y: float, is_ar: bool) -> None:
         text = str(number)
-        marker_w = max(24.0, font_bold.text_length(text, fontsize=8.5) + 8.0)
+        marker_w = max(24.0, _tl(font_bold, text, 8.5) + 8.0)
         marker_h = 17.0
         x = (
             page_w - margin_x - card_pad_x - marker_w
             if is_ar
             else margin_x + card_pad_x
         )
-        pg.draw_rect(
+        _draw_rect(pg, 
             fitz.Rect(x, y, x + marker_w, y + marker_h),
             color=col_q_num,
             fill=col_badge,
             width=0.6,
             radius=0.42,
         )
-        text_w = font_bold.text_length(text, fontsize=8.5)
-        tw = fitz.TextWriter(pg.rect)
-        tw.append((x + (marker_w - text_w) / 2.0, y + 11.5), text, font=font_bold, fontsize=8.5)
-        tw.write_text(pg, color=col_badge_text)
+        text_w = _tl(font_bold, text, 8.5)
+        _queue_text(pg, col_badge_text, (x + (marker_w - text_w) / 2.0, y + 11.5), text, font_bold, 8.5)
 
     clean_bank_name = _sanitize_glyphs(str(bank_name or "Question Bank")).strip()
     bank_is_ar = _is_arabic_dominant(clean_bank_name)
     category_colors = _category_colors(questions)
 
     def _create_blank_page(target_doc: fitz.Document, show_running: bool = True) -> Tuple[fitz.Page, float]:
+        # Page objects expire when the document grows: paint the
+        # previous page's queued shapes/text before creating the next.
+        _flush_all_shapes()
         pg = target_doc.new_page(width=page_w, height=page_h)
         if col_page_bg != (1.0, 1.0, 1.0):
-            pg.draw_rect(fitz.Rect(0, 0, page_w, page_h), color=None, fill=col_page_bg)
+            _draw_rect(pg, fitz.Rect(0, 0, page_w, page_h), color=None, fill=col_page_bg)
         y_cur = margin_top
         if show_running and running_header_text:
             rh_text = running_header_text
             rh_shaped = _shape_single_line(rh_text)
-            while rh_text and font_reg.text_length(rh_shaped, fontsize=8.5) > content_w:
+            while rh_text and _tl(font_reg, rh_shaped, 8.5) > content_w:
                 rh_text = rh_text[:-1].rstrip()
                 rh_shaped = _shape_single_line(rh_text + "…") if rh_text else ""
-            rh_tw = fitz.TextWriter(pg.rect)
-            rh_w = font_reg.text_length(rh_shaped, fontsize=8.5)
-            rh_tw.append(((page_w - rh_w) / 2.0, y_cur - 12.0), rh_shaped, font=font_reg, fontsize=8.5)
-            rh_tw.write_text(pg, color=(0.45, 0.50, 0.58))
+            rh_w = _tl(font_reg, rh_shaped, 8.5)
+            _queue_text(pg, (0.45, 0.50, 0.58), ((page_w - rh_w) / 2.0, y_cur - 12.0), rh_shaped, font_reg, 8.5)
         return pg, y_cur
 
     # A "row" is (height, draw_fn) where draw_fn(page, row_top_y) paints that
@@ -599,10 +772,7 @@ def build_bank_pdf_bytes(
 
         def _draw(pg: fitz.Page, row_y: float, _s=shaped, _f=font, _sz=size,
                   _c=color, _x=x_for_width, _o=offset) -> None:
-            tw = fitz.TextWriter(pg.rect)
-            tw.append((_x(_f.text_length(_s, fontsize=_sz)), row_y + _o),
-                      _s, font=_f, fontsize=_sz)
-            tw.write_text(pg, color=_c)
+            _queue_text(pg, _c, (_x(_tl(_f, _s, _sz)), row_y + _o), _s, _f, _sz)
 
         return (line_h, _draw)
 
@@ -636,9 +806,9 @@ def build_bank_pdf_bytes(
 
         def _cover_bg(seg_pg: fitz.Page, rect: fitz.Rect, is_first: bool, is_last: bool) -> None:
             if cover_bordered:
-                seg_pg.draw_rect(rect, color=cover_color, fill=col_sec_bg, width=1.2, radius=0.08)
+                _draw_rect(seg_pg, rect, color=cover_color, fill=col_sec_bg, width=1.2, radius=0.08)
             elif is_last:
-                seg_pg.draw_line(
+                _draw_line(seg_pg, 
                     fitz.Point(margin_x, rect.y1),
                     fitz.Point(page_w - margin_x, rect.y1),
                     color=cover_color,
@@ -692,7 +862,7 @@ def build_bank_pdf_bytes(
 
         def _heading_bg(seg_pg: fitz.Page, rect: fitz.Rect, is_first: bool, is_last: bool) -> None:
             if h_border:
-                seg_pg.draw_rect(
+                _draw_rect(seg_pg, 
                     rect, color=h_col, fill=col_sec_bg, width=0.9, radius=0.08,
                 )
 
@@ -714,12 +884,12 @@ def build_bank_pdf_bytes(
         max_badge_w = inner_w * 0.45
         text = cat_raw
         shaped = _shape_single_line(text)
-        while text and font_bold.text_length(shaped, fontsize=cat_size) + 16.0 > max_badge_w:
+        while text and _tl(font_bold, shaped, cat_size) + 16.0 > max_badge_w:
             text = text[:-1].rstrip()
             shaped = _shape_single_line(text + "…") if text else ""
         if not text:
             return 0.0, "", bg, fg
-        return font_bold.text_length(shaped, fontsize=cat_size) + 16.0, shaped, bg, fg
+        return _tl(font_bold, shaped, cat_size) + 16.0, shaped, bg, fg
 
     def _question_rows(q_shaped_lines: List[str], q_is_ar: bool) -> List[_Row]:
         if not q_shaped_lines:
@@ -728,13 +898,11 @@ def build_bank_pdf_bytes(
         for line_str in q_shaped_lines:
             def _draw(pg: fitz.Page, row_y: float, _s=line_str) -> None:
                 if q_is_ar:
-                    lw = font_reg.text_length(_s, fontsize=body_size)
+                    lw = _tl(font_reg, _s, body_size)
                     lx = page_w - margin_x - card_pad_x - question_marker_w - lw
                 else:
                     lx = margin_x + card_pad_x + question_marker_w
-                tw = fitz.TextWriter(pg.rect)
-                tw.append((lx, row_y + body_size), _s, font=font_reg, fontsize=body_size)
-                tw.write_text(pg, color=col_text)
+                _queue_text(pg, col_text, (lx, row_y + body_size), _s, font_reg, body_size)
 
             rows.append((line_height, _draw))
         return rows
@@ -753,7 +921,7 @@ def build_bank_pdf_bytes(
                       _extra=extra_top) -> None:
                 text_top = row_y
                 if _first:
-                    pg.draw_line(
+                    _draw_line(pg, 
                         fitz.Point(margin_x + card_pad_x, row_y + _extra - 5.0),
                         fitz.Point(page_w - margin_x - card_pad_x, row_y + _extra - 5.0),
                         color=col_card_border,
@@ -761,13 +929,11 @@ def build_bank_pdf_bytes(
                     )
                     text_top = row_y + _extra
                 if expl_is_ar:
-                    ew = font_reg.text_length(_s, fontsize=expl_size)
+                    ew = _tl(font_reg, _s, expl_size)
                     ex_x = page_w - margin_x - card_pad_x - ew
                 else:
                     ex_x = margin_x + card_pad_x
-                tw = fitz.TextWriter(pg.rect)
-                tw.append((ex_x, text_top + expl_size), _s, font=font_reg, fontsize=expl_size)
-                tw.write_text(pg, color=(0.30, 0.35, 0.42))
+                _queue_text(pg, (0.30, 0.35, 0.42), (ex_x, text_top + expl_size), _s, font_reg, expl_size)
 
             rows.append((expl_line_height + extra_top, _draw))
         rows.append((1.0, None))
@@ -784,7 +950,7 @@ def build_bank_pdf_bytes(
         badge_w, badge_shaped, badge_bg, badge_fg = badge
 
         def _card_bg(seg_pg: fitz.Page, rect: fitz.Rect, is_first: bool, is_last: bool) -> None:
-            seg_pg.draw_rect(
+            _draw_rect(seg_pg, 
                 rect, color=col_card_border, fill=col_card_bg, width=0.9, radius=0.06,
             )
             if not is_first:
@@ -797,16 +963,11 @@ def build_bank_pdf_bytes(
                 else:
                     px = page_w - margin_x - card_pad_x - badge_w
                 py = rect.y0 + card_pad_y + 1.0
-                seg_pg.draw_rect(
+                _draw_rect(seg_pg, 
                     fitz.Rect(px, py, px + badge_w, py + pill_h),
                     color=badge_fg, fill=badge_bg, width=0.6, radius=0.4,
                 )
-                ctw = fitz.TextWriter(seg_pg.rect)
-                ctw.append(
-                    (px + 8.0, py + cat_size + 1.5), badge_shaped,
-                    font=font_bold, fontsize=cat_size,
-                )
-                ctw.write_text(seg_pg, color=badge_fg)
+                _queue_text(seg_pg, badge_fg, (px + 8.0, py + cat_size + 1.5), badge_shaped, font_bold, cat_size)
 
         return _render_box_rows(
             pg, y_start, rows, _card_bg,
@@ -872,18 +1033,18 @@ def build_bank_pdf_bytes(
                 def _sec_bg(seg_pg: fitz.Page, rect: fitz.Rect,
                             is_first: bool, is_last: bool) -> None:
                     if sec_bordered:
-                        seg_pg.draw_rect(
+                        _draw_rect(seg_pg, 
                             rect, color=col_sec_border, fill=col_sec_bg,
                             width=1.1, radius=0.14,
                         )
                     else:
-                        seg_pg.draw_rect(rect, color=None, fill=col_sec_bg, radius=0.14)
+                        _draw_rect(seg_pg, rect, color=None, fill=col_sec_bg, radius=0.14)
                     # Accent side bars for visual polish
-                    seg_pg.draw_rect(
+                    _draw_rect(seg_pg, 
                         fitz.Rect(margin_x, rect.y0 + 4.0, margin_x + 3.5, rect.y1 - 4.0),
                         color=None, fill=col_q_num, radius=0.5,
                     )
-                    seg_pg.draw_rect(
+                    _draw_rect(seg_pg, 
                         fitz.Rect(page_w - margin_x - 3.5, rect.y0 + 4.0,
                                   page_w - margin_x, rect.y1 - 4.0),
                         color=None, fill=col_q_num, radius=0.5,
@@ -960,37 +1121,34 @@ def build_bank_pdf_bytes(
                         box_x0 = margin_x + card_pad_x
                         box_x1 = page_w - margin_x - card_pad_x
                         box_top = row_y + (6.0 if _first else 0.0)
-                        pg.draw_rect(
+                        _draw_rect(pg, 
                             fitz.Rect(box_x0, box_top, box_x1,
                                       row_y + opt_line_height + _pad),
                             color=None, fill=(0.969, 0.973, 0.973),
                         )
-                        pg.draw_line(fitz.Point(box_x0, box_top),
+                        _draw_line(pg, fitz.Point(box_x0, box_top),
                                      fitz.Point(box_x0, row_y + opt_line_height + _pad),
                                      color=col_card_border, width=0.8)
-                        pg.draw_line(fitz.Point(box_x1, box_top),
+                        _draw_line(pg, fitz.Point(box_x1, box_top),
                                      fitz.Point(box_x1, row_y + opt_line_height + _pad),
                                      color=col_card_border, width=0.8)
                         if _first:
-                            pg.draw_line(fitz.Point(box_x0, box_top),
+                            _draw_line(pg, fitz.Point(box_x0, box_top),
                                          fitz.Point(box_x1, box_top),
                                          color=col_card_border, width=0.8)
                         if _last:
-                            pg.draw_line(
+                            _draw_line(pg, 
                                 fitz.Point(box_x0, row_y + opt_line_height + _pad),
                                 fitz.Point(box_x1, row_y + opt_line_height + _pad),
                                 color=col_card_border, width=0.8,
                             )
                         text_top = row_y + (11.0 if _first else 0.0)
                         if _ar:
-                            aw = font_reg.text_length(_s, fontsize=opt_size)
+                            aw = _tl(font_reg, _s, opt_size)
                             ax = page_w - margin_x - card_pad_x - 8.0 - aw
                         else:
                             ax = margin_x + card_pad_x + 8.0
-                        tw = fitz.TextWriter(pg.rect)
-                        tw.append((ax, text_top + opt_size), _s,
-                                  font=font_reg, fontsize=opt_size)
-                        tw.write_text(pg, color=col_answer)
+                        _queue_text(pg, col_answer, (ax, text_top + opt_size), _s, font_reg, opt_size)
 
                     rows.append((opt_line_height + pad_in_row, _draw_ans))
 
@@ -1070,30 +1228,23 @@ def build_bank_pdf_bytes(
                         circle_cy = row_y + opt_size * 0.65
                         circle_fill = col_answer if _corr else col_badge
                         circle_txt_col = (1.0, 1.0, 1.0) if _corr else col_badge_text
-                        pg.draw_circle(
+                        _draw_circle(pg, 
                             fitz.Point(circle_cx, circle_cy), 8.0,
                             color=None, fill=circle_fill,
                         )
-                        lw_let = font_bold.text_length(_letter, fontsize=8.0)
-                        let_tw = fitz.TextWriter(pg.rect)
-                        let_tw.append(
-                            (circle_cx - lw_let / 2.0, circle_cy + 2.7), _letter,
-                            font=font_bold, fontsize=8.0,
-                        )
-                        let_tw.write_text(pg, color=circle_txt_col)
+                        lw_let = _tl(font_bold, _letter, 8.0)
+                        _queue_text(pg, circle_txt_col, (circle_cx - lw_let / 2.0, circle_cy + 2.7), _letter, font_bold, 8.0)
                     if _s:
                         if _ar:
-                            lw = _font.text_length(_s, fontsize=opt_size)
+                            lw = _tl(_font, _s, opt_size)
                             ox = page_w - margin_x - card_pad_x - badge_col_w - lw
                         else:
                             ox = margin_x + card_pad_x + badge_col_w
                         oy = row_y + opt_size
-                        tw = fitz.TextWriter(pg.rect)
-                        tw.append((ox, oy), _s, font=_font, fontsize=opt_size)
-                        tw.write_text(pg, color=col_answer if _corr else col_text)
+                        _queue_text(pg, col_answer if _corr else col_text, (ox, oy), _s, _font, opt_size)
                         if _corr and correct_underline:
-                            uw = _font.text_length(_s, fontsize=opt_size)
-                            pg.draw_line(
+                            uw = _tl(_font, _s, opt_size)
+                            _draw_line(pg, 
                                 fitz.Point(ox, oy + 2.2),
                                 fitz.Point(ox + uw, oy + 2.2),
                                 color=col_answer, width=1.0,
@@ -1163,7 +1314,7 @@ def build_bank_pdf_bytes(
             y_pos = y_top
             if include_banner:
                 banner_h = 28.0
-                pg.draw_rect(
+                _draw_rect(pg, 
                     fitz.Rect(tbl_x0, y_pos, tbl_x1, y_pos + banner_h),
                     color=col_q_num,
                     fill=col_q_num,
@@ -1176,29 +1327,27 @@ def build_bank_pdf_bytes(
                 # Shrink, then truncate, so a long index title cannot
                 # overflow the banner / page.
                 while (
-                    font_bold.text_length(ih_shaped, fontsize=ih_sz) > tbl_w - 16.0
+                    _tl(font_bold, ih_shaped, ih_sz) > tbl_w - 16.0
                     and ih_sz > 7.0
                 ):
                     ih_sz -= 0.5
                 while (
                     ih_text
-                    and font_bold.text_length(ih_shaped, fontsize=ih_sz) > tbl_w - 16.0
+                    and _tl(font_bold, ih_shaped, ih_sz) > tbl_w - 16.0
                 ):
                     ih_text = ih_text[:-1].rstrip()
                     ih_shaped = _shape_single_line(ih_text + "…") if ih_text else ""
-                ih_w = font_bold.text_length(ih_shaped, fontsize=ih_sz)
-                ihtw = fitz.TextWriter(pg.rect)
-                ihtw.append(((page_w - ih_w) / 2.0, y_pos + 18.0), ih_shaped, font=font_bold, fontsize=ih_sz)
-                ihtw.write_text(pg, color=(1.0, 1.0, 1.0))
+                ih_w = _tl(font_bold, ih_shaped, ih_sz)
+                _queue_text(pg, (1.0, 1.0, 1.0), ((page_w - ih_w) / 2.0, y_pos + 18.0), ih_shaped, font_bold, ih_sz)
                 y_pos += banner_h + 6.0
 
             # Table Column Header Row
             th_h = 25.0
             th_rect = fitz.Rect(tbl_x0, y_pos, tbl_x1, y_pos + th_h)
-            pg.draw_rect(th_rect, color=col_sec_border, fill=col_sec_bg, width=0.85)
+            _draw_rect(pg, th_rect, color=col_sec_border, fill=col_sec_bg, width=0.85)
 
             for dx in dividers:
-                pg.draw_line(
+                _draw_line(pg, 
                     fitz.Point(dx, y_pos),
                     fitz.Point(dx, y_pos + th_h),
                     color=col_sec_border,
@@ -1214,7 +1363,7 @@ def build_bank_pdf_bytes(
             htw = fitz.TextWriter(pg.rect)
             for cx0, cx1, lbl, align in cols_meta:
                 sh = _shape_single_line(lbl)
-                lw = font_bold.text_length(sh, fontsize=9.2)
+                lw = _tl(font_bold, sh, 9.2)
                 if align == "center":
                     tx = cx0 + ((cx1 - cx0) - lw) / 2.0
                 elif align == "right":
@@ -1222,7 +1371,7 @@ def build_bank_pdf_bytes(
                 else:
                     tx = cx0 + 10.0
                 htw.append((tx, y_pos + 16.2), sh, font=font_bold, fontsize=9.2)
-            htw.write_text(pg, color=col_sec_text)
+            _write_text(htw, pg, col_sec_text)
 
             return y_pos + th_h
 
@@ -1251,11 +1400,11 @@ def build_bank_pdf_bytes(
 
             row_rect = fitz.Rect(tbl_x0, iy, tbl_x1, iy + row_h)
             row_fill = col_card_bg if (t_idx % 2 == 1) else col_page_bg
-            idx_page.draw_rect(row_rect, color=col_card_border, fill=row_fill, width=0.65)
+            _draw_rect(idx_page, row_rect, color=col_card_border, fill=row_fill, width=0.65)
 
             # Vertical column borders
             for dx in dividers:
-                idx_page.draw_line(
+                _draw_line(idx_page, 
                     fitz.Point(dx, iy),
                     fitz.Point(dx, iy + row_h),
                     color=col_card_border,
@@ -1264,7 +1413,7 @@ def build_bank_pdf_bytes(
 
             # Column 1: Serial Number (#)
             n_str = str(t_idx)
-            nw = font_bold.text_length(n_str, fontsize=9.0)
+            nw = _tl(font_bold, n_str, 9.0)
             ntw = fitz.TextWriter(idx_page.rect)
             ntw.append(
                 (c_num_x0 + (col_num_w - nw) / 2.0, iy + (row_h / 2.0) + 3.2),
@@ -1272,7 +1421,7 @@ def build_bank_pdf_bytes(
                 font=font_bold,
                 fontsize=9.0,
             )
-            ntw.write_text(idx_page, color=col_badge_text)
+            _write_text(ntw, idx_page, col_badge_text)
 
             # Column 2: Lecture Title
             title_is_ar = _is_arabic_dominant(entry["title"])
@@ -1281,18 +1430,18 @@ def build_bank_pdf_bytes(
             ttw = fitz.TextWriter(idx_page.rect)
             for ln in t_lines:
                 sh = _shape_single_line(ln)
-                lw = font_bold.text_length(sh, fontsize=row_font_sz)
+                lw = _tl(font_bold, sh, row_font_sz)
                 if title_is_ar or idx_is_ar:
                     tx = c_title_x1 - cell_pad_x - lw
                 else:
                     tx = c_title_x0 + cell_pad_x
                 ttw.append((tx, ty), sh, font=font_bold, fontsize=row_font_sz)
                 ty += row_lh
-            ttw.write_text(idx_page, color=col_text)
+            _write_text(ttw, idx_page, col_text)
 
             # Column 3: Question Count inside this lecture
             q_cnt_str = str(entry.get("q_count", 0))
-            qw = font_reg.text_length(q_cnt_str, fontsize=9.0)
+            qw = _tl(font_reg, q_cnt_str, 9.0)
             qtw = fitz.TextWriter(idx_page.rect)
             qtw.append(
                 (c_qs_x0 + (col_qs_w - qw) / 2.0, iy + (row_h / 2.0) + 3.2),
@@ -1300,7 +1449,7 @@ def build_bank_pdf_bytes(
                 font=font_reg,
                 fontsize=9.0,
             )
-            qtw.write_text(idx_page, color=(0.35, 0.42, 0.50))
+            _write_text(qtw, idx_page, (0.35, 0.42, 0.50))
 
             # Save link spec to resolve exact page number after index page count is finalized
             link_specs.append({
@@ -1315,6 +1464,7 @@ def build_bank_pdf_bytes(
             iy += row_h
 
         index_page_count = len(final_doc)
+        _flush_all_shapes()
         final_doc.insert_pdf(content_doc)
 
         # Paint exact destination page numbers into the Page cell and attach clickable internal links
@@ -1325,7 +1475,7 @@ def build_bank_pdf_bytes(
             r = spec["rect"]
             p_pg = final_doc[spec["idx_page_num"]]
 
-            pw = font_bold.text_length(pg_txt, fontsize=9.2)
+            pw = _tl(font_bold, pg_txt, 9.2)
             cell_w = spec["pg_x1"] - spec["pg_x0"]
             ptw = fitz.TextWriter(p_pg.rect)
             ptw.append(
@@ -1334,7 +1484,7 @@ def build_bank_pdf_bytes(
                 font=font_bold,
                 fontsize=9.2,
             )
-            ptw.write_text(p_pg, color=col_q_num)
+            _write_text(ptw, p_pg, col_q_num)
 
             p_pg.insert_link({
                 "kind": fitz.LINK_GOTO,
@@ -1342,7 +1492,9 @@ def build_bank_pdf_bytes(
                 "page": dest_page_0,
                 "to": fitz.Point(0, spec["target_y"]),
             })
+            _flush_all_shapes()
     else:
+        _flush_all_shapes()
         final_doc.insert_pdf(content_doc)
 
     content_doc.close()
@@ -1352,13 +1504,13 @@ def build_bank_pdf_bytes(
         progress_x = margin_x + 82.0
         progress_w = page_w - 2 * margin_x - 164.0
         progress_y = page_h - 35.0
-        pg.draw_rect(
+        _draw_rect(pg, 
             fitz.Rect(progress_x, progress_y, progress_x + progress_w, progress_y + 3.0),
             color=None,
             fill=col_card_border,
         )
         progress_ratio = p_num / max(1, total_p)
-        pg.draw_rect(
+        _draw_rect(pg, 
             fitz.Rect(
                 progress_x,
                 progress_y,
@@ -1369,7 +1521,7 @@ def build_bank_pdf_bytes(
             fill=col_q_num,
         )
         y_line = page_h - 28.0
-        pg.draw_line(
+        _draw_line(pg, 
             fitz.Point(margin_x + 8.0, y_line),
             fitz.Point(page_w - margin_x - 8.0, y_line),
             color=col_card_border,
@@ -1377,13 +1529,13 @@ def build_bank_pdf_bytes(
         )
 
         page_badge_str = _shape_single_line(f"{p_num} / {total_p}")
-        badge_w = max(46.0, font_bold.text_length(page_badge_str, fontsize=8.5) + 18.0)
+        badge_w = max(46.0, _tl(font_bold, page_badge_str, 8.5) + 18.0)
         badge_h = 16.0
         badge_x = (page_w - badge_w) / 2.0
         badge_y = page_h - 22.0
 
         badge_rect = fitz.Rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h)
-        pg.draw_rect(
+        _draw_rect(pg, 
             badge_rect,
             color=col_card_border,
             fill=col_card_bg,
@@ -1391,7 +1543,7 @@ def build_bank_pdf_bytes(
             radius=0.45,
         )
 
-        txt_w = font_bold.text_length(page_badge_str, fontsize=8.5)
+        txt_w = _tl(font_bold, page_badge_str, 8.5)
         page_tw = fitz.TextWriter(pg.rect)
         page_tw.append(
             (badge_x + (badge_w - txt_w) / 2.0, badge_y + 11.2),
@@ -1399,12 +1551,14 @@ def build_bank_pdf_bytes(
             font=font_bold,
             fontsize=8.5,
         )
-        page_tw.write_text(pg, color=col_badge_text)
+        _write_text(page_tw, pg, col_badge_text)
 
     total_pages = len(final_doc)
     for p_idx in range(total_pages):
         _draw_footer(final_doc[p_idx], p_idx + 1, total_pages)
+        _flush_all_shapes()
 
+    _flush_all_shapes()
     pdf_bytes = final_doc.tobytes(garbage=4, deflate=True, clean=True)
     final_doc.close()
     return pdf_bytes
