@@ -2251,6 +2251,29 @@ def serve_liquid_glass():
     return Response(status_code=404)
 
 
+@app.get("/site-bg.css")
+def serve_site_bg_css():
+    """Spotlight background artwork as embedded data URIs in CSS,
+    served locally with a long cache."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (
+        os.path.join(here, "public", "site-bg.css"),
+        os.path.join(here, "..", "public", "site-bg.css"),
+        os.path.join(here, "site-bg.css"),
+    ):
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        return Response(
+            content=raw,
+            media_type="text/css; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+    return Response(status_code=404)
+
+
 @app.get("/", response_class=HTMLResponse)
 def serve_home(request: Request = None):
     entry = _load_home_page()

@@ -2467,6 +2467,8 @@ PR11_FORBIDDEN = [
 ALLOWED_KEYFRAMES = {
     "loaderSpin", "authProgress", "sheetUp", "progressPulse",
     "skeletonShimmer", "progressFadeIn", "progressCardIn",
+    # Hazem explicitly requested the background sway + light particles.
+    "site-bg-sway", "site-bg-particles",
 }
 
 
