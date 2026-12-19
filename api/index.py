@@ -8371,6 +8371,49 @@ def save_exam_attempt_progress(
     return {"saved": True, "current_index": index}
 
 
+class HistoryDeleteReq(BaseModel):
+    all: bool = False
+    attempt_ids: list = []
+
+
+@app.post("/api/exams/history/delete")
+@app.post("/exams/history/delete")
+def delete_exam_history(
+    req: HistoryDeleteReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Delete all or selected attempts, only ever the user's own."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    ids = []
+    for value in (req.attempt_ids or [])[:2000]:
+        if isinstance(value, bool):
+            continue
+        try:
+            ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not req.all and not ids:
+        raise HTTPException(status_code=400, detail="اختر محاولة واحدة على الأقل للحذف.")
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            if req.all:
+                c.execute(
+                    """DELETE FROM online_exam_attempts
+                       WHERE user_id = %s RETURNING id""",
+                    (user["user_id"],),
+                )
+            else:
+                c.execute(
+                    """DELETE FROM online_exam_attempts
+                       WHERE user_id = %s AND id = ANY(%s) RETURNING id""",
+                    (user["user_id"], ids),
+                )
+            deleted = len(c.fetchall())
+        conn.commit()
+    return {"deleted": deleted}
+
+
 @app.delete("/api/exam_attempts/{attempt_id}")
 @app.delete("/exam_attempts/{attempt_id}")
 def discard_exam_attempt(
@@ -8453,6 +8496,7 @@ def save_question(
 
 class SavedQuizReq(BaseModel):
     question_seconds: int = 0
+    duration_minutes: int = 0
 
 
 @app.post("/api/saved-questions/attempt")
@@ -8470,7 +8514,9 @@ def start_saved_questions_quiz(
     user = verify_user(x_telegram_init_data)
     _ensure_online_exams_schema()
     question_seconds = max(0, min(3600, int(req.question_seconds or 0))) if req else 0
+    duration_minutes = max(0, min(1440, int(req.duration_minutes or 0))) if req else 0
     now = _exam_now()
+    expires_at = now + timedelta(minutes=duration_minutes) if duration_minutes else None
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute(
@@ -8518,19 +8564,20 @@ def start_saved_questions_quiz(
                    (exam_id, user_id, user_name, questions_snapshot, answers,
                     started_at, expires_at, question_seconds, section_title,
                     excluded_categories)
-                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, NULL, %s,
+                   VALUES (%s, %s, %s, %s::jsonb, '{}'::jsonb, %s, %s, %s,
                            'الأسئلة المحفوظة', '[]'::jsonb)
                    RETURNING id, started_at, expires_at""",
                 (
                     exam_id, user["user_id"], user.get("name") or "مستخدم",
                     json.dumps(snapshot, ensure_ascii=False), now,
-                    question_seconds,
+                    expires_at, question_seconds,
                 ),
             )
             inserted = c.fetchone()
         conn.commit()
     exam = {
-        "id": exam_id, "title": "الأسئلة المحفوظة", "duration_minutes": 0,
+        "id": exam_id, "title": "الأسئلة المحفوظة",
+        "duration_minutes": duration_minutes,
         "question_seconds": question_seconds,
         "explanation_mode": "after_question", "show_result": True,
     }
