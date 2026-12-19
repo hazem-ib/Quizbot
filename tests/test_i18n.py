@@ -422,3 +422,13 @@ class NoArabicLeftAuditTests(unittest.TestCase):
                if arabic.search(v) and "\\" not in v
                and v != "٠١٢٣٤٥٦٧٨٩" and "مشرف" not in v}
         self.assertEqual(bad, {})
+
+
+class GlassPopupTests(unittest.TestCase):
+    def test_no_native_browser_popups(self):
+        import re
+        html = read("public", "index.html")
+        self.assertIsNone(re.search(r"(?<![\w.])(alert|confirm|prompt)\s*\(", html))
+        self.assertIn('id="glassPromptModal"', html)
+        self.assertIn("function requestGlassPrompt", html)
+        self.assertIn("requestSwipeConfirmation", html)

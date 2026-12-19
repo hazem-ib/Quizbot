@@ -972,6 +972,9 @@ input:focus, select:focus, textarea:focus {
 .swipe-confirm-track[data-dragging] .swipe-confirm-handle { transition: none; }
 .swipe-confirm-track[data-complete] .swipe-confirm-label { color: var(--text); }
 .swipe-confirm-cancel { width: 100%; }
+.glass-prompt-input { width: 100%; margin-bottom: 14px; }
+.glass-prompt-actions { display: flex; gap: 10px; }
+.glass-prompt-actions .btn { flex: 1; }
 @media (prefers-reduced-motion: reduce) {
   .swipe-confirm-fill, .swipe-confirm-label, .swipe-confirm-handle { transition: none; }
 }
@@ -2469,6 +2472,22 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         </button>
       </div>
       <button type="button" class="btn btn-outline swipe-confirm-cancel" id="swipeConfirmCancel">إلغاء</button>
+    </div>
+  </div>
+
+  <div id="glassPromptModal" class="modal swipe-confirm-modal">
+    <div class="modal-content swipe-confirm-content" role="dialog" aria-modal="true"
+      aria-labelledby="glassPromptTitle" aria-describedby="glassPromptMessage">
+      <div class="swipe-confirm-icon" aria-hidden="true">
+        <svg class="ico ico-lg"><use href="#i-edit"/></svg>
+      </div>
+      <h3 id="glassPromptTitle">تأكيد العملية</h3>
+      <p class="swipe-confirm-message" id="glassPromptMessage"></p>
+      <input type="text" id="glassPromptInput" class="glass-prompt-input" autocomplete="off" />
+      <div class="glass-prompt-actions">
+        <button type="button" class="btn btn-outline" id="glassPromptCancel">إلغاء</button>
+        <button type="button" class="btn btn-primary-glass" id="glassPromptConfirm">حفظ</button>
+      </div>
     </div>
   </div>
 
@@ -5799,6 +5818,42 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
       }
     });
 
+    // Custom Liquid Glass input popup (never a native browser popup).
+    let glassPromptResolver = null;
+    function finishGlassPrompt(value) {
+      if (!glassPromptResolver) return;
+      const resolve = glassPromptResolver;
+      glassPromptResolver = null;
+      closeModal("glassPromptModal");
+      resolve(value);
+    }
+    function requestGlassPrompt({ title, message, value = "", actionLabel = "حفظ", readOnly = false }) {
+      if (glassPromptResolver) return Promise.resolve(null);
+      document.getElementById("glassPromptTitle").textContent = title;
+      document.getElementById("glassPromptMessage").textContent = message;
+      document.getElementById("glassPromptConfirm").textContent = actionLabel;
+      const input = document.getElementById("glassPromptInput");
+      input.value = value;
+      input.readOnly = readOnly;
+      input.style.direction = readOnly ? "ltr" : "";
+      input.style.textAlign = readOnly ? "left" : "";
+      openModal("glassPromptModal");
+      return new Promise(resolve => {
+        glassPromptResolver = resolve;
+        requestAnimationFrame(() => { input.focus(); input.select(); });
+      });
+    }
+    document.getElementById("glassPromptCancel").addEventListener("click", () => finishGlassPrompt(null));
+    document.getElementById("glassPromptConfirm").addEventListener("click", () =>
+      finishGlassPrompt(document.getElementById("glassPromptInput").value));
+    document.getElementById("glassPromptInput").addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); finishGlassPrompt(event.target.value); }
+      if (event.key === "Escape") { event.preventDefault(); finishGlassPrompt(null); }
+    });
+    document.getElementById("glassPromptModal").addEventListener("click", event => {
+      if (event.target.id === "glassPromptModal") finishGlassPrompt(null);
+    });
+
     async function loadBanks(options = {}) {
       const token = nextLoadToken("banks");
       const list = document.getElementById("banksList");
@@ -6350,7 +6405,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     async function renameCurrentBank() {
-      const newName = prompt("أدخل الاسم الجديد للبنك:", currentBankName);
+      const newName = await requestGlassPrompt({ title: "إعادة تسمية البنك", message: "أدخل الاسم الجديد للبنك:", value: currentBankName, actionLabel: "حفظ" });
       if (!newName || newName.trim() === currentBankName) return;
       const release = beginSubmit("renameCurrentBank", "btnRenameBank");
       if (!release) return;
@@ -7332,7 +7387,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     async function deleteCommunity(id) {
-      if (!confirm("حذف هذه الوجهة؟")) return;
+      if (!await requestSwipeConfirmation({ title: "حذف الوجهة", message: "حذف هذه الوجهة؟", actionLabel: "حذف الوجهة", danger: true })) return;
       const release = beginSubmit(`deleteCommunity:${id}`, null);
       if (!release) return;
       try {
@@ -8123,7 +8178,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
         try { copied = document.execCommand("copy"); } catch (_) {}
         field.remove();
         if (!copied) {
-          if (!quiet) prompt("انسخ رابط الاختبار:", url);
+          if (!quiet) await requestGlassPrompt({ title: "رابط الاختبار", message: "انسخ رابط الاختبار:", value: url, actionLabel: "نسخ", readOnly: true });
           return false;
         }
       }
@@ -8369,7 +8424,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     async function deleteCollectiveQuiz(quizId) {
-      if (!confirm("هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟")) return;
+      if (!await requestSwipeConfirmation({ title: "حذف الاختبار", message: "هل تريد حذف الاختبار ورابطه وجميع محاولات المشاركين ونتائجهم؟", actionLabel: "حذف الاختبار", danger: true })) return;
       const release = beginSubmit(`deleteCollectiveQuiz:${quizId}`, null);
       if (!release) return;
       try {
@@ -8507,7 +8562,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     async function removeAdmin(id) {
-      if (!confirm("إزالة هذا المشرف؟")) return;
+      if (!await requestSwipeConfirmation({ title: "إزالة المشرف", message: "إزالة هذا المشرف؟", actionLabel: "إزالة المشرف", danger: true })) return;
       const release = beginSubmit(`removeAdmin:${id}`, null);
       if (!release) return;
       try {
@@ -8693,7 +8748,7 @@ html[dir="ltr"] .tg-bubble blockquote { border-right: none; border-left: 3px sol
     }
 
     async function clearAllLogs() {
-      if (!confirm("مسح سجل النشاط بالكامل؟")) return;
+      if (!await requestSwipeConfirmation({ title: "مسح السجل", message: "مسح سجل النشاط بالكامل؟", actionLabel: "مسح السجل", danger: true })) return;
       const release = beginSubmit("clearAllLogs", "btnClearLogs");
       if (!release) return;
       try {
