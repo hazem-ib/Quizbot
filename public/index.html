@@ -1925,7 +1925,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         </div>
         <div id="examSectionChooser"></div>
         <div id="examStudentList"></div>
+        <div id="examResumeSection"></div>
         <div id="examHistorySection"></div>
+        <div id="savedQuestionsSection"></div>
       </div>
 
       <div id="examRunnerSection" style="display:none;"></div>
@@ -3643,7 +3645,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
         let lastAuthError;
         for (let attempt = 0; attempt < 8; attempt++) {
           try {
-            currentActor = await api("/api/me", { timeoutMs: 12000, fresh: true });
+            currentActor = await api("/api/me", { timeoutMs: 7000, fresh: true });
             lastAuthError = null;
             break;
           } catch (err) {
@@ -3651,7 +3653,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             if (err.status && err.status < 500) throw err;
             if (attempt < 7) {
               const msg = document.getElementById("authMsg");
-              if (msg) msg.textContent = "الخادم يستيقظ الآن، جاري إعادة المحاولة تلقائياً...";
+              if (msg) msg.textContent = "جارٍ التحقق من حسابك، وقد يستغرق الخادم لحظات. تتم إعادة المحاولة تلقائيًا…";
               await new Promise(resolve => setTimeout(resolve, Math.min(1000 * (attempt + 1), 5000)));
             }
           }
@@ -4145,6 +4147,7 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           examsLoadedAt = Date.now();
           renderExams();
           loadExamHistory();
+          loadSavedQuestions();
           return true;
         } catch (e) {
           if (studentList && hasSkeleton(studentList)) {
@@ -4515,12 +4518,112 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       startExam(examId, sectionKey || null);
     }
 
+    let savedQuestionIds = new Set();
+    async function toggleSaveQuestion(questionId, btn) {
+      const key = String(questionId);
+      try {
+        if (savedQuestionIds.has(key)) {
+          await api(`/api/saved-questions/${questionId}`, { method: "DELETE" });
+          savedQuestionIds.delete(key);
+          if (btn) btn.textContent = "حفظ السؤال";
+          showToast("أُزيل السؤال من الأسئلة المحفوظة.", 2800, "success");
+        } else {
+          await api("/api/saved-questions", {
+            method: "POST", body: JSON.stringify({ question_id: Number(questionId) }),
+          });
+          savedQuestionIds.add(key);
+          if (btn) btn.textContent = "محفوظ ✓";
+          showToast("حُفظ السؤال في الأسئلة المحفوظة.", 2800, "success");
+        }
+        loadSavedQuestions();
+      } catch (e) { showToast(e.message, 3600, "error"); }
+    }
+    async function loadSavedQuestions(filterText = "") {
+      const box = document.getElementById("savedQuestionsSection");
+      if (!box) return;
+      try {
+        const data = await api("/api/saved-questions", { fresh: true });
+        const items = (data && data.saved_questions) || [];
+        savedQuestionIds = new Set(items.map(item => String(item.question_id)));
+        const needle = String(filterText || "").trim().toLowerCase();
+        const visible = needle ? items.filter(item =>
+          `${item.text || ""} ${item.category || ""} ${item.bank_name || ""}`
+            .toLowerCase().includes(needle)) : items;
+        box.innerHTML = `
+          <div class="card">
+            <h3><svg class="ico"><use href="#i-eye"/></svg> الأسئلة المحفوظة (${escHtml(items.length)})</h3>
+            ${items.length ? `
+            <input type="search" placeholder="ابحث في الأسئلة المحفوظة…" value="${escHtml(filterText)}"
+              oninput="loadSavedQuestions(this.value)" style="margin-bottom:10px;" />
+            <button class="btn btn-primary-glass" onclick="exportSavedQuestionsPdf(this)">
+              تصدير الأسئلة المحفوظة PDF بالإعدادات القياسية
+            </button>
+            ${visible.map(item => `
+            <div class="exam-review-item">
+              <strong style="line-height:1.7;">${escHtml(item.text || "")}</strong>
+              <div style="color:var(--hint); font-size:.8rem; margin:4px 0;">
+                ${item.bank_name ? `${escHtml(item.bank_name)} · ` : ""}${item.category ? escHtml(item.category) : ""}
+              </div>
+              ${(item.options || []).map((option, optionIndex) => `
+              <div class="exam-option ${optionIndex === item.correct_index ? "is-correct" : ""}" style="cursor:default;">
+                <span class="exam-option-letter">${escHtml(String.fromCharCode(65 + optionIndex))}</span>
+                <span>${escHtml(option)}</span>
+              </div>`).join("")}
+              ${item.written_answer ? `<div class="hint-box">الإجابة النموذجية: ${escHtml(item.written_answer)}</div>` : ""}
+              ${item.explanation ? `<div class="hint-box">الشرح: ${escHtml(item.explanation)}</div>` : ""}
+              <button class="btn btn-sm btn-outline" style="margin-top:8px;"
+                onclick="toggleSaveQuestion(${safeIdArg(item.question_id)}, this)">إزالة من المحفوظة</button>
+            </div>`).join("") || `<div style="color:var(--hint);">لا توجد نتائج مطابقة لبحثك.</div>`}
+            ` : `<div style="color:var(--hint); font-size:.88rem; line-height:1.8;">لا توجد أسئلة محفوظة بعد. اضغط «حفظ السؤال» أثناء الاختبار لحفظ أي سؤال هنا.</div>`}
+          </div>`;
+      } catch (e) { /* المحفوظة إضافية */ }
+    }
+    async function exportSavedQuestionsPdf(btn) {
+      if (btn) { btn.disabled = true; btn.textContent = "جارٍ إنشاء ملف PDF وإرساله…"; }
+      try {
+        const data = await api("/api/saved-questions/export-pdf", {
+          method: "POST", body: "{}", timeoutMs: 180000,
+        });
+        showToast(`أُرسل ملف PDF (${data.count} سؤال) إلى محادثتك مع البوت.`, 4200, "success");
+      } catch (e) {
+        showToast(e.message, 4600, "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "تصدير الأسئلة المحفوظة PDF بالإعدادات القياسية"; }
+      }
+    }
+    async function discardPendingAttempt(attemptId, examId) {
+      try {
+        await api(`/api/exam_attempts/${attemptId}`, { method: "DELETE" });
+        showToast("أُلغيت المحاولة المعلقة.", 3000, "success");
+        await loadExams({ fresh: true, silent: true }).catch(() => {});
+        loadExamHistory();
+        if (examId) startExam(examId);
+      } catch (e) { showToast(e.message, 3800, "error"); }
+    }
+
     async function loadExamHistory() {
       const box = document.getElementById("examHistorySection");
       if (!box) return;
       try {
         const data = await api("/api/exams/history", { fresh: true });
         const history = (data && data.history) || [];
+        const pending = history.find(item => !item.submitted);
+        const resumeBox = document.getElementById("examResumeSection");
+        if (resumeBox) {
+          resumeBox.innerHTML = pending ? `
+          <div class="card">
+            <h3><svg class="ico"><use href="#i-exam"/></svg> لديك اختبار غير مكتمل</h3>
+            <div style="color:var(--hint); font-size:.88rem; line-height:1.8;">
+              ${escHtml(pending.exam_title || "اختبار إلكتروني")}${pending.section_title ? ` · ${escHtml(pending.section_title)}` : ""}
+              <br>إجاباتك وموضعك محفوظان، ويمكنك الاستكمال من حيث توقفت.
+            </div>
+            <div class="row-actions" style="margin-top:10px;">
+              <button class="btn btn-primary-glass" onclick="startExam(${safeIdArg(pending.exam_id)})">استكمال آخر اختبار</button>
+              <button class="btn btn-outline" onclick="discardPendingAttempt(${safeIdArg(pending.attempt_id)}, ${safeIdArg(pending.exam_id)})">بدء اختبار جديد</button>
+              <button class="btn btn-outline" onclick="discardPendingAttempt(${safeIdArg(pending.attempt_id)})">إلغاء المحاولة المعلقة</button>
+            </div>
+          </div>` : "";
+        }
         box.innerHTML = `
           <div class="card">
             <h3><svg class="ico"><use href="#i-eye"/></svg> سجل اختباراتي السابقة</h3>
@@ -4611,8 +4714,12 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
           explanationMode: attempt.explanation_mode || data.explanation_mode ||
             exam.explanation_mode || "after_submit",
           questions,
-          answers: new Map(),
-          index: 0,
+          answers: new Map((attempt.answers || []).map(entry => [
+            String(entry.question_id),
+            { selected_index: entry.selected_index, text: entry.text || "" },
+          ])),
+          index: Math.max(0, Math.min(
+            Number(attempt.current_index) || 0, questions.length - 1)),
           deadline: null,
           questionSeconds: Math.max(0, Number(attempt.question_seconds != null
             ? attempt.question_seconds : exam.question_seconds) || 0),
@@ -4691,6 +4798,10 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
             ${question.category ? `<span class="badge-cat">${escHtml(question.category)}</span>` : ""}
             ${written ? `<span class="badge-written">سؤال مقالي</span>` : ""}
             ${locked ? `<span class="badge">تم قفل إجابة هذا السؤال</span>` : ""}
+            <button type="button" class="btn btn-sm btn-outline" style="margin-inline-start:auto;"
+              onclick="toggleSaveQuestion(${safeIdArg(question.id)}, this)">
+              ${savedQuestionIds.has(String(question.id)) ? "محفوظ ✓" : "حفظ السؤال"}
+            </button>
           </div>
           <div class="exam-question-text">${escHtml(examQuestionText(question))}</div>
           ${written ? `
@@ -4843,6 +4954,9 @@ html.android .perm-blur-card { backdrop-filter: none; -webkit-backdrop-filter: n
       await flushExamWrittenAnswer();
       if (examAttemptState !== state) return;
       state.index = index;
+      api(`/api/exam_attempts/${state.attemptId}/progress`, {
+        method: "POST", body: JSON.stringify({ current_index: index }),
+      }).catch(() => {});
       renderExamQuestion();
       document.getElementById("tab-exams").scrollIntoView({ block: "start" });
     }

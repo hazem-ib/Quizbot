@@ -2069,9 +2069,9 @@ class AuthStaticTests(unittest.TestCase):
     def test_auth_retry_policy_constants(self):
         body = segment("async function initApp", "function updateNavLens")
         for needle in ("for (let attempt = 0; attempt < 8; attempt++)",
-                       'api("/api/me", { timeoutMs: 12000, fresh: true })',
+                       'api("/api/me", { timeoutMs: 7000, fresh: true })',
                        "if (err.status && err.status < 500) throw err;",
-                       "الخادم يستيقظ الآن، جاري إعادة المحاولة تلقائياً...",
+                       "جارٍ التحقق من حسابك، وقد يستغرق الخادم لحظات. تتم إعادة المحاولة تلقائيًا…",
                        "Math.min(1000 * (attempt + 1), 5000)",
                        "window.__quizbotAuthDone = true",
                        'classList.add("auth-failed")',
@@ -2104,7 +2104,7 @@ class AuthBehaviourTests(NodeBehaviourCase):
     def test_success_first_attempt(self):
         ok = self.R["auth"]["ok"]
         self.assertEqual(ok["apiCalls"], 1)
-        self.assertEqual(ok["apiOpts"], {"timeoutMs": 12000, "fresh": True})
+        self.assertEqual(ok["apiOpts"], {"timeoutMs": 7000, "fresh": True})
         self.assertEqual(ok["badge"], "تم التحقق")
         self.assertEqual(ok["title"], "مرحبًا بك")
         self.assertIn("auth-success", ok["screenClasses"])
@@ -2134,7 +2134,7 @@ class AuthBehaviourTests(NodeBehaviourCase):
     def test_cold_server_waking_message_then_success(self):
         waking = self.R["auth"]["waking"]
         self.assertEqual(waking["apiCalls"], 3)
-        self.assertIn("الخادم يستيقظ الآن، جاري إعادة المحاولة تلقائياً...",
+        self.assertIn("جارٍ التحقق من حسابك، وقد يستغرق الخادم لحظات. تتم إعادة المحاولة تلقائيًا…",
                       waking["msgHistory"])
         self.assertEqual(waking["badge"], "تم التحقق")
         self.assertTrue(waking["authDone"])

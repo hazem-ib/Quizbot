@@ -62,6 +62,74 @@ def extract_pdf_mcq_rows(pdf_bytes: bytes) -> Dict[str, Any]:
     return _extract(pdf_bytes)
 
 
+# --- PDF generation guard: many concurrent exports must not crush
+# the server. At most 2 generations run at once, others wait in a
+# bounded queue; identical inputs reuse a cached result; the same
+# user repeating the same export joins the in-flight one.
+_PDF_GEN_SEMAPHORE = threading.BoundedSemaphore(2)
+_PDF_CACHE: Dict[str, Any] = {}
+_PDF_INFLIGHT: Dict[str, Any] = {}
+_PDF_GUARD_LOCK = threading.Lock()
+_PDF_CACHE_TTL_SECONDS = 600.0
+_PDF_QUEUE_TIMEOUT_SECONDS = 90.0
+
+
+def _pdf_cache_key(bank_name, questions, solved, settings):
+    material = json.dumps(
+        {"name": bank_name, "solved": bool(solved),
+         "settings": settings or {}, "questions": questions},
+        ensure_ascii=False, sort_keys=True, default=str,
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def _build_pdf_guarded(user_id, bank_name, questions, solved=False, settings=None):
+    key = _pdf_cache_key(bank_name, questions, solved, settings)
+    now = time.monotonic()
+    with _PDF_GUARD_LOCK:
+        hit = _PDF_CACHE.get(key)
+        if hit and now - hit[0] < _PDF_CACHE_TTL_SECONDS:
+            return hit[1]
+        event = _PDF_INFLIGHT.get(key)
+        if event is None:
+            event = threading.Event()
+            _PDF_INFLIGHT[key] = event
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        if not event.wait(timeout=_PDF_QUEUE_TIMEOUT_SECONDS + 120):
+            raise HTTPException(
+                status_code=503,
+                detail="جارٍ إنشاء ملف PDF مماثل حاليًا. حاول مرة أخرى بعد قليل.")
+        with _PDF_GUARD_LOCK:
+            hit = _PDF_CACHE.get(key)
+        if hit:
+            return hit[1]
+        raise HTTPException(
+            status_code=503,
+            detail="تعذر إنشاء ملف PDF حاليًا بسبب ضغط الطلبات. حاول مرة أخرى بعد قليل.")
+    try:
+        if not _PDF_GEN_SEMAPHORE.acquire(timeout=_PDF_QUEUE_TIMEOUT_SECONDS):
+            raise HTTPException(
+                status_code=503,
+                detail="الخادم مشغول بإنشاء ملفات PDF أخرى حاليًا. حاول مرة أخرى بعد قليل.")
+        try:
+            pdf = build_bank_pdf_bytes(
+                bank_name, questions, solved=solved, settings=settings)
+        finally:
+            _PDF_GEN_SEMAPHORE.release()
+        with _PDF_GUARD_LOCK:
+            if len(_PDF_CACHE) > 8:
+                _PDF_CACHE.clear()
+            _PDF_CACHE[key] = (time.monotonic(), pdf)
+        return pdf
+    finally:
+        with _PDF_GUARD_LOCK:
+            _PDF_INFLIGHT.pop(key, None)
+        event.set()
+
+
 def build_bank_pdf_bytes(
     bank_name: str,
     questions: list,
@@ -247,6 +315,7 @@ CLEANUP_INTERVAL_SECONDS = 6 * 60 * 60
 # to cost 2 DB round-trips (config owner + admin row) each time. 15s TTL,
 # invalidated immediately on admin create/update/delete.
 _ACTOR_CACHE_TTL_SECONDS = 15.0
+_student_actor_cache: Dict[int, Any] = {}
 _actor_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
 _actor_cache_lock = threading.Lock()
 
@@ -599,6 +668,18 @@ _ONLINE_EXAMS_DDL = (
     "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS question_seconds INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS section_title TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS excluded_categories JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE online_exam_attempts ADD COLUMN IF NOT EXISTS current_index INTEGER NOT NULL DEFAULT 0",
+    """CREATE TABLE IF NOT EXISTS saved_questions (
+           id BIGSERIAL PRIMARY KEY,
+           user_id BIGINT NOT NULL,
+           question_id INTEGER NOT NULL,
+           bank_id INTEGER,
+           bank_name TEXT NOT NULL DEFAULT '',
+           snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+           created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+           UNIQUE (user_id, question_id)
+       )""",
+    "CREATE INDEX IF NOT EXISTS idx_saved_questions_user ON saved_questions(user_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exams_status_id ON online_exams(status, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_exam_user ON online_exam_attempts(exam_id, user_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS idx_online_exam_attempts_user ON online_exam_attempts(user_id, started_at DESC)",
@@ -1384,8 +1465,11 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
         raise HTTPException(status_code=403, detail="تعذر قراءة معرف المستخدم.")
     with _actor_cache_lock:
         _cached = _actor_cache.get(user_id)
+        _cached_student = _student_actor_cache.get(user_id) if allow_student else None
     if _cached and time.monotonic() - _cached[0] < _ACTOR_CACHE_TTL_SECONDS:
         return dict(_cached[1])
+    if _cached_student and time.monotonic() - _cached_student[0] < _ACTOR_CACHE_TTL_SECONDS:
+        return dict(_cached_student[1])
     with PooledConn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT value FROM config WHERE key = 'owner_id'")
@@ -1469,10 +1553,10 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
 
     if not profile_row:
         if allow_student:
-            # Students are never written to the admin actor cache: a
-            # cached student must not satisfy verify_actor later, and a
-            # newly promoted admin must be picked up immediately.
-            return {
+            # Students use a separate short cache that verify_actor
+            # never reads, so a cached student cannot satisfy admin
+            # auth; promotion is picked up within the TTL.
+            _student_actor = {
                 "user_id": user_id,
                 "name": display_name,
                 "role": "student",
@@ -1488,6 +1572,9 @@ def _verify_telegram_user(init_data: str, allow_student: bool = False) -> Dict[s
                 "can_manage_collective_quizzes": False,
                 "can_manage_online_exams": False,
             }
+            with _actor_cache_lock:
+                _student_actor_cache[user_id] = (time.monotonic(), dict(_student_actor))
+            return _student_actor
         raise HTTPException(status_code=403, detail="عذراً، أنت لست مشرفاً في البوت.")
 
     _admin_actor = {
@@ -5455,11 +5542,8 @@ async def _execute_pdf_export_job(
             exported_count,
         )
         unsolved_bytes = await run_in_threadpool(
-            build_bank_pdf_bytes,
-            bank_name=bank["name"],
-            questions=cleaned_items,
-            solved=False,
-            settings=cfg,
+            _build_pdf_guarded, actor["user_id"],
+            bank["name"], cleaned_items, False, cfg,
         )
 
         progress = 48
@@ -5474,11 +5558,8 @@ async def _execute_pdf_export_job(
         solved_bytes = None
         if not solved_sent:
             solved_bytes = await run_in_threadpool(
-                build_bank_pdf_bytes,
-                bank_name=bank["name"],
-                questions=cleaned_items,
-                solved=True,
-                settings=cfg,
+                _build_pdf_guarded, actor["user_id"],
+                bank["name"], cleaned_items, True, cfg,
             )
 
         safe_slug = re.sub(r"[^\w\u0600-\u06FF-]+", "_", bank["name"]).strip("_") or "bank_questions"
@@ -7147,8 +7228,13 @@ def list_online_exams(x_telegram_init_data: str = Header(default="")):
                     (user["user_id"], user["user_id"]),
                 )
             else:
+                # Regular users never see attempts_count: skip that
+                # subquery so their list stays light.
+                student_counts = _EXAM_COUNT_COLUMNS.replace(
+                    "(SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id), ",
+                    "0, ", 1)
                 c.execute(
-                    f"SELECT {_EXAM_COLUMNS}, {_EXAM_COUNT_COLUMNS} "
+                    f"SELECT {_EXAM_COLUMNS}, {student_counts} "
                     "FROM online_exams e WHERE e.status = 'published' "
                     "ORDER BY e.id DESC",
                     (user["user_id"], user["user_id"]),
@@ -7755,6 +7841,7 @@ def _attempt_payload(attempt_id, exam, started_at, expires_at, snapshot,
         "exam_title": exam["title"],
         "duration_minutes": exam["duration_minutes"],
         "question_seconds": int(exam.get("question_seconds") or 0),
+        "current_index": int(exam.get("current_index") or 0),
         "explanation_mode": exam["explanation_mode"],
         "show_result": exam["show_result"],
         "started_at": _iso_dt(started_at),
@@ -7791,7 +7878,7 @@ def start_online_exam_attempt(
 
             c.execute(
                 """SELECT id, started_at, expires_at, questions_snapshot, answers,
-                          question_seconds
+                          question_seconds, current_index
                    FROM online_exam_attempts
                    WHERE exam_id = %s AND user_id = %s AND submitted_at IS NULL
                      AND (expires_at IS NULL OR expires_at > NOW())
@@ -7804,7 +7891,8 @@ def start_online_exam_attempt(
                 answers = _normalize_exam_answers(active[4])
                 attempt = _attempt_payload(
                     active[0],
-                    {**exam, "question_seconds": int(active[5] or 0) if len(active) > 5 else exam["question_seconds"]},
+                    {**exam, "question_seconds": int(active[5] or 0) if len(active) > 5 else exam["question_seconds"],
+                     "current_index": int(active[6] or 0) if len(active) > 6 else 0},
                     active[1], active[2], snapshot, answers,
                     resumed=True,
                 )
@@ -8057,6 +8145,214 @@ def review_own_exam_attempt(
     if attempt["submitted_at"] is None:
         raise HTTPException(status_code=409, detail="لم تُسلَّم هذه المحاولة بعد.")
     return _exam_result_response(attempt, snapshot, answers)
+
+
+class ExamProgressReq(BaseModel):
+    current_index: int = 0
+
+
+@app.post("/api/exam_attempts/{attempt_id}/progress")
+@app.post("/exam_attempts/{attempt_id}/progress")
+def save_exam_attempt_progress(
+    attempt_id: int,
+    req: ExamProgressReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    index = max(0, min(int(req.current_index or 0), 100000))
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """UPDATE online_exam_attempts SET current_index = %s
+                   WHERE id = %s AND user_id = %s AND submitted_at IS NULL
+                   RETURNING id""",
+                (index, attempt_id, user["user_id"]),
+            )
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="محاولة الاختبار غير موجودة.")
+        conn.commit()
+    return {"saved": True, "current_index": index}
+
+
+@app.delete("/api/exam_attempts/{attempt_id}")
+@app.delete("/exam_attempts/{attempt_id}")
+def discard_exam_attempt(
+    attempt_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Cancel the user's own unsubmitted attempt (start fresh)."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """DELETE FROM online_exam_attempts
+                   WHERE id = %s AND user_id = %s AND submitted_at IS NULL
+                   RETURNING id""",
+                (attempt_id, user["user_id"]),
+            )
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="محاولة الاختبار غير موجودة.")
+        conn.commit()
+    return {"discarded": True}
+
+
+class SavedQuestionReq(BaseModel):
+    question_id: int
+
+
+def _saved_question_snapshot(row):
+    opts = unpack_row_options((row[3], row[4], row[5], row[6], row[7])) \
+        if (row[10] or "mcq").strip().lower() == "mcq" else []
+    return {
+        "id": row[0], "bank_id": row[1], "bank_name": row[13] or "",
+        "type": (row[10] or "mcq").strip().lower(),
+        "text": (row[2] or "").strip(), "options": opts,
+        "correct_index": row[8] if isinstance(row[8], int) and 0 <= row[8] < len(opts) else None,
+        "explanation": (row[9] or "").strip(),
+        "category": (row[11] or "").strip(),
+        "written_answer": (row[12] or "").strip(),
+    }
+
+
+@app.post("/api/saved-questions")
+@app.post("/saved-questions")
+def save_question(
+    req: SavedQuestionReq,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT q.id, q.bank_id, q.question, q.opt1, q.opt2, q.opt3,
+                          q.opt4, q.options_json, q.correct_idx, q.explanation,
+                          q.q_type, q.category, q.written_answer, b.name
+                   FROM questions q LEFT JOIN banks b ON b.id = q.bank_id
+                   WHERE q.id = %s AND COALESCE(q.q_type, 'mcq') IN ('mcq', 'written')""",
+                (req.question_id,),
+            )
+            row = c.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="السؤال غير موجود.")
+            snapshot = _saved_question_snapshot(row)
+            c.execute(
+                """INSERT INTO saved_questions
+                       (user_id, question_id, bank_id, bank_name, snapshot)
+                   VALUES (%s, %s, %s, %s, %s::jsonb)
+                   ON CONFLICT (user_id, question_id)
+                   DO UPDATE SET snapshot = EXCLUDED.snapshot,
+                                 bank_name = EXCLUDED.bank_name
+                   RETURNING id""",
+                (user["user_id"], req.question_id, snapshot["bank_id"],
+                 snapshot["bank_name"],
+                 json.dumps(snapshot, ensure_ascii=False)),
+            )
+            saved_id = c.fetchone()[0]
+        conn.commit()
+    return {"saved": True, "id": saved_id, "question_id": req.question_id}
+
+
+@app.get("/api/saved-questions")
+@app.get("/saved-questions")
+def list_saved_questions(
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                """SELECT question_id, bank_name, snapshot, created_at
+                   FROM saved_questions WHERE user_id = %s
+                   ORDER BY id DESC LIMIT 2000""",
+                (user["user_id"],),
+            )
+            rows = c.fetchall()
+    items = []
+    for row in rows:
+        snap = _json_dict(row[2])
+        items.append({**snap, "question_id": row[0],
+                      "bank_name": row[1] or snap.get("bank_name") or "",
+                      "saved_at": _iso_dt(row[3])})
+    return {"saved_questions": items, "count": len(items)}
+
+
+@app.delete("/api/saved-questions/{question_id}")
+@app.delete("/saved-questions/{question_id}")
+def delete_saved_question(
+    question_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn() as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "DELETE FROM saved_questions WHERE user_id = %s AND question_id = %s RETURNING id",
+                (user["user_id"], question_id),
+            )
+            if not c.fetchone():
+                raise HTTPException(status_code=404, detail="السؤال المحفوظ غير موجود.")
+        conn.commit()
+    return {"deleted": True, "question_id": question_id}
+
+
+@app.post("/api/saved-questions/export-pdf")
+@app.post("/saved-questions/export-pdf")
+async def export_saved_questions_pdf(
+    x_telegram_init_data: str = Header(default=""),
+):
+    """Standard-settings PDF of saved questions, sent to the user chat."""
+    user = verify_user(x_telegram_init_data)
+    _ensure_online_exams_schema()
+    with PooledConn(readonly=True) as conn:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT snapshot FROM saved_questions WHERE user_id = %s ORDER BY id DESC LIMIT 2000",
+                (user["user_id"],),
+            )
+            rows = c.fetchall()
+    if not rows:
+        raise HTTPException(status_code=400, detail="لا توجد أسئلة محفوظة لتصديرها.")
+    items = []
+    for row in rows:
+        snap = _json_dict(row[0])
+        opts = list(snap.get("options") or [])
+        items.append({
+            "id": snap.get("id"), "question": snap.get("text") or "",
+            "options": opts,
+            "opt1": opts[0] if len(opts) > 0 else "-",
+            "opt2": opts[1] if len(opts) > 1 else "-",
+            "opt3": opts[2] if len(opts) > 2 else "-",
+            "opt4": opts[3] if len(opts) > 3 else "-",
+            "correct_idx": snap.get("correct_index") or 0,
+            "explanation": snap.get("explanation") or "",
+            "q_type": snap.get("type") or "mcq",
+            "category": snap.get("category") or "",
+            "written_answer": snap.get("written_answer") or "",
+        })
+    pdf_bytes = await run_in_threadpool(
+        _build_pdf_guarded, user["user_id"],
+        "الأسئلة المحفوظة", items, True, None,
+    )
+    bot_app = build_bot_app()
+    async with bot_app:
+        try:
+            await bot_app.bot.send_document(
+                chat_id=user["user_id"],
+                document=io.BytesIO(pdf_bytes),
+                filename="saved_questions.pdf",
+                caption=f"الأسئلة المحفوظة ({len(items)} سؤال) بالإعدادات القياسية.",
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="تعذر إرسال ملف PDF إلى محادثتك الخاصة: تأكد من بدء محادثة مع البوت أولاً.",
+            ) from exc
+    return {"sent": True, "count": len(items)}
 
 
 @app.get("/api/exams/{exam_id}/attempts")

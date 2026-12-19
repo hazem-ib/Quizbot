@@ -93,8 +93,8 @@ class TimeoutGuardTests(unittest.TestCase):
         self.assertIn("maxconn=8", SOURCE)
 
     def test_frontend_auth_retries_with_short_timeout(self):
-        self.assertIn('api("/api/me", { timeoutMs: 12000, fresh: true })', HTML)
-        self.assertIn("الخادم يستيقظ الآن", HTML)
+        self.assertIn('api("/api/me", { timeoutMs: 7000, fresh: true })', HTML)
+        self.assertIn("جارٍ التحقق من حسابك", HTML)
         # Transient 503 auto-retries (8 attempts); 403 denied does not.
         self.assertIn("attempt < 8", HTML)
         self.assertIn("if (err.status && err.status < 500) throw err;", HTML)

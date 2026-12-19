@@ -718,6 +718,53 @@ class StartAttemptTests(Base):
         self.assertIn("a.user_id = %s", query)
         self.assertEqual(params, (STUDENT["user_id"],))
 
+    def test_saved_question_save_list_delete_and_pdf_guard(self):
+        from api.index import (save_question, list_saved_questions,
+                               delete_saved_question, SavedQuestionReq,
+                               _build_pdf_guarded, _PDF_CACHE)
+        row = (11, 4, "Q1?", "A", "B", "C", "-", None, 1, "because B",
+               "mcq", "cat", "", "بنك")
+        state = FakeState(fetchone=[row, (5,)])
+        result = self.run_as(STUDENT, state, save_question,
+                             SavedQuestionReq(question_id=11), "init")
+        self.assertTrue(result["saved"])
+        snap = {"id": 11, "bank_id": 4, "bank_name": "بنك", "type": "mcq",
+                "text": "Q1?", "options": ["A", "B", "C"],
+                "correct_index": 1, "explanation": "because B",
+                "category": "cat", "written_answer": ""}
+        state = FakeState(fetchall=[[(11, "بنك", snap, BASE_DT)]])
+        result = self.run_as(STUDENT, state, list_saved_questions, "init")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["saved_questions"][0]["text"], "Q1?")
+        state = FakeState(fetchone=[(5,)])
+        result = self.run_as(STUDENT, state, delete_saved_question, 11, "init")
+        self.assertTrue(result["deleted"])
+        # PDF guard: identical inputs hit cache, builder runs once.
+        _PDF_CACHE.clear()
+        items = [{"id": 11, "question": "Q1?", "options": ["A", "B"],
+                  "correct_idx": 1, "explanation": "e", "q_type": "mcq",
+                  "category": "cat", "written_answer": ""}]
+        with patch("api.index.build_bank_pdf_bytes",
+                   return_value=b"%PDF-fake") as builder:
+            first = _build_pdf_guarded(1, "المحفوظة", items, True, None)
+            second = _build_pdf_guarded(2, "المحفوظة", items, True, None)
+        self.assertEqual(first, second)
+        self.assertEqual(builder.call_count, 1)
+
+    def test_progress_and_discard_pending_attempt(self):
+        from api.index import (save_exam_attempt_progress, ExamProgressReq,
+                               discard_exam_attempt)
+        state = FakeState(fetchone=[(99,)])
+        result = self.run_as(STUDENT, state, save_exam_attempt_progress, 99,
+                             ExamProgressReq(current_index=4), "init")
+        self.assertEqual(result["current_index"], 4)
+        state = FakeState(fetchone=[(99,)])
+        result = self.run_as(STUDENT, state, discard_exam_attempt, 99, "init")
+        self.assertTrue(result["discarded"])
+        query, params = state.queries[0]
+        self.assertIn("submitted_at IS NULL", query)
+        self.assertEqual(params[1], STUDENT["user_id"])
+
     def test_resume_active_attempt(self):
         active = (99, BASE_DT, BASE_DT + timedelta(minutes=30),
                   snapshot_questions(),
