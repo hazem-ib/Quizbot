@@ -1022,12 +1022,14 @@ select.glass-select-native { display: none !important; }
 }
 .glass-select-trigger .glass-select-label.is-placeholder { color: #8e8e93; }
 .glass-select-chevron {
-  flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%;
+  flex-shrink: 0; width: 18px; height: 18px;
   display: grid; place-items: center;
-  background: rgba(255, 255, 255, .09);
-  border: .5px solid rgba(255, 255, 255, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
-  color: #d1d1d6; font-size: .62rem; line-height: 1;
+  color: rgba(235, 235, 245, .55);
+  transition: transform .22s ease, color .15s ease;
+}
+.glass-select-chevron svg { width: 18px; height: 18px; fill: currentColor; }
+.glass-select-trigger[aria-expanded="true"] .glass-select-chevron {
+  transform: rotate(180deg); color: #3b9dff;
 }
 .glass-chooser-backdrop {
   position: fixed; inset: 0; z-index: 99990;
@@ -1554,7 +1556,18 @@ label{font-size:var(--fs-footnote);margin-bottom:var(--sp-2);line-height:1.4}
   border:1px solid rgba(255,255,255,.35);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(255,255,255,.10),0 4px 14px rgba(0,0,0,.35);
 }
-/* Side drawer for the remaining admin sections. */
+/* More-sections button: a round glass button beside the admin
+   slider (inside the pinned dock, so it inherits the zoom-proof
+   pinning), keeping the header uncluttered. Admin only: the dock
+   itself is hidden for students and in visitor mode. */
+#navDockWrap{display:flex;align-items:center;gap:10px}
+#navDockWrap .nav-bar{flex:1 1 auto;min-width:0}
+.admin-menu-btn{flex:0 0 auto;width:52px;height:52px;min-height:52px;padding:0;border-radius:50%;display:grid;place-items:center;color:var(--text);background:rgba(34,40,58,.72);border:1px solid rgba(255,255,255,.22);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);cursor:pointer}
+.admin-menu-btn .ico{width:24px;height:24px}
+html.perf-mode .admin-menu-btn{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(28,33,48,.94)}
+#visitorModeBtn{width:42px;height:42px;min-height:42px;padding:0!important;border-radius:50%;display:grid;place-items:center}
+#visitorModeBtn .ico{width:20px;height:20px}
+/* Side drawer with every admin section. */
 .admin-drawer-backdrop{position:fixed;inset:0;z-index:240;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .22s}
 .admin-drawer-backdrop.is-open{opacity:1;pointer-events:auto}
 .admin-drawer{position:fixed;top:0;bottom:0;inset-inline-start:0;z-index:241;width:min(300px,86vw);padding:max(18px,env(safe-area-inset-top)) 14px max(18px,env(safe-area-inset-bottom));background:rgba(20,24,36,.94);backdrop-filter:blur(24px) saturate(150%);-webkit-backdrop-filter:blur(24px) saturate(150%);border-inline-end:1px solid rgba(255,255,255,.12);box-shadow:18px 0 44px rgba(0,0,0,.5);transform:translateX(-105%);transition:transform .26s cubic-bezier(.32,.72,.24,1);overflow-y:auto}
@@ -1696,11 +1709,8 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       </div>
       <div class="header-meta" style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
         <span id="tagBadge" class="badge-tag">...</span>
-        <button type="button" class="btn btn-sm btn-outline" id="adminMenuBtn" style="display:none; white-space:nowrap;" onclick="openAdminDrawer()" aria-haspopup="true" aria-controls="adminDrawer">
-          <svg class="ico ico-sm"><use href="#i-menu"/></svg> باقي الأقسام
-        </button>
-        <button type="button" class="btn btn-sm btn-outline" id="visitorModeBtn" style="display:none; white-space:nowrap;" onclick="toggleVisitorMode()">
-          <svg class="ico ico-sm"><use href="#i-eye"/></svg> الدخول كزائر
+        <button type="button" class="btn btn-sm btn-outline" id="visitorModeBtn" style="display:none;" onclick="toggleVisitorMode()" aria-label="الدخول كزائر" title="الدخول كزائر">
+          <svg class="ico"><use href="#i-eye"/></svg>
         </button>
       </div>
     </div>
@@ -2256,6 +2266,9 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
   </div>
 
   <div class="nav-dock-wrap" id="navDockWrap" style="display:none;">
+    <button type="button" class="admin-menu-btn" id="adminMenuBtn" style="display:none;" onclick="openAdminDrawer()" aria-haspopup="true" aria-controls="adminDrawer" aria-label="أقسام الإدارة">
+      <svg class="ico"><use href="#i-menu"/></svg>
+    </button>
     <nav class="nav-bar" id="navBar" data-glass="tabs" aria-label="أقسام الإدارة">
       <div class="nav-liquid-lens" id="navLiquidLens"></div>
       <div class="nav-item active" data-glass-item data-tab="banks" onclick="switchTab('banks', this)">
@@ -2274,13 +2287,25 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
   </div>
 
   <div class="admin-drawer-backdrop" id="adminDrawerBackdrop" onclick="closeAdminDrawer()"></div>
-  <aside class="admin-drawer" id="adminDrawer" aria-label="باقي الأقسام" aria-hidden="true">
+  <aside class="admin-drawer" id="adminDrawer" aria-label="أقسام الإدارة" aria-hidden="true">
     <div class="admin-drawer-head">
-      <h3>باقي الأقسام</h3>
+      <h3>أقسام الإدارة</h3>
       <button type="button" class="btn btn-outline admin-drawer-close" onclick="closeAdminDrawer()" aria-label="إغلاق">
         <svg class="ico"><use href="#i-close"/></svg>
       </button>
     </div>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="banks" onclick="openDrawerTab('banks')">
+      <svg class="ico"><use href="#i-folder"/></svg><span>البنوك</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="publish" onclick="openDrawerTab('publish')">
+      <svg class="ico"><use href="#i-send"/></svg><span>نشر الاختبارات</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="collective-quizzes" onclick="openDrawerTab('collective-quizzes')">
+      <svg class="ico"><use href="#i-layers"/></svg><span>الاختبارات الجماعية</span>
+    </button>
+    <button type="button" class="btn btn-outline admin-drawer-item" data-tab="exams" onclick="openDrawerTab('exams')">
+      <svg class="ico"><use href="#i-exam"/></svg><span>الاختبارات الإلكترونية</span>
+    </button>
     <button type="button" class="btn btn-outline admin-drawer-item" data-tab="upload" onclick="openDrawerTab('upload')">
       <svg class="ico"><use href="#i-upload"/></svg><span>استيراد</span>
     </button>
@@ -3321,7 +3346,7 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       trigger.className = "glass-select-trigger";
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-expanded", "false");
-      trigger.innerHTML = `<span class="glass-select-label"></span><span class="glass-select-chevron" aria-hidden="true">⌄</span>`;
+      trigger.innerHTML = `<span class="glass-select-label"></span><span class="glass-select-chevron" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></span>`;
       if (select.style.marginBottom) trigger.style.marginBottom = select.style.marginBottom;
       select.classList.add("glass-select-native");
       select.setAttribute("aria-hidden", "true");
@@ -3734,8 +3759,10 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       if (visitorBtn) {
         visitorBtn.style.display = actor.role === "student" ? "none" : "";
         visitorBtn.innerHTML = visitorMode
-          ? `<svg class="ico ico-sm"><use href="#i-shield"/></svg> العودة إلى صفحة الإدارة`
-          : `<svg class="ico ico-sm"><use href="#i-eye"/></svg> الدخول كزائر`;
+          ? `<svg class="ico"><use href="#i-shield"/></svg>`
+          : `<svg class="ico"><use href="#i-eye"/></svg>`;
+        visitorBtn.setAttribute("aria-label", visitorMode ? "العودة إلى صفحة الإدارة" : "الدخول كزائر");
+        visitorBtn.setAttribute("title", visitorMode ? "العودة إلى صفحة الإدارة" : "الدخول كزائر");
       }
     }
 
@@ -3904,7 +3931,7 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
         (reducedMotion || window.__quizbotPerfMode) ? 0 : 340);
       document.getElementById("appContainer").style.display = "block";
       // المستخدم بلا nav dock نهائياً؛ الأدمن يراه كاملاً.
-      document.getElementById("navDockWrap").style.display = isStudentActor() ? "none" : "block";
+      document.getElementById("navDockWrap").style.display = isStudentActor() ? "none" : "";
       if (isStudentActor()) document.body.style.paddingBottom = "24px";
       // Deep link (?tab=exams أو start_param=exams)؛ المستخدم يهبط على
       // الاختبارات دائماً، وأي رابط لتبويب إدارة يرجع به إليها.
@@ -4435,7 +4462,7 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
         tabBeforeVisitorMode = active ? active.id.replace("tab-", "") : "banks";
       }
       visitorMode = !visitorMode;
-      document.getElementById("navDockWrap").style.display = visitorMode ? "none" : "block";
+      document.getElementById("navDockWrap").style.display = visitorMode ? "none" : "";
       document.body.style.paddingBottom = visitorMode ? "24px" : "";
       renderUserHeader(currentActor);
       renderExams();
@@ -9461,6 +9488,11 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
       if (!val) return;
       var store = attrOriginals.get(node) || {};
       if (!(attr in store)) { store[attr] = val; attrOriginals.set(node, store); }
+      // If app code changed the attribute since (e.g. the visitor
+      // button label), treat the current value as the new source.
+      if (lang === "en" && val !== store[attr] && val !== translate(store[attr])) {
+        store[attr] = val; attrOriginals.set(node, store);
+      }
       var next = lang === "en" ? translate(store[attr]) : store[attr];
       if (val !== next) node.setAttribute(attr, next);
     });
@@ -9502,12 +9534,13 @@ html.perf-mode .nav-bar,html.perf-mode .switch-row>label.glass-switch{
     mutations.forEach(function (m) {
       m.addedNodes.forEach(translateNode);
       if (m.type === "characterData") translateNode(m.target);
+      if (m.type === "attributes") translateNode(m.target);
     });
   });
 
   function start() {
     applyLang();
-    if (document.body) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    if (document.body) observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "title", "aria-label"] });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

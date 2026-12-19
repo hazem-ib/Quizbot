@@ -1071,7 +1071,8 @@ TAB_SECTIONS = [
 ]
 # "questions" is reached from a bank, not from the dock.
 NAV_TABS = ["banks", "publish", "collective-quizzes", "exams"]
-DRAWER_TABS = ["upload", "communities", "diagnostics", "admins", "logs"]
+DRAWER_TABS = ["banks", "publish", "collective-quizzes", "exams",
+               "upload", "communities", "diagnostics", "admins", "logs"]
 NAV_LABELS = {
     "banks": "البنوك", "upload": "استيراد", "communities": "الوجهات",
     "publish": "نشر الاختبارات",
@@ -2120,7 +2121,8 @@ class AuthBehaviourTests(NodeBehaviourCase):
         self.assertIn("is-done", ok["admin"])
         self.assertEqual(ok["identityIcon"], "✓")
         self.assertEqual(ok["appDisplay"], "block")
-        self.assertEqual(ok["dockDisplay"], "block")
+        # "" = stylesheet flex row (menu button beside the slider)
+        self.assertEqual(ok["dockDisplay"], "")
         self.assertTrue(ok["authDone"])
         self.assertEqual(ok["header"], 1)
         self.assertEqual(ok["load"], 1)
